@@ -8,6 +8,7 @@ pub mod cells;
 pub mod font;
 #[cfg(test)]
 mod gpu;
+pub mod online;
 pub mod paint;
 pub mod play;
 mod sample;

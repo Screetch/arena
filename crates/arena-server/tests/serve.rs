@@ -276,3 +276,29 @@ fn the_binary_refuses_another_command_line_and_says_its_shape() {
   );
   assert!(output.stdout.is_empty());
 }
+
+/// The gate `the window` ends the server by its pid, and the server stops with the exit code 0.
+#[cfg(unix)]
+#[test]
+fn the_signal_sigterm_stops_the_binary_with_the_exit_code_0() {
+  use std::io::{BufRead, BufReader, Read};
+  use std::process::Stdio;
+  let mut server = Command::new(env!("CARGO_BIN_EXE_arena-server"))
+    .args(["--listen", "127.0.0.1:0"])
+    .stdout(Stdio::piped())
+    .spawn()
+    .expect("the binary runs");
+  let mut stdout = BufReader::new(server.stdout.take().expect("the output of the server"));
+  let mut line = String::new();
+  stdout.read_line(&mut line).expect("the server says where it listens");
+  assert_eq!(line, "arena-server listens on ws://127.0.0.1:0\n");
+  let pid = server.id().to_string();
+  let killed = Command::new("kill").args(["-TERM", &pid]).status().expect("kill runs");
+  assert!(killed.success());
+  let status = server.wait().expect("the server ends");
+  stdout.read_to_string(&mut line).expect("the rest of the output");
+  assert_eq!(
+    (status.code(), line.as_str()),
+    (Some(0), "arena-server listens on ws://127.0.0.1:0\narena-server stops\n")
+  );
+}

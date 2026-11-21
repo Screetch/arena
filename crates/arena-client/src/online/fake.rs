@@ -1,0 +1,206 @@
+//! A server of the tests, and the transport of each of its clients. Each message takes a delay, and
+//! each state and each message of intents also takes a spread of delays, which changes their order,
+//! and can be lost, as a seeded source says. A test steps the server and its clients in turn, and
+//! no time of the machine passes.
+
+use std::cell::RefCell;
+use std::collections::{BTreeMap, VecDeque};
+use std::mem;
+use std::rc::Rc;
+
+use arena_protocol::{Answer, Client, STATE_EVERY, Server, Shared, Steps, VERSION, Welcome};
+use arena_sim::map::FIRST;
+use arena_sim::moves::{Chance, Id, Intents, Seeded, Start, World};
+
+use super::{Heard, Transport};
+
+/// The faults of each line of a [`Net`].
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Faults {
+  /// The steps that each message takes.
+  pub(crate) delay: u64,
+  /// The most steps that a state or a message of intents takes beyond the delay.
+  pub(crate) spread: u64,
+  /// The part of the states and of the messages of intents that the line loses.
+  pub(crate) loss: f64,
+}
+
+/// The server of the tests: one world, which applies one step of intents of each player at each of
+/// its steps, and sends a state after each [`STATE_EVERY`] steps.
+pub(crate) struct Net {
+  world: World<Seeded>,
+  links: BTreeMap<Id, Link>,
+  next: u32,
+  starts: Vec<Vec<Start>>,
+  faults: Faults,
+  chance: Seeded,
+  /// Says whether the server drops each message of intents.
+  pub(crate) deaf: bool,
+}
+
+#[derive(Default)]
+struct Link {
+  up: Vec<(u64, Vec<u8>)>,
+  down: Vec<(u64, Heard)>,
+  joined: bool,
+  applied: u32,
+  waiting: VecDeque<(u32, Intents)>,
+}
+
+/// The transport of a client of a [`Net`].
+pub(crate) struct End {
+  net: Rc<RefCell<Net>>,
+  link: Id,
+}
+
+impl Net {
+  pub(crate) fn new(faults: Faults) -> Rc<RefCell<Self>> {
+    Rc::new(RefCell::new(Self {
+      world: World::new(FIRST, Seeded::new(1)),
+      links: BTreeMap::new(),
+      next: 1,
+      starts: Vec::new(),
+      faults,
+      chance: Seeded::new(7),
+      deaf: false,
+    }))
+  }
+
+  /// A transport to the server. Each connection that it opens plays the fighter of the next id,
+  /// from 1.
+  pub(crate) fn end(net: &Rc<RefCell<Self>>) -> End {
+    End { net: Rc::clone(net), link: Id(0) }
+  }
+
+  /// The world of the server, in which a test can add and move a fighter of no client.
+  pub(crate) fn world(&mut self) -> &mut World<Seeded> {
+    &mut self.world
+  }
+
+  /// Plays one step: the server hears each message that is due, applies the next step of intents
+  /// of each player, and sends the state after each [`STATE_EVERY`] steps.
+  pub(crate) fn step(&mut self) {
+    let tick = self.world.state().step() + 1;
+    for (&id, link) in &mut self.links {
+      for bytes in due(&mut link.up, tick) {
+        match Client::decode(&bytes) {
+          Ok(Client::Hello(hello)) => {
+            self.world.add(id, hello.role);
+            link.joined = true;
+            let answer = Answer::Joined { fighter: id, step: self.world.state().step() };
+            let welcome = Server::Welcome(Welcome { version: VERSION, answer }).encode();
+            link.down.push((tick, Heard::Message(welcome)));
+          }
+          Ok(Client::Intents(steps)) if !self.deaf => link.take(&steps),
+          _ => {}
+        }
+      }
+      if let Some((sequence, intents)) = link.waiting.pop_front() {
+        link.applied = sequence;
+        self.world.intend(id, intents);
+      }
+    }
+    self.starts.push(self.world.frame());
+    if tick.is_multiple_of(u64::from(STATE_EVERY)) {
+      let starts = mem::take(&mut self.starts);
+      let shared = Shared { world: self.world.state().clone(), starts }.encode();
+      for link in self.links.values_mut().filter(|link| link.joined) {
+        let state = Heard::Message(shared.state(link.applied));
+        post(&mut link.down, state, tick, self.faults, &mut self.chance);
+      }
+    }
+  }
+}
+
+impl Link {
+  /// Takes each step of `steps` after the last that waits or that the world applied.
+  fn take(&mut self, steps: &Steps) {
+    let last = self.waiting.back().map_or(self.applied, |&(sequence, _)| sequence);
+    let fresh: Vec<(u32, Intents)> = (0..=steps.sequence)
+      .rev()
+      .zip(steps.intents.iter().rev().copied())
+      .take_while(|&(sequence, _)| sequence > last)
+      .collect();
+    self.waiting.extend(fresh.into_iter().rev());
+  }
+}
+
+impl Transport for End {
+  fn open(&mut self) {
+    let mut net = self.net.borrow_mut();
+    self.link = Id(net.next);
+    net.next += 1;
+    let tick = net.world.state().step();
+    net.links.insert(self.link, Link { down: vec![(tick, Heard::Opened)], ..Link::default() });
+  }
+
+  fn send(&mut self, bytes: Vec<u8>) {
+    let net = &mut *self.net.borrow_mut();
+    let tick = net.world.state().step();
+    let link = net.links.get_mut(&self.link).expect("a client sends after it opened");
+    if matches!(Client::decode(&bytes), Ok(Client::Hello(_))) {
+      link.up.push((tick, bytes));
+    } else {
+      post(&mut link.up, bytes, tick, net.faults, &mut net.chance);
+    }
+  }
+
+  fn heard(&mut self) -> Vec<Heard> {
+    let net = &mut *self.net.borrow_mut();
+    let tick = net.world.state().step();
+    let link = net.links.get_mut(&self.link).expect("a client hears after it opened");
+    due(&mut link.down, tick)
+  }
+}
+
+/// Takes each item of `line` that is due at `tick`, in the order of their times.
+fn due<T>(line: &mut Vec<(u64, T)>, tick: u64) -> Vec<T> {
+  line.sort_by_key(|&(at, _)| at);
+  let at = line.partition_point(|&(at, _)| at <= tick);
+  line.drain(..at).map(|(_, item)| item).collect()
+}
+
+/// Puts `item` on `line` at `tick`, with the delay and the spread of `faults`, unless it is lost.
+#[expect(
+  clippy::cast_possible_truncation,
+  clippy::cast_precision_loss,
+  clippy::cast_sign_loss,
+  reason = "a chance from 0 to 1, which it never gives, times a small spread is a whole step"
+)]
+fn post<T>(line: &mut Vec<(u64, T)>, item: T, tick: u64, faults: Faults, chance: &mut Seeded) {
+  if chance.chance() < faults.loss {
+    return;
+  }
+  let spread = (chance.chance() * (faults.spread + 1) as f64) as u64;
+  line.push((tick + faults.delay + spread, item));
+}
+
+/// A transport whose events a test gives, one batch at each call of [`Transport::heard`], and
+/// which keeps each message that the client sends.
+#[derive(Default)]
+pub(crate) struct Script {
+  pub(crate) heard: VecDeque<Vec<Heard>>,
+  pub(crate) sent: Vec<Client>,
+  pub(crate) opens: u32,
+}
+
+impl Script {
+  pub(crate) fn new() -> Rc<RefCell<Self>> {
+    Rc::new(RefCell::new(Self::default()))
+  }
+}
+
+impl Transport for Rc<RefCell<Script>> {
+  fn open(&mut self) {
+    self.borrow_mut().opens += 1;
+  }
+
+  fn send(&mut self, bytes: Vec<u8>) {
+    let message = Client::decode(&bytes).expect("the client sends messages of the protocol");
+    self.borrow_mut().sent.push(message);
+  }
+
+  fn heard(&mut self) -> Vec<Heard> {
+    self.borrow_mut().heard.pop_front().unwrap_or_default()
+  }
+}

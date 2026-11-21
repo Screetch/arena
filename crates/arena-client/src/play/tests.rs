@@ -1,0 +1,272 @@
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use arena_protocol::{Answer, Client, Server, VERSION, Welcome};
+use arena_sim::clip::Clip;
+use arena_sim::moves::{Burst, Fighter, Id, Intents, Key as Move, START, Spray};
+use winit::keyboard::{Key, NamedKey};
+
+use super::Play;
+use crate::online::fake::{End, Faults, Net, Script};
+use crate::online::{Heard, Transport};
+use crate::sprites::FIGURE;
+
+type Shared<T> = Rc<RefCell<T>>;
+
+fn named(key: NamedKey) -> Key {
+  Key::Named(key)
+}
+
+fn letter(text: &str) -> Key {
+  Key::Character(text.into())
+}
+
+/// A play on a window of `size` pixels, on a server with no delay and no loss.
+fn online(size: [u32; 2]) -> (Play<End>, Shared<Net>) {
+  let net = Net::new(Faults::default());
+  (Play::new(size, Net::end(&net)), net)
+}
+
+/// A play that got its first state.
+fn joined(size: [u32; 2]) -> (Play<End>, Shared<Net>) {
+  let (mut play, net) = online(size);
+  play_steps(&mut play, &net, 3);
+  (play, net)
+}
+
+fn fighter<T: Transport>(play: &Play<T>) -> &Fighter {
+  play.session.me().expect("the client predicts its fighter")
+}
+
+/// Plays `steps` steps, one frame of the client and one step of the server for each. The first
+/// frame owes half a step, so that each later frame owes one step whatever the rounding of its
+/// time.
+fn play_steps<T: Transport>(play: &mut Play<T>, net: &Shared<Net>, steps: u32) {
+  let start = if let Some(last) = play.last {
+    last
+  } else {
+    play.frame(-0.5 / 40.0);
+    0.0
+  };
+  for step in 1..=steps {
+    play.frame(start + f64::from(step) / 40.0);
+    net.borrow_mut().step();
+  }
+}
+
+/// A transport that keeps what each call of [`Transport::heard`] gave.
+struct Tape {
+  end: End,
+  heard: Shared<Vec<Vec<Heard>>>,
+}
+
+impl Transport for Tape {
+  fn open(&mut self) {
+    self.end.open();
+  }
+
+  fn send(&mut self, bytes: Vec<u8>) {
+    self.end.send(bytes);
+  }
+
+  fn heard(&mut self) -> Vec<Heard> {
+    let heard = self.end.heard();
+    self.heard.borrow_mut().push(heard.clone());
+    heard
+  }
+}
+
+#[test]
+fn a_play_shows_the_map_alone_until_the_server_gives_its_fighter() {
+  let (mut play, net) = online([1600, 1000]);
+  play_steps(&mut play, &net, 2);
+  assert_eq!(play.sprites(0.0), []);
+  assert_eq!((play.connected(), play.title().as_str()), (true, "arena: connected"));
+  play_steps(&mut play, &net, 1);
+  let (mine, theirs) = (fighter(&play), net.borrow_mut().world().fighters()[&Id(1)].clone());
+  assert_eq!(mine, &theirs);
+  assert_eq!((mine.x, mine.role, mine.weapon), (START[0], 1, 1));
+  assert_eq!(play.view().size(), [1600, 1000]);
+}
+
+#[test]
+fn the_time_of_the_window_plays_40_steps_a_second_and_at_most_5_in_a_frame() {
+  let script = Script::new();
+  let answer = Answer::Joined { fighter: Id(1), step: 0 };
+  let welcome = Server::Welcome(Welcome { version: VERSION, answer }).encode();
+  script.borrow_mut().heard.push_back(vec![Heard::Opened, Heard::Message(welcome)]);
+  let mut play = Play::new([1600, 1000], Rc::clone(&script));
+  let steps = |script: &Shared<Script>| match script.borrow().sent.last() {
+    Some(Client::Intents(steps)) => steps.sequence,
+    _ => 0,
+  };
+  for (now, played) in [(1.0, 0), (1.0625, 2), (1.125, 5), (11.125, 10), (11.1375, 10), (11.15, 11)]
+  {
+    play.frame(now);
+    assert_eq!(steps(&script), played, "{now}");
+  }
+}
+
+#[test]
+fn the_arrows_and_w_a_s_d_move_the_fighter() {
+  let (mut play, net) = joined([1600, 1000]);
+  play_steps(&mut play, &net, 30);
+  for (key, way) in [
+    (named(NamedKey::ArrowRight), 1.0),
+    (letter("D"), 1.0),
+    (named(NamedKey::ArrowLeft), -1.0),
+    (letter("a"), -1.0),
+  ] {
+    let x = fighter(&play).x;
+    assert!(play.key(&key, true));
+    play_steps(&mut play, &net, 10);
+    assert!(play.key(&key, false));
+    play_steps(&mut play, &net, 10);
+    assert!((fighter(&play).x - x) * way > 0.0, "{key:?}");
+  }
+  for key in [named(NamedKey::ArrowUp), letter("w")] {
+    play.key(&key, true);
+    play_steps(&mut play, &net, 8);
+    play.key(&key, false);
+    assert!(fighter(&play).y < 1700.0, "{key:?}");
+    play_steps(&mut play, &net, 60);
+  }
+  for key in [named(NamedKey::ArrowDown), letter("s")] {
+    play.key(&key, true);
+    play_steps(&mut play, &net, 4);
+    let body = fighter(&play).figure().named("spr").and_then(Clip::label);
+    assert_eq!(body, Some("sit"), "{key:?}");
+    play.key(&key, false);
+    play_steps(&mut play, &net, 4);
+  }
+}
+
+#[test]
+fn space_or_shift_plays_the_special_and_the_keys_and_the_wheel_take_a_weapon_or_a_role() {
+  let (mut play, net) = joined([1600, 1000]);
+  play_steps(&mut play, &net, 30);
+  for key in [named(NamedKey::Space), named(NamedKey::Shift)] {
+    assert!(play.key(&key, true));
+    play_steps(&mut play, &net, 1);
+    assert!(play.key(&key, false));
+    assert!((fighter(&play).energy - 40.0).abs() < 1e-9, "{key:?}");
+    play_steps(&mut play, &net, 59);
+  }
+  let weapon = |play: &mut Play<End>| {
+    play_steps(play, &net, 1);
+    fighter(play).weapon
+  };
+  assert!(play.key(&letter("2"), true) && play.key(&letter("2"), false));
+  assert_eq!(weapon(&mut play), 2);
+  play.wheel(true);
+  assert_eq!(weapon(&mut play), 3);
+  play.wheel(false);
+  assert_eq!(weapon(&mut play), 2);
+  assert!(play.key(&letter("C"), true) && play.key(&letter("c"), false));
+  assert_eq!(weapon(&mut play), 4);
+  assert_eq!((fighter(&play).role, fighter(&play).slot), (2, 1));
+  assert!(!play.key(&letter("x"), true) && !play.key(&named(NamedKey::Enter), true));
+}
+
+#[test]
+fn plus_and_minus_zoom_and_the_fighter_aims_at_the_pointer() {
+  let (mut play, net) = joined([1600, 1000]);
+  assert!(play.key(&letter("+"), true));
+  assert!(!play.key(&letter("+"), false));
+  assert!((play.view().scale() - 2f64.powf(0.25)).abs() < 1e-12);
+  assert!(play.key(&letter("-"), true));
+  play.resize([800, 500]);
+  play.point([400.0, 100.0]);
+  let [left, top] = play.camera;
+  play_steps(&mut play, &net, 1);
+  let fighter_now = fighter(&play);
+  assert!(
+    (fighter_now.aim_x - left - 800.0).abs() < 1e-9
+      && (fighter_now.aim_y - top - 200.0).abs() < 1e-9
+  );
+  play.button(true);
+  play_steps(&mut play, &net, 1);
+  assert!(fighter(&play).pressed);
+  play.button(false);
+  play_steps(&mut play, &net, 1);
+  assert!(!fighter(&play).pressed);
+}
+
+/// A view wider and higher than the map centres the camera on it, and the camera moves a quarter
+/// of the way at the first step that has the fighter.
+#[test]
+#[expect(clippy::float_cmp, reason = "the camera moves by exact quarters")]
+fn a_view_larger_than_the_map_centres_the_camera() {
+  let (mut play, net) = online([4800, 1000]);
+  for _ in 0..4 {
+    assert!(play.key(&letter("-"), true));
+  }
+  assert_eq!(play.view().shown(), [9600.0, 2000.0]);
+  play_steps(&mut play, &net, 3);
+  assert_eq!(play.camera, [-600.0, 525.0]);
+}
+
+#[test]
+fn a_frame_measures_the_stuck_shots_the_stains_the_figure_the_shots_the_effects_and_the_drops() {
+  let (mut play, net) = joined([1600, 1000]);
+  play_steps(&mut play, &net, 30);
+  play.point([500.0, 1000.0]);
+  play.button(true);
+  play_steps(&mut play, &net, 2);
+  play.button(false);
+  play_steps(&mut play, &net, 60);
+  let burst = |spray, count, at| Burst { spray, count, at, rotation: 0.0, by: None };
+  for (spray, count, at) in [
+    (Spray::Splash, 3, [300.0, 1700.0]),
+    (Spray::Embers, 3, [300.0, 300.0]),
+    (Spray::Splash, 1, [4000.0, 1000.0]),
+  ] {
+    net.borrow_mut().world().burst(burst(spray, count, at));
+  }
+  play_steps(&mut play, &net, 40);
+  play.key(&named(NamedKey::Space), true);
+  play_steps(&mut play, &net, 6);
+  let drawn = play.frame(play.last.unwrap_or(0.0) + 0.025);
+  let figure = drawn.iter().position(|drawn| drawn.look == FIGURE).expect("the figure shows");
+  let scene = play.session.scene().expect("the scene");
+  let counts =
+    [scene.state.stuck().len(), scene.show.drops().stamps().len(), scene.show.effects().len()];
+  assert_eq!((counts, scene.show.drops().live().len()), ([1, 1, 3], 6));
+  assert_eq!(figure, 2, "the stuck arrow and the stain lie under the figure");
+  assert_eq!(drawn.len(), figure + 1 + 3 + 2, "4 drops lie out of the view and show nothing");
+}
+
+#[test]
+fn two_clients_that_get_the_same_messages_show_the_same_cells() {
+  const OTHER: Id = Id(9);
+  let net = Net::new(Faults { delay: 3, spread: 2, loss: 0.1 });
+  assert!(net.borrow_mut().world().add(OTHER, 1));
+  let heard = Rc::new(RefCell::new(Vec::new()));
+  let mut one = Play::new([1600, 1000], Tape { end: Net::end(&net), heard: Rc::clone(&heard) });
+  let script = Script::new();
+  let mut two = Play::new([1600, 1000], Rc::clone(&script));
+  let (mut figures, mut effects) = (0, 0);
+  for step in 0..300 {
+    let mut keys = [false; 5];
+    keys[Move::Special as usize] = step % 50 == 12;
+    let intents = Intents { keys, aim: [600.0, 1500.0], button: step % 20 < 3, slot: 1, role: 1 };
+    assert!(net.borrow_mut().world().intend(OTHER, intents));
+    hold(&mut one, step);
+    hold(&mut two, step);
+    let now = f64::from(step) / 40.0;
+    let drawn = one.frame(now);
+    script.borrow_mut().heard.extend(heard.borrow_mut().drain(..));
+    assert_eq!(two.frame(now), drawn, "step {step}");
+    figures = figures.max(drawn.iter().filter(|drawn| drawn.look == FIGURE).count());
+    effects += one.session.scene().map_or(0, |scene| scene.show.effects().len());
+    net.borrow_mut().step();
+  }
+  assert_eq!(figures, 2);
+  assert!(effects > 0);
+}
+
+/// Holds the keys of the step `step` of a player that runs and shoots.
+fn hold<T: Transport>(play: &mut Play<T>, step: u32) {
+  play.key(&named(NamedKey::ArrowRight), step % 60 < 30);
+  play.button(step % 25 < 4);
+}

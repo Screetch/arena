@@ -7,6 +7,7 @@ publish.workspace = true
 description = "The client of arena, which draws the world as characters."
 
 [dependencies]
+arena-protocol = { path = "../arena-protocol" }
 arena-sim = { path = "../arena-sim" }
 bytemuck = { version = "1", features = ["derive"] }
 libm = "0.2"
@@ -14,10 +15,21 @@ thiserror = "2"
 wgpu = "30"
 winit = "0.30"
 
+# The transport of a system runs each connection on a thread of its own, with a runtime of tokio,
+# so a frame never waits for the network.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 ab_glyph = "0.2"
 fontdb = "0.24"
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 pollster = "1"
+tokio = { version = "1", features = ["macros", "net", "rt", "sync"] }
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["connect"] }
+
+# The tests of the transport of a system speak to the server of arena on a free port, which a
+# runtime of tokio serves on a thread of its own.
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+arena-server = { path = "../arena-server" }
+tokio = { version = "1", features = ["rt-multi-thread"] }
 
 # A browser gives the glyphs through a canvas and the graphics adapter only to a future. Its
 # adapter comes from WebGPU, else from WebGL2.

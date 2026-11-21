@@ -1,13 +1,16 @@
-//! The window of the client: it moves the events of the window to the play, and draws each frame
-//! at the time of the window.
+//! The window of the client: it moves the events of the window to the play, draws each frame at
+//! the time of the window, and says the state of the connection in its title.
 //!
-//! On a system, `arena-client --frames <n>` ends after n frames, as the gate does under a virtual
-//! display. In a browser, the window is a canvas that the page sizes, and wgpu draws with WebGPU,
-//! else with WebGL2.
+//! On a system, `arena-client [--server <url>] [--frames <n>]` plays on the server at the URL, by
+//! default `ws://127.0.0.1:7800`, and ends after n frames played on the server, as the gate does
+//! under a virtual display. In a browser, the window is a canvas that the page sizes, and wgpu
+//! draws with WebGPU, else with WebGL2.
 
 use std::sync::Arc;
 
 use arena_client::font;
+#[cfg(target_arch = "wasm32")]
+use arena_client::online::Transport;
 use arena_client::paint::Painter;
 use arena_client::play::Play;
 use arena_client::screen::Screen;
@@ -23,17 +26,25 @@ type Font = font::SystemFont;
 #[cfg(target_arch = "wasm32")]
 type Font = font::CanvasFont;
 
+#[cfg(not(target_arch = "wasm32"))]
+type Link = arena_client::online::Socket;
+#[cfg(target_arch = "wasm32")]
+type Link = Unready;
+
 /// The graphics of the window, or why they cannot draw.
 type Opened = Result<Open, Error>;
 
 #[derive(Debug, thiserror::Error)]
 enum Error {
   #[cfg(not(target_arch = "wasm32"))]
-  #[error("the client takes no argument, or --frames <n>")]
+  #[error("the client takes --server <url> and --frames <n>, each with its value")]
   Usage,
   #[cfg(not(target_arch = "wasm32"))]
   #[error("--frames takes a whole number of frames")]
   Frames(#[from] std::num::ParseIntError),
+  #[cfg(not(target_arch = "wasm32"))]
+  #[error("--server takes the URL of a WebSocket, as ws://127.0.0.1:{}", arena_protocol::PORT)]
+  Server(#[from] tokio_tungstenite::tungstenite::Error),
   #[error(transparent)]
   Font(#[from] font::Error),
   #[error("the loop of the events of the window fails")]
@@ -51,8 +62,9 @@ enum Error {
 }
 
 struct Client {
+  /// The frames that the client plays on the server before it ends, when a number is given.
   frames: Option<u32>,
-  font: Option<Font>,
+  start: Option<(Font, Link)>,
   open: Option<Open>,
   proxy: EventLoopProxy<Opened>,
   fault: Option<Error>,
@@ -65,28 +77,48 @@ struct Open {
   queue: wgpu::Queue,
   config: wgpu::SurfaceConfiguration,
   screen: Screen<Font>,
-  play: Play,
+  play: Play<Link>,
+  title: String,
   clock: Clock,
+}
+
+/// The command line of the client of a system.
+#[cfg(not(target_arch = "wasm32"))]
+struct Arguments {
+  server: String,
+  frames: Option<u32>,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 fn main() -> Result<(), Error> {
-  let frames = frames(&std::env::args().skip(1).collect::<Vec<_>>())?;
+  let Arguments { server, frames } = arguments(&std::env::args().skip(1).collect::<Vec<_>>())?;
   let font = Font::find()?;
   eprintln!("arena draws its characters with the font {}", font.name());
+  eprintln!("arena plays on the server at {server}");
   let events = EventLoop::with_user_event().build()?;
-  let mut client = Client::new(&events, frames, font);
+  let mut client = Client::new(&events, frames, font, Link::new(&server));
   events.run_app(&mut client)?;
   client.fault.map_or(Ok(()), Err)
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn frames(arguments: &[String]) -> Result<Option<u32>, Error> {
-  match arguments {
-    [] => Ok(None),
-    [flag, count] if flag == "--frames" => Ok(Some(count.parse()?)),
-    _ => Err(Error::Usage),
+fn arguments(words: &[String]) -> Result<Arguments, Error> {
+  use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+  let server = format!("ws://127.0.0.1:{}", arena_protocol::PORT);
+  let mut arguments = Arguments { server, frames: None };
+  let mut words = words.iter();
+  while let Some(flag) = words.next() {
+    let value = words.next().ok_or(Error::Usage)?;
+    match flag.as_str() {
+      "--frames" => arguments.frames = Some(value.parse()?),
+      "--server" => {
+        value.as_str().into_client_request()?;
+        arguments.server.clone_from(value);
+      }
+      _ => return Err(Error::Usage),
+    }
   }
+  Ok(arguments)
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -98,16 +130,37 @@ fn main() {
   });
   match started {
     Ok((events, font)) => {
-      let client = Client::new(&events, None, font);
+      let client = Client::new(&events, None, font, Unready::default());
       events.spawn_app(client);
     }
     Err(fault) => report(&fault),
   }
 }
 
+/// The web client has no transport to a server yet: each try to connect fails at once, and the
+/// title of the page says why.
+#[cfg(target_arch = "wasm32")]
+#[derive(Default)]
+struct Unready(Vec<arena_client::online::Heard>);
+
+#[cfg(target_arch = "wasm32")]
+impl Transport for Unready {
+  fn open(&mut self) {
+    let why = "the web client has no transport to a server yet".to_owned();
+    self.0.push(arena_client::online::Heard::Closed(why));
+  }
+
+  fn send(&mut self, _: Vec<u8>) {}
+
+  fn heard(&mut self) -> Vec<arena_client::online::Heard> {
+    std::mem::take(&mut self.0)
+  }
+}
+
 impl Client {
-  fn new(events: &EventLoop<Opened>, frames: Option<u32>, font: Font) -> Self {
-    Self { frames, font: Some(font), open: None, proxy: events.create_proxy(), fault: None }
+  fn new(events: &EventLoop<Opened>, frames: Option<u32>, font: Font, link: Link) -> Self {
+    let (start, proxy) = (Some((font, link)), events.create_proxy());
+    Self { frames, start, open: None, proxy, fault: None }
   }
 
   fn fail(&mut self, events: &ActiveEventLoop, fault: Error) {
@@ -118,10 +171,11 @@ impl Client {
 
 impl ApplicationHandler<Opened> for Client {
   fn resumed(&mut self, events: &ActiveEventLoop) {
-    let Some(font) = self.font.take() else { return };
+    let Some((font, link)) = self.start.take() else { return };
     match events.create_window(attributes()) {
       Ok(window) => {
-        open(Open::new(Arc::new(window), events.owned_display_handle(), font), &self.proxy);
+        let display = events.owned_display_handle();
+        open(Open::new(Arc::new(window), display, font, link), &self.proxy);
       }
       Err(fault) => self.fail(events, fault.into()),
     }
@@ -160,7 +214,9 @@ impl ApplicationHandler<Opened> for Client {
       }
       WindowEvent::RedrawRequested => {
         open.draw();
-        if let Some(left) = self.frames.as_mut() {
+        if let Some(left) = self.frames.as_mut()
+          && open.play.connected()
+        {
           *left = left.saturating_sub(1);
           if *left == 0 {
             events.exit();
@@ -223,7 +279,7 @@ fn report(fault: &Error) {
 }
 
 impl Open {
-  async fn new(window: Arc<Window>, display: OwnedDisplayHandle, font: Font) -> Opened {
+  async fn new(window: Arc<Window>, display: OwnedDisplayHandle, font: Font, link: Link) -> Opened {
     let instance = wgpu::util::new_instance_with_webgpu_detection(
       wgpu::InstanceDescriptor::new_with_display_handle(Box::new(display)),
     )
@@ -253,9 +309,10 @@ impl Open {
     surface.configure(&device, &config);
     let screen =
       Screen::new(Painter::new(device.clone(), queue.clone(), config.format, font), FIRST);
-    let play = Play::new([config.width, config.height]);
+    let play = Play::new([config.width, config.height], link);
+    let title = String::new();
     window.focus_window();
-    Ok(Self { window, surface, device, queue, config, screen, play, clock: Clock::new() })
+    Ok(Self { window, surface, device, queue, config, screen, play, title, clock: Clock::new() })
   }
 
   fn resize(&mut self, size: PhysicalSize<u32>) {
@@ -285,6 +342,11 @@ impl Open {
     self.screen.draw(self.play.view(), &sprites, &target);
     self.window.pre_present_notify();
     self.queue.present(frame);
+    let title = self.play.title();
+    if title != self.title {
+      self.window.set_title(&title);
+      self.title = title;
+    }
   }
 }
 
