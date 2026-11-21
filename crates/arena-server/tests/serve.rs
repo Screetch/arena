@@ -1,0 +1,278 @@
+//! The server on a free port of this machine, in the process of the test, with clients that speak
+//! to it over a WebSocket.
+#![expect(
+  clippy::expect_used,
+  reason = "a test fails at once when the server does not answer as its clients need"
+)]
+#![expect(
+  clippy::disallowed_methods,
+  reason = "each test starts a runtime of its own on its thread and blocks on it until it ends"
+)]
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsString;
+use std::io::ErrorKind;
+use std::net::SocketAddr;
+use std::process::Command;
+use std::time::Duration;
+
+use arena_protocol::{
+  Answer, Client, Hello, Refusal, Server, Shared, State, Steps, VERSION, Welcome,
+};
+use arena_server::{Error, run, serve};
+use arena_sim::map::FIRST;
+use arena_sim::moves::{Fighter, Id, Intents, Key, START, World};
+use futures_util::{SinkExt, StreamExt};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
+use tokio::time::{Instant, sleep, timeout};
+use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async};
+
+/// The longest wait of a test for the server, which a loaded machine does not cross.
+const LIMIT: Duration = Duration::from_secs(60);
+
+/// The time after which the server takes out a client that sends nothing.
+const SILENCE: Duration = Duration::from_secs(5);
+
+type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
+
+async fn started() -> SocketAddr {
+  let listener = TcpListener::bind("127.0.0.1:0").await.expect("a free port binds");
+  let address = listener.local_addr().expect("a bound port has an address");
+  tokio::spawn(serve(listener));
+  address
+}
+
+async fn connected(address: SocketAddr) -> Socket {
+  let url = format!("ws://{address}");
+  let (socket, _) =
+    timeout(LIMIT, connect_async(url)).await.expect("in time").expect("a WebSocket");
+  socket
+}
+
+async fn send(socket: &mut Socket, message: &Client) {
+  socket.send(Message::binary(message.encode())).await.expect("the server reads");
+}
+
+async fn received(socket: &mut Socket) -> Server {
+  let message = timeout(LIMIT, socket.next()).await.expect("in time").expect("open").expect("read");
+  Server::decode(&message.into_data()).expect("a message of the protocol")
+}
+
+/// The answer of the server to a hello of `version` and `role`.
+async fn hello(socket: &mut Socket, version: u16, role: u8) -> Answer {
+  send(socket, &Client::Hello(Hello { version, role })).await;
+  match received(socket).await {
+    Server::Welcome(Welcome { version: VERSION, answer }) => answer,
+    other => panic!("{other:?}"),
+  }
+}
+
+/// The fighter of a player that joins with `role`.
+async fn joined(socket: &mut Socket, role: u8) -> Id {
+  match hello(socket, VERSION, role).await {
+    Answer::Joined { fighter, .. } => fighter,
+    Answer::Refused(refusal) => panic!("{refusal:?}"),
+  }
+}
+
+/// The next state that `socket` receives.
+async fn state(socket: &mut Socket) -> State {
+  match received(socket).await {
+    Server::State(state) => state,
+    Server::Welcome(welcome) => panic!("{welcome:?}"),
+  }
+}
+
+/// The first state that `socket` receives for which `done` holds.
+async fn until(socket: &mut Socket, mut done: impl FnMut(&State) -> bool) -> State {
+  let waited = async {
+    loop {
+      let state = state(socket).await;
+      if done(&state) {
+        return state;
+      }
+    }
+  };
+  timeout(LIMIT, waited).await.expect("the state comes in time")
+}
+
+fn fighters(shared: &Shared) -> BTreeMap<Id, Fighter> {
+  World::from_state(FIRST, shared.world.clone()).fighters().clone()
+}
+
+fn ids(state: &State) -> BTreeSet<Id> {
+  fighters(&state.shared).into_keys().collect()
+}
+
+/// The intents of a player of the role 1 that runs to the right.
+fn running() -> Intents {
+  let mut keys = [false; 5];
+  keys[Key::Right as usize] = true;
+  Intents { keys, aim: [START[0] + 100.0, START[1] - 60.0], button: false, slot: 1, role: 1 }
+}
+
+fn steps(sequence: u32) -> Client {
+  Client::Intents(Steps { sequence, intents: [running(); 3] })
+}
+
+#[tokio::test]
+async fn two_clients_join_and_each_sees_the_fighter_of_the_other() {
+  let address = started().await;
+  let (mut one, mut two) = (connected(address).await, connected(address).await);
+  assert_eq!(joined(&mut one, 1).await, Id(1));
+  assert_eq!(joined(&mut two, 3).await, Id(2));
+  for socket in [&mut one, &mut two] {
+    let state = until(socket, |state| ids(state).len() == 2).await;
+    let roles: Vec<(Id, u8)> =
+      fighters(&state.shared).iter().map(|(&id, fighter)| (id, fighter.role)).collect();
+    assert_eq!(roles, [(Id(1), 1), (Id(2), 3)]);
+  }
+}
+
+#[tokio::test]
+async fn one_moves_and_the_other_sees_the_same_states() {
+  let address = started().await;
+  let (mut one, mut two) = (connected(address).await, connected(address).await);
+  let mover = joined(&mut one, 1).await;
+  joined(&mut two, 1).await;
+  for sequence in 1..=8 {
+    send(&mut one, &steps(sequence)).await;
+  }
+  let mut seen = BTreeMap::new();
+  let last = until(&mut one, |state| {
+    seen.insert(state.shared.world.step(), state.shared.clone());
+    state.applied == 8 && fighters(&state.shared)[&mover].x > START[0]
+  })
+  .await;
+  let mut same = 0;
+  let after = until(&mut two, |state| {
+    assert_eq!(state.applied, 0);
+    if let Some(shared) = seen.get(&state.shared.world.step()) {
+      assert_eq!(shared, &state.shared);
+      same += 1;
+    }
+    state.shared.world.step() >= last.shared.world.step()
+  })
+  .await;
+  assert!(same > 0);
+  assert!(fighters(&after.shared)[&mover].x > START[0]);
+}
+
+#[tokio::test]
+async fn one_leaves_and_its_fighter_leaves_the_state_of_the_other() {
+  let address = started().await;
+  let (mut one, mut two) = (connected(address).await, connected(address).await);
+  joined(&mut one, 1).await;
+  let stays = joined(&mut two, 2).await;
+  until(&mut two, |state| ids(state).len() == 2).await;
+  one.close(None).await.expect("the client closes");
+  until(&mut two, |state| ids(state) == BTreeSet::from([stays])).await;
+}
+
+#[tokio::test]
+async fn a_client_that_sends_nothing_for_5_seconds_leaves() {
+  let address = started().await;
+  let (mut one, mut two) = (connected(address).await, connected(address).await);
+  let start = Instant::now();
+  joined(&mut one, 1).await;
+  let stays = joined(&mut two, 2).await;
+  let mut sequence = 0;
+  let waited = async {
+    loop {
+      sequence += 1;
+      send(&mut two, &steps(sequence)).await;
+      if ids(&state(&mut two).await) == BTreeSet::from([stays]) {
+        return start.elapsed();
+      }
+    }
+  };
+  let gone = timeout(LIMIT, waited).await.expect("the silent client leaves in time");
+  assert!(gone >= SILENCE, "{gone:?}");
+}
+
+#[tokio::test]
+async fn a_client_of_another_version_gets_a_refusal_and_its_connection_ends() {
+  let mut socket = connected(started().await).await;
+  assert_eq!(hello(&mut socket, VERSION + 1, 1).await, Answer::Refused(Refusal::Version));
+  let rest: Vec<_> = timeout(LIMIT, socket.collect()).await.expect("the connection ends in time");
+  assert!(matches!(rest.as_slice(), [Ok(Message::Close(None))]), "{rest:?}");
+}
+
+#[tokio::test]
+async fn the_server_listens_on_the_address_of_its_command_line() {
+  // Another connection of the machine can take a free port before the server binds it, so the test
+  // then tries another port.
+  for _ in 0..10 {
+    let address = std::net::TcpListener::bind("127.0.0.1:0")
+      .and_then(|listener| listener.local_addr())
+      .expect("a free port binds");
+    let words = ["--listen".to_owned(), address.to_string()];
+    let mut server = tokio::spawn(async move { run(&words.map(OsString::from)).await });
+    let url = format!("ws://{address}");
+    let opened = async {
+      loop {
+        if let Ok((socket, _)) = connect_async(&url).await {
+          return socket;
+        }
+        sleep(Duration::from_millis(20)).await;
+      }
+    };
+    let listened = async {
+      tokio::select! {
+        socket = opened => Some(socket),
+        ended = &mut server => match ended {
+          Ok(Err(Error::Listen { source, .. })) if source.kind() == ErrorKind::AddrInUse => None,
+          other => panic!("the server ends: {other:?}"),
+        },
+      }
+    };
+    if let Some(mut socket) = timeout(LIMIT, listened).await.expect("the server listens in time") {
+      assert_eq!(joined(&mut socket, 1).await, Id(1));
+      return;
+    }
+  }
+  panic!("each free port went to another connection before the server bound it");
+}
+
+#[tokio::test]
+async fn a_connection_that_is_no_websocket_ends_and_plays_no_fighter() {
+  let address = started().await;
+  let mut raw = TcpStream::connect(address).await.expect("the server accepts");
+  raw.write_all(b"GET / HTTP/1.1\r\n\r\n").await.expect("the server reads");
+  let mut answer = Vec::new();
+  timeout(LIMIT, raw.read_to_end(&mut answer)).await.expect("in time").expect("the server ends it");
+  let mut socket = connected(address).await;
+  let fighter = joined(&mut socket, 1).await;
+  assert_eq!(fighter, Id(2));
+  until(&mut socket, |state| ids(state) == BTreeSet::from([fighter])).await;
+}
+
+#[tokio::test]
+async fn an_address_that_another_listener_holds_stops_the_server() {
+  let listener = TcpListener::bind("127.0.0.1:0").await.expect("a free port binds");
+  let address = listener.local_addr().expect("a bound port has an address");
+  let words = ["--listen".to_owned(), address.to_string()];
+  let Err(fault) = run(&words.map(OsString::from)).await;
+  match fault {
+    Error::Listen { address: at, source } => {
+      assert_eq!((at, source.kind()), (address, ErrorKind::AddrInUse));
+    }
+    Error::Usage => panic!("{fault:?}"),
+  }
+}
+
+#[test]
+fn the_binary_refuses_another_command_line_and_says_its_shape() {
+  let output = Command::new(env!("CARGO_BIN_EXE_arena-server"))
+    .args(["--port", "7800"])
+    .output()
+    .expect("the binary runs");
+  assert_eq!(output.status.code(), Some(1));
+  assert_eq!(
+    String::from_utf8_lossy(&output.stderr),
+    "the command line is not arena-server [--listen <address>], as arena-server --listen 127.0.0.1:7800\n"
+  );
+  assert!(output.stdout.is_empty());
+}
