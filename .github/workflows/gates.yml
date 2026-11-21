@@ -192,7 +192,9 @@ jobs:
     # The web client: clippy on the client built for WebAssembly, its page, its WebAssembly and the glue of
     # wasm-bindgen, as script/web.sh builds them, and its tests in the headless Chrome that the image of the runner
     # holds with its driver. The glue and the runner of the tests need the commands of wasm-bindgen at the version of
-    # the crate that Cargo.lock holds. No job opens the page.
+    # the crate that Cargo.lock holds. The test of the socket of the page joins the server, which the job starts before
+    # the tests and ends by its pid. It fails unless both exit with 0 and the server printed the join of the test. No
+    # job opens the page.
     name: the web
     needs: scope
     if: needs.scope.outputs.code == 'true'
@@ -209,14 +211,25 @@ jobs:
         with:
           tool: wasm-bindgen@${{ steps.bindgen.outputs.version }}
       - run: >-
-          cargo clippy --locked -p arena-client --target wasm32-unknown-unknown --lib --bins --test canvas
+          cargo clippy --locked -p arena-client --target wasm32-unknown-unknown --lib --bins --test browser
           -- -D warnings
       - run: sh script/web.sh
       # Chrome draws the glyphs of the tests from the monospace font of the system, which DejaVu gives.
       - run: |
           sudo apt-get update -q
           sudo apt-get install -y -q --no-install-recommends fonts-dejavu-core
-      - run: CHROMEDRIVER="$CHROMEWEBDRIVER/chromedriver" sh script/web.sh test
+      - run: cargo build --locked -p arena-server --bins
+      - run: |
+          target/debug/arena-server > "$RUNNER_TEMP/server.log" &
+          server=$!
+          tests=0
+          CHROMEDRIVER="$CHROMEWEBDRIVER/chromedriver" sh script/web.sh test || tests=$?
+          kill "$server"
+          ended=0
+          wait "$server" || ended=$?
+          cat "$RUNNER_TEMP/server.log"
+          echo "the tests exit with $tests, and the server with $ended"
+          grep -q '^player 1 joins' "$RUNNER_TEMP/server.log" && [ "$tests" -eq 0 ] && [ "$ended" -eq 0 ]
       - uses: ./.github/actions/clear
 
   gates:

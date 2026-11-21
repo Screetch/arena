@@ -28,8 +28,9 @@ The shape of the game is fixed, and each crate serves it:
   may add one for free bodies, never for the fighters.
 - The client opens its window with winit and draws with wgpu.
 - The same client runs in a browser, built for WebAssembly: its window is a canvas of the page, wgpu draws there with
-  WebGPU, else with WebGL2, and the browser draws its glyphs from the fonts of the system. Only the start, the window
-  and the source of the glyphs differ from the native client.
+  WebGPU, else with WebGL2, the browser draws its glyphs from the fonts of the system, and the WebSocket of the page
+  carries the messages to the server. Only the start, the window, the time, the transport and the source of the glyphs
+  differ from the native client, so a web client and a native client play in the same game on the same server.
 - The game does not use Bevy.
 
 The files beside the crates:
@@ -231,19 +232,22 @@ fix what your change broke, and report what was broken before.
   each in a terminal of its own. Each client opens a window and plays on the server at `ws://127.0.0.1:7800`, or at
   the URL that `--server <url>` gives. A client on another machine needs a server that listens on its network, as
   `--listen 0.0.0.0:7800`. The title of each window says whether the client connects, plays, or was refused, and why.
-  A client with no server shows the map with no fighter and tries again each second.
+  A client with no server shows the map with no fighter and tries again each second. A player in a browser runs
+  `sh script/web.sh serve` beside the server and opens `http://127.0.0.1:8000` in a tab for each player, beside the
+  native clients or in their place: the page plays on the server at `ws://<the host of the page>:7800`, or at the URL
+  that its parameter `server` gives, as `http://127.0.0.1:8000/?server=ws://10.0.0.2:7800`. The text at the top of
+  the page says whether it connects, plays, or was refused, and why.
 - `sh script/web.sh [serve | test]`: build the web client into `target/web`, with its page from
   `crates/arena-client/web/`, in a slot of `script/build-slot.sh`. With `serve`, the script then serves it on
-  `http://127.0.0.1:8000`, or on the port that `PORT` gives, and opens no browser. To see the page locally, a person
-  runs `sh script/web.sh serve` and opens that address in a browser. The web client has no transport to the server yet,
-  so the page shows the map with no fighter, and its title says why. With `test`, it runs the tests of
-  `crates/arena-client/tests/` in place of the build, in a headless
+  `http://127.0.0.1:8000`, or on the port that `PORT` gives, and opens no browser: the line above says how a person
+  plays the page. With `test`, it runs the tests of `crates/arena-client/tests/` in place of the build, in a headless
   browser, through the driver that `CHROMEDRIVER` or `GECKODRIVER` names, else the one on the `PATH`. The tests draw on
-  WebGL2, which Chrome gives with no GPU only through the options of `crates/arena-client/webdriver.json`. It needs
+  WebGL2, which Chrome gives with no GPU only through the options of `crates/arena-client/webdriver.json`, and the test
+  of the socket of the page joins the server at `127.0.0.1:7800`, which must listen before they start. It needs
   the commands `wasm-bindgen` and `wasm-bindgen-test-runner` at the version of the crate in `Cargo.lock`, which
   `sh script/web.sh version` prints: install them with `cargo install wasm-bindgen-cli --version <version> --locked`.
   The lints of the web client are
-  `cargo clippy -p arena-client --target wasm32-unknown-unknown --lib --bins --test canvas -- -D warnings`.
+  `cargo clippy -p arena-client --target wasm32-unknown-unknown --lib --bins --test browser -- -D warnings`.
 
 ## The gates and the releases
 
@@ -260,9 +264,11 @@ Every pull request and every push to `main` runs the gates in `.github/workflows
 - `the window` starts the server, runs the native client on a virtual display of Linux, Xvfb, for 30 frames that it
   plays on that server, ends the server by its pid, and fails unless both exit with 0 and the server printed the join
   of the client, since the coverage leaves out `crates/arena-client/src/main.rs`, which only moves the events of the
-  window. Never run the client on this machine: its window takes the mouse and the keyboard of the owner. `the web` runs clippy on
-  the web client, builds it with `script/web.sh`, and runs its tests in a headless Chrome with `script/web.sh test`.
-  Each job runs when the scope says that the change needs the suite. No job opens the page of the web client.
+  window. Never run the client on this machine: its window takes the mouse and the keyboard of the owner. `the web`
+  runs clippy on the web client, builds it with `script/web.sh`, starts the server, runs the tests of the browser in a
+  headless Chrome with `script/web.sh test`, ends the server by its pid, and fails unless both exit with 0 and the
+  server printed the join of the test. Each job runs when the scope says that the change needs the suite. No job opens
+  the page of the web client.
 - `the gates` stands for all the jobs, and a job that the scope skips passes there, so a ruleset of `main` requires
   this check alone, with `the title` and `the contract`.
 
