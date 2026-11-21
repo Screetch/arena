@@ -1,11 +1,12 @@
 # arena
 
 arena is a multiplayer game of arenas in 2D, in Rust, at its start. The workspace of cargo, `Cargo.toml`, keeps each
-crate in `crates/`, and the crates of the game come one by one, each in a pull request. Today the workspace holds three
+crate in `crates/`, and the crates of the game come one by one, each in a pull request. Today the workspace holds four
 crates: `crates/arena-sim`, the shared simulation, which holds the map of the world, the clips of the figure and of its
 effects, and the moves of a fighter; `crates/arena-protocol`, the messages between a client and the server and their
-codec; and `crates/arena-client`, the client, which plays a fighter on the map with the keys and the mouse and draws
-them as characters. Claude Code reads this file through `CLAUDE.md`, which holds only `@AGENTS.md`.
+codec; `crates/arena-server`, the server, which runs one game on the first map for each player that connects, with no
+rooms and no modes yet; and `crates/arena-client`, the client, which plays a fighter on the map with the keys and the
+mouse and draws them as characters. Claude Code reads this file through `CLAUDE.md`, which holds only `@AGENTS.md`.
 
 The shape of the game is fixed, and each crate serves it:
 
@@ -218,6 +219,11 @@ fix what your change broke, and report what was broken before.
 - `printf '%s\n' <paths> | sh script/scope.sh`, or `sh script/scope.sh --all`: say which jobs of the gates a change
   needs, as the job `the scope` does.
 - `python3 script/title.py "<title>"`: check the title of a pull request, as the check `the title` does.
+- `sh script/build-slot.sh cargo build -p arena-server`, then `target/debug/arena-server`: start the server locally. It
+  listens for WebSockets on `127.0.0.1:7800`, the port `PORT` of `crates/arena-protocol`, or on the address that
+  `--listen <address>` gives. It prints one line when it starts, one when a player joins and one when a player leaves,
+  and it runs until you stop it. Do not start it with `cargo run` through `script/build-slot.sh`: the slot would stay
+  held for as long as the server runs, and the builds of the other worktrees would wait for it.
 - `sh script/web.sh [serve | test]`: build the web client into `target/web`, with its page from
   `crates/arena-client/web/`, in a slot of `script/build-slot.sh`. With `serve`, the script then serves it on
   `http://127.0.0.1:8000`, or on the port that `PORT` gives, and opens no browser. To play the page locally, a person
