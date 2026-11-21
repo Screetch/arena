@@ -9,34 +9,33 @@ use std::process::ExitCode;
 )]
 #[tokio::main]
 async fn main() -> ExitCode {
-  let stop = stopping();
-  let arguments = std::env::args_os().skip(1).collect::<Vec<_>>();
+  guarded(serving(std::env::args_os().skip(1).collect())).await
+}
+
+/// Serves until the server cannot start, which gives the exit code of a failure.
+async fn serving(arguments: Vec<std::ffi::OsString>) -> ExitCode {
+  let Err(fault) = arena_server::run(&arguments).await;
+  eprintln!("{fault}");
+  ExitCode::FAILURE
+}
+
+/// Runs `serve` until it ends or the signal SIGTERM stops the server, which then exits with 0.
+#[cfg(unix)]
+#[expect(clippy::expect_used, reason = "a process of Unix can always listen to SIGTERM")]
+async fn guarded(serve: impl Future<Output = ExitCode>) -> ExitCode {
+  use tokio::signal::unix::{SignalKind, signal};
+  let mut terminate = signal(SignalKind::terminate()).expect("a process listens to SIGTERM");
   tokio::select! {
-    ended = arena_server::run(&arguments) => {
-      let Err(fault) = ended;
-      eprintln!("{fault}");
-      ExitCode::FAILURE
-    }
-    () = stop => {
+    code = serve => code,
+    _ = terminate.recv() => {
       println!("arena-server stops");
       ExitCode::SUCCESS
     }
   }
 }
 
-/// The signal that stops the server, which it listens to before it serves.
-#[cfg(unix)]
-#[expect(clippy::expect_used, reason = "a process of Unix can always listen to SIGTERM")]
-fn stopping() -> impl Future<Output = ()> {
-  use tokio::signal::unix::{SignalKind, signal};
-  let mut terminate = signal(SignalKind::terminate()).expect("a process listens to SIGTERM");
-  async move {
-    terminate.recv().await;
-  }
-}
-
 /// No signal stops the server on another system.
 #[cfg(not(unix))]
-fn stopping() -> impl Future<Output = ()> {
-  std::future::pending()
+async fn guarded(serve: impl Future<Output = ExitCode>) -> ExitCode {
+  serve.await
 }
