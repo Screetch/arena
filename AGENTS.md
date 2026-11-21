@@ -243,8 +243,8 @@ fix what your change broke, and report what was broken before.
   plays the page. With `test`, it runs the tests of `crates/arena-client/tests/` in place of the build, in a headless
   browser, through the driver that `CHROMEDRIVER` or `GECKODRIVER` names, else the one on the `PATH`. The tests draw on
   WebGL2, which Chrome gives with no GPU only through the options of `crates/arena-client/webdriver.json`, and the test
-  of the socket of the page joins the server at `127.0.0.1:7800`, which must listen before they start. It needs
-  the commands `wasm-bindgen` and `wasm-bindgen-test-runner` at the version of the crate in `Cargo.lock`, which
+  of the socket of the page joins the server at `127.0.0.1:7800`, which must listen before they start. It needs the
+  commands `wasm-bindgen` and `wasm-bindgen-test-runner` at the version of the crate in `Cargo.lock`, which
   `sh script/web.sh version` prints: install them with `cargo install wasm-bindgen-cli --version <version> --locked`.
   The lints of the web client are
   `cargo clippy -p arena-client --target wasm32-unknown-unknown --lib --bins --test browser -- -D warnings`.
@@ -262,10 +262,10 @@ Every pull request and every push to `main` runs the gates in `.github/workflows
 - `the suite` runs `cargo coverage` on Linux, and `the crate on` runs clippy and `cargo coverage` on Windows and on
   macOS, each when the scope says that the change needs it.
 - `the window` starts the server, runs the native client on a virtual display of Linux, Xvfb, for 30 frames that it
-  plays on that server, ends the server by its pid, and fails unless both exit with 0 and the server printed the join
-  of the client, since the coverage leaves out `crates/arena-client/src/main.rs`, which only moves the events of the
-  window. Never run the client on this machine: its window takes the mouse and the keyboard of the owner. `the web`
-  runs clippy on the web client, builds it with `script/web.sh`, starts the server, runs the tests of the browser in a
+  plays on that server, ends the server by its pid, and fails unless both exit with 0 and the server printed the join of
+  the client, since the coverage leaves out `crates/arena-client/src/main.rs`, which only moves the events of the
+  window. Never run the client on this machine: its window takes the mouse and the keyboard of the owner. `the web` runs
+  clippy on the web client, builds it with `script/web.sh`, starts the server, runs the tests of the browser in a
   headless Chrome with `script/web.sh test`, ends the server by its pid, and fails unless both exit with 0 and the
   server printed the join of the test. Each job runs when the scope says that the change needs the suite. No job opens
   the page of the web client.
