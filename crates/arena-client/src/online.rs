@@ -10,6 +10,8 @@
 
 #[cfg(test)]
 pub(crate) mod fake;
+#[cfg(target_arch = "wasm32")]
+mod page;
 #[cfg(not(target_arch = "wasm32"))]
 mod socket;
 #[cfg(test)]
@@ -24,6 +26,8 @@ use arena_protocol::{
 use arena_sim::map::FIRST;
 use arena_sim::moves::{Fighter, Id, Intents, Seeded, World};
 
+#[cfg(target_arch = "wasm32")]
+pub use page::Socket;
 #[cfg(not(target_arch = "wasm32"))]
 pub use socket::Socket;
 use timeline::Timeline;

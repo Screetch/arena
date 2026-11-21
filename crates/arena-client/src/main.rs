@@ -3,14 +3,14 @@
 //!
 //! On a system, `arena-client [--server <url>] [--frames <n>]` plays on the server at the URL, by
 //! default `ws://127.0.0.1:7800`, and ends after n frames played on the server, as the gate does
-//! under a virtual display. In a browser, the window is a canvas that the page sizes, and wgpu
-//! draws with WebGPU, else with WebGL2.
+//! under a virtual display. In a browser, the window is a canvas that the page sizes, wgpu draws
+//! with WebGPU, else with WebGL2, the client plays on the server that the page names, and the text
+//! of the page says the state of the connection.
 
 use std::sync::Arc;
 
 use arena_client::font;
-#[cfg(target_arch = "wasm32")]
-use arena_client::online::Transport;
+use arena_client::online::Socket;
 use arena_client::paint::Painter;
 use arena_client::play::Play;
 use arena_client::screen::Screen;
@@ -25,11 +25,6 @@ use winit::window::{Window, WindowAttributes, WindowId};
 type Font = font::SystemFont;
 #[cfg(target_arch = "wasm32")]
 type Font = font::CanvasFont;
-
-#[cfg(not(target_arch = "wasm32"))]
-type Link = arena_client::online::Socket;
-#[cfg(target_arch = "wasm32")]
-type Link = Unready;
 
 /// The graphics of the window, or why they cannot draw.
 type Opened = Result<Open, Error>;
@@ -64,7 +59,7 @@ enum Error {
 struct Client {
   /// The frames that the client plays on the server before it ends, when a number is given.
   frames: Option<u32>,
-  start: Option<(Font, Link)>,
+  start: Option<(Font, Socket)>,
   open: Option<Open>,
   proxy: EventLoopProxy<Opened>,
   fault: Option<Error>,
@@ -77,7 +72,7 @@ struct Open {
   queue: wgpu::Queue,
   config: wgpu::SurfaceConfiguration,
   screen: Screen<Font>,
-  play: Play<Link>,
+  play: Play<Socket>,
   title: String,
   clock: Clock,
 }
@@ -96,7 +91,7 @@ fn main() -> Result<(), Error> {
   eprintln!("arena draws its characters with the font {}", font.name());
   eprintln!("arena plays on the server at {server}");
   let events = EventLoop::with_user_event().build()?;
-  let mut client = Client::new(&events, frames, font, Link::new(&server));
+  let mut client = Client::new(&events, frames, font, Socket::new(&server));
   events.run_app(&mut client)?;
   client.fault.map_or(Ok(()), Err)
 }
@@ -130,35 +125,15 @@ fn main() {
   });
   match started {
     Ok((events, font)) => {
-      let client = Client::new(&events, None, font, Unready::default());
+      let client = Client::new(&events, None, font, Socket::page());
       events.spawn_app(client);
     }
     Err(fault) => report(&fault),
   }
 }
 
-/// The web client has no transport to a server yet: each try to connect fails at once, and the
-/// title of the page says why.
-#[cfg(target_arch = "wasm32")]
-#[derive(Default)]
-struct Unready(Vec<arena_client::online::Heard>);
-
-#[cfg(target_arch = "wasm32")]
-impl Transport for Unready {
-  fn open(&mut self) {
-    let why = "the web client has no transport to a server yet".to_owned();
-    self.0.push(arena_client::online::Heard::Closed(why));
-  }
-
-  fn send(&mut self, _: Vec<u8>) {}
-
-  fn heard(&mut self) -> Vec<arena_client::online::Heard> {
-    std::mem::take(&mut self.0)
-  }
-}
-
 impl Client {
-  fn new(events: &EventLoop<Opened>, frames: Option<u32>, font: Font, link: Link) -> Self {
+  fn new(events: &EventLoop<Opened>, frames: Option<u32>, font: Font, link: Socket) -> Self {
     let (start, proxy) = (Some((font, link)), events.create_proxy());
     Self { frames, start, open: None, proxy, fault: None }
   }
@@ -279,7 +254,12 @@ fn report(fault: &Error) {
 }
 
 impl Open {
-  async fn new(window: Arc<Window>, display: OwnedDisplayHandle, font: Font, link: Link) -> Opened {
+  async fn new(
+    window: Arc<Window>,
+    display: OwnedDisplayHandle,
+    font: Font,
+    link: Socket,
+  ) -> Opened {
     let instance = wgpu::util::new_instance_with_webgpu_detection(
       wgpu::InstanceDescriptor::new_with_display_handle(Box::new(display)),
     )
@@ -344,8 +324,27 @@ impl Open {
     self.queue.present(frame);
     let title = self.play.title();
     if title != self.title {
-      self.window.set_title(&title);
+      say(&self.window, &title);
       self.title = title;
+    }
+  }
+}
+
+/// Says the state of the connection in the title of the window.
+#[cfg(not(target_arch = "wasm32"))]
+fn say(window: &Window, state: &str) {
+  window.set_title(state);
+}
+
+/// Says the state of the connection in the title and in the text of the page, since a browser
+/// shows the title of a canvas nowhere.
+#[cfg(target_arch = "wasm32")]
+fn say(_: &Window, state: &str) {
+  let page = web_sys::window().and_then(|window| window.document());
+  if let Some(page) = page {
+    page.set_title(state);
+    if let Some(text) = page.get_element_by_id("state") {
+      text.set_text_content(Some(state));
     }
   }
 }
