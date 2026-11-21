@@ -5,8 +5,9 @@ crate in `crates/`, and the crates of the game come one by one, each in a pull r
 crates: `crates/arena-sim`, the shared simulation, which holds the map of the world, the clips of the figure and of its
 effects, and the moves of a fighter; `crates/arena-protocol`, the messages between a client and the server and their
 codec; `crates/arena-server`, the server, which runs one game on the first map for each player that connects, with no
-rooms and no modes yet; and `crates/arena-client`, the client, which plays a fighter on the map with the keys and the
-mouse and draws them as characters. Claude Code reads this file through `CLAUDE.md`, which holds only `@AGENTS.md`.
+rooms and no modes yet; and `crates/arena-client`, the client, which plays a fighter on that server with the keys and
+the mouse and draws the world of the server as characters. Claude Code reads this file through `CLAUDE.md`, which
+holds only `@AGENTS.md`.
 
 The shape of the game is fixed, and each crate serves it:
 
@@ -222,13 +223,21 @@ fix what your change broke, and report what was broken before.
 - `sh script/build-slot.sh cargo build -p arena-server`, then `target/debug/arena-server`: start the server locally. It
   listens for WebSockets on `127.0.0.1:7800`, the port `PORT` of `crates/arena-protocol`, or on the address that
   `--listen <address>` gives. It prints one line when it starts, one when a player joins and one when a player leaves,
-  and it runs until you stop it. Do not start it with `cargo run` through `script/build-slot.sh`: the slot would stay
-  held for as long as the server runs, and the builds of the other worktrees would wait for it.
+  and it runs until you stop it: `kill <pid>` sends SIGTERM, and the server prints one line and exits with 0. Do not
+  start it with `cargo run` through `script/build-slot.sh`: the slot would stay held for as long as the server runs,
+  and the builds of the other worktrees would wait for it.
+- To play locally with several players, a person starts the server as the line above says, then builds the client with
+  `sh script/build-slot.sh cargo build -p arena-client` and starts `target/debug/arena-client` once for each player,
+  each in a terminal of its own. Each client opens a window and plays on the server at `ws://127.0.0.1:7800`, or at
+  the URL that `--server <url>` gives. A client on another machine needs a server that listens on its network, as
+  `--listen 0.0.0.0:7800`. The title of each window says whether the client connects, plays, or was refused, and why.
+  A client with no server shows the map with no fighter and tries again each second.
 - `sh script/web.sh [serve | test]`: build the web client into `target/web`, with its page from
   `crates/arena-client/web/`, in a slot of `script/build-slot.sh`. With `serve`, the script then serves it on
-  `http://127.0.0.1:8000`, or on the port that `PORT` gives, and opens no browser. To play the page locally, a person
-  runs `sh script/web.sh serve` and opens that address in a browser: the keys, the mouse and the wheel play as in the
-  native client. With `test`, it runs the tests of `crates/arena-client/tests/` in place of the build, in a headless
+  `http://127.0.0.1:8000`, or on the port that `PORT` gives, and opens no browser. To see the page locally, a person
+  runs `sh script/web.sh serve` and opens that address in a browser. The web client has no transport to the server yet,
+  so the page shows the map with no fighter, and its title says why. With `test`, it runs the tests of
+  `crates/arena-client/tests/` in place of the build, in a headless
   browser, through the driver that `CHROMEDRIVER` or `GECKODRIVER` names, else the one on the `PATH`. The tests draw on
   WebGL2, which Chrome gives with no GPU only through the options of `crates/arena-client/webdriver.json`. It needs
   the commands `wasm-bindgen` and `wasm-bindgen-test-runner` at the version of the crate in `Cargo.lock`, which
@@ -248,9 +257,10 @@ Every pull request and every push to `main` runs the gates in `.github/workflows
   with the width read against the base of a pull request.
 - `the suite` runs `cargo coverage` on Linux, and `the crate on` runs clippy and `cargo coverage` on Windows and on
   macOS, each when the scope says that the change needs it.
-- `the window` runs the native client on a virtual display of Linux, Xvfb, for 30 frames, and fails unless it exits with
-  0, since the coverage leaves out `crates/arena-client/src/main.rs`, which only moves the events of the window. Never
-  run the client on this machine: its window takes the mouse and the keyboard of the owner. `the web` runs clippy on
+- `the window` starts the server, runs the native client on a virtual display of Linux, Xvfb, for 30 frames that it
+  plays on that server, ends the server by its pid, and fails unless both exit with 0 and the server printed the join
+  of the client, since the coverage leaves out `crates/arena-client/src/main.rs`, which only moves the events of the
+  window. Never run the client on this machine: its window takes the mouse and the keyboard of the owner. `the web` runs clippy on
   the web client, builds it with `script/web.sh`, and runs its tests in a headless Chrome with `script/web.sh test`.
   Each job runs when the scope says that the change needs the suite. No job opens the page of the web client.
 - `the gates` stands for all the jobs, and a job that the scope skips passes there, so a ruleset of `main` requires

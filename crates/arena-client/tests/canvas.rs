@@ -13,8 +13,10 @@ use std::rc::Rc;
 use arena_client::cells::{Glyph, RAMP};
 use arena_client::font::{CanvasFont, Glyphs};
 use arena_client::paint::{Painter, Plan};
-use arena_client::play::Play;
 use arena_client::screen::Screen;
+use arena_client::sprites::figure;
+use arena_client::view::View;
+use arena_sim::clip::Clip;
 use arena_sim::map::FIRST;
 use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::JsFuture;
@@ -52,10 +54,12 @@ async fn the_webgl2_of_the_page_draws_the_figure_over_the_map_and_one_frame_the_
   let (device, queue) = webgl().await;
   let font = CanvasFont::new().expect("the page gives a canvas with a 2D context");
   let mut screen = Screen::new(Painter::new(device.clone(), queue.clone(), FORMAT, font), FIRST);
-  let mut play = Play::new([320, 200]);
-  let sprites = play.frame(0.0);
+  let mut view = View::new(&FIRST, [320, 200]);
+  let [width, height] = view.shown();
+  view.follow([-width / 2.0, -height / 2.0]);
+  let sprites: Vec<_> =
+    figure(&Clip::figure(), view.matrix(), [320.0, 200.0], 0.0).into_iter().collect();
   assert_eq!(sprites.len(), 1);
-  let view = *play.view();
   let map = painted(&device, &queue, [320, 200], |target| screen.draw(&view, &[], target)).await;
   let figure =
     painted(&device, &queue, [320, 200], |target| screen.draw(&view, &sprites, target)).await;
