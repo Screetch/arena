@@ -32,28 +32,35 @@ arena-server = { path = "../arena-server" }
 tokio = { version = "1", features = ["rt-multi-thread"] }
 
 # A browser gives the glyphs through a canvas and the graphics adapter only to a future. Its
-# adapter comes from WebGPU, else from WebGL2.
+# adapter comes from WebGPU, else from WebGL2. The transport is the WebSocket of the page.
 [target.'cfg(target_arch = "wasm32")'.dependencies]
+js-sys = "0.3"
 wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
 web-sys = { version = "0.3", features = [
+  "BinaryType",
   "CanvasRenderingContext2d",
+  "CloseEvent",
   "Document",
+  "DomException",
   "Element",
   "HtmlCanvasElement",
   "HtmlElement",
   "ImageData",
+  "Location",
+  "MessageEvent",
   "Node",
   "Performance",
   "TextMetrics",
+  "UrlSearchParams",
+  "WebSocket",
   "Window",
 ] }
 wgpu = { version = "30", features = ["webgl"] }
 
 # The tests of a browser run in a headless browser, which wasm-bindgen-test drives. They wait for
-# the GPU of the page on a timeout of the page, which a promise of js-sys gives.
+# the GPU and the socket of the page on a timeout of the page, which a promise of js-sys gives.
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
-js-sys = "0.3"
 wasm-bindgen-test = "0.3"
 
 [lints]

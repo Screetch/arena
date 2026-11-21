@@ -1,10 +1,12 @@
 //! What differs in a browser, run in a headless browser by `sh script/web.sh test`: the glyphs
-//! that the 2D text of a canvas draws, and the drawing of the client on the WebGL2 of the page. The
-//! other tests of the client build only for a system, so these stand apart from their modules.
+//! that the 2D text of a canvas draws, the drawing of the client on the WebGL2 of the page, and the
+//! WebSocket of the page, which joins the server of arena that listens at the port of the protocol
+//! on the host of the page. The other tests of the client build only for a system, so these stand
+//! apart from their modules.
 #![cfg(target_arch = "wasm32")]
 #![expect(
   clippy::expect_used,
-  reason = "a test fails at once when the page gives no canvas or no graphics adapter"
+  reason = "a test fails at once when the page gives no canvas, no graphics adapter or no server"
 )]
 
 use std::cell::Cell;
@@ -12,12 +14,15 @@ use std::rc::Rc;
 
 use arena_client::cells::{Glyph, RAMP};
 use arena_client::font::{CanvasFont, Glyphs};
+use arena_client::online::{Heard, Socket, Transport};
 use arena_client::paint::{Painter, Plan};
 use arena_client::screen::Screen;
 use arena_client::sprites::figure;
 use arena_client::view::View;
+use arena_protocol::{Answer, Client, Hello, Server, VERSION, Welcome};
 use arena_sim::clip::Clip;
 use arena_sim::map::FIRST;
+use arena_sim::moves::World;
 use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::JsFuture;
 use wasm_bindgen_test::{wasm_bindgen_test, wasm_bindgen_test_configure};
@@ -25,6 +30,19 @@ use wasm_bindgen_test::{wasm_bindgen_test, wasm_bindgen_test_configure};
 wasm_bindgen_test_configure!(run_in_browser);
 
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+
+/// The longest wait of a test for the server, in milliseconds, which a loaded runner does not
+/// cross.
+const LIMIT: f64 = 15_000.0;
+
+#[wasm_bindgen_test]
+async fn the_socket_of_the_page_joins_the_server_and_sees_its_fighter_in_a_state() {
+  let mut socket = Socket::page();
+  socket.open();
+  assert_eq!(until(&mut socket, |heard| !heard.is_empty()).await, [Heard::Opened]);
+  socket.send(Client::Hello(Hello { version: VERSION, role: 1 }).encode());
+  until(&mut socket, joined).await;
+}
 
 #[wasm_bindgen_test]
 fn the_canvas_of_the_browser_draws_each_character_of_the_ramp_but_the_space() {
@@ -180,6 +198,42 @@ async fn painted(
         .map(|pixel| pixel.try_into().expect("a pixel is 4 bytes"))
     })
     .collect()
+}
+
+/// What `socket` gives until `done` holds of it, which the test polls between two tasks of the
+/// page, as the frames of a window do.
+async fn until(socket: &mut Socket, done: impl Fn(&[Heard]) -> bool) -> Vec<Heard> {
+  let clock = web_sys::window().and_then(|window| window.performance()).expect("a clock");
+  let end = clock.now() + LIMIT;
+  let mut heard = Vec::new();
+  while !done(&heard) {
+    assert!(clock.now() < end, "the socket gives no more in time: {heard:?}");
+    heard.extend(socket.heard());
+    later().await;
+  }
+  heard
+}
+
+/// Says whether a state after the welcome holds the fighter that the welcome gives. It fails at
+/// once when the server does not let the player join, or ends the connection.
+fn joined(heard: &[Heard]) -> bool {
+  let mut messages = heard.iter().filter_map(|heard| match heard {
+    Heard::Message(bytes) => Some(Server::decode(bytes).expect("a message of the server")),
+    Heard::Opened => None,
+    Heard::Closed(why) => panic!("the connection ended: {why}"),
+  });
+  let Some(welcome) = messages.next() else { return false };
+  let Server::Welcome(Welcome { version: VERSION, answer: Answer::Joined { fighter, .. } }) =
+    welcome
+  else {
+    panic!("{welcome:?} does not let the player join");
+  };
+  messages.any(|message| match message {
+    Server::State(state) => {
+      World::from_state(FIRST, state.shared.world).fighters().contains_key(&fighter)
+    }
+    Server::Welcome(_) => false,
+  })
 }
 
 /// Waits for the next task of the page. WebGL2 tells that the GPU ended a copy only between two
