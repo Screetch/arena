@@ -118,7 +118,8 @@ pub(crate) struct Session<T> {
 /// What a frame draws of the world of the server.
 pub(crate) struct Scene<'a> {
   /// Each fighter, in the order of the ids: the fighter of the player as the client predicts it,
-  /// and each other between two states.
+  /// with its life at the shown step of the server, from the first shown step that holds it, and
+  /// each other between two states.
   pub(crate) fighters: BTreeMap<Id, Fighter>,
   /// The world of the last state at the shown step, with its shots and its stuck shots.
   pub(crate) state: &'a World<Seeded>,
@@ -193,8 +194,13 @@ impl<T: Transport> Session<T> {
     let Link::Joined(joined) = &self.link else { return None };
     let seen = joined.seen.as_ref()?;
     let mut fighters = seen.timeline.fighters(joined.me);
-    let mine = seen.predicted.fighters().get(&joined.me);
-    fighters.extend(mine.map(|mine| (joined.me, mine.clone())));
+    let shown = seen.timeline.state().fighters().get(&joined.me);
+    let mine = seen.predicted.fighters().get(&joined.me).zip(shown).map(|(mine, shown)| {
+      let mut mine = mine.clone();
+      mine.life = shown.life;
+      (joined.me, mine)
+    });
+    fighters.extend(mine);
     Some(Scene { fighters, state: seen.timeline.state(), show: seen.timeline.show() })
   }
 

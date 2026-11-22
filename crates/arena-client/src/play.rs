@@ -9,7 +9,7 @@ use winit::keyboard::{Key, NamedKey};
 
 use crate::online::{Session, Transport};
 use crate::sample::mul;
-use crate::sprites::{Drawn, effect, figure};
+use crate::sprites::{Drawn, effect, figure, life};
 use crate::view::View;
 
 /// The most steps that one frame plays. A frame that owes more forgets the rest.
@@ -130,8 +130,9 @@ impl<T: Transport> Play<T> {
   }
 
   /// Hears what the server sent, plays the steps that the time owes at `now` seconds since the last
-  /// frame, at most 5, and gives the characters of the fighters, of their shots, of their effects
-  /// and of the drops, in the order that they cover each other. With no server, it gives none.
+  /// frame, at most 5, and gives the characters of the fighters, of their life, of their shots, of
+  /// their effects and of the drops, in the order that they cover each other. With no server, it
+  /// gives none.
   pub fn frame(&mut self, now: f64) -> Vec<Drawn> {
     self.session.hear(now, self.intents.role);
     if let Some(last) = self.last {
@@ -188,6 +189,10 @@ impl<T: Transport> Play<T> {
     for fighter in scene.fighters.values() {
       let feet = mul(matrix, [1.0, 0.0, 0.0, 1.0, fighter.x + FEET[0], fighter.y + FEET[1]]);
       drawn.extend(figure(fighter.figure(), feet, screen, time));
+    }
+    for fighter in scene.fighters.values() {
+      let feet = [fighter.x, fighter.y];
+      drawn.extend(life(fighter.life, fighter.most(), feet, matrix, screen));
     }
     for shot in scene.state.shots() {
       drawn.extend(effect(shot.effect(), &shot.clip, matrix, screen, time));
