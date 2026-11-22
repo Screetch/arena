@@ -1,0 +1,268 @@
+//! The sign-in screen: a box in which the player types his name, then sends it with Enter or with
+//! the button. The screen holds no font and no device: it gives the marks that draw it, in the
+//! pixels of its box, from its top left corner.
+
+use arena_protocol::{Misnamed, NAME_MOST, named};
+use winit::keyboard::{Key, NamedKey};
+
+use crate::font::Family;
+use crate::picture::{Line, Mark};
+
+/// The width and the height of the box, with no fault.
+pub const SIZE: [f64; 2] = [288.0, 122.9];
+
+const RADIUS: f64 = 4.5;
+const LABEL: [f64; 2] = [15.0, 24.0];
+const FIELD: [f64; 4] = [14.85, 42.5, 256.0, 20.8];
+const BUTTON: [f64; 4] = [(SIZE[0] - 171.5) / 2.0, 86.3, 171.5, 21.0];
+/// The part that the box grows down by when it shows a fault.
+const FAULT_BOX: [f64; 4] = [0.0, SIZE[1] - 10.0, SIZE[0], 32.0];
+const FAULT_TEXT: [f64; 2] = [LABEL[0], SIZE[1] + 2.0];
+/// The frames of a blink of the caret: it shows in the first half.
+const BLINK: u32 = 40;
+
+const BACK: [u8; 3] = [0x22, 0x22, 0x22];
+const WHITE: [u8; 3] = [0xff, 0xff, 0xff];
+const BLACK: [u8; 3] = [0x00, 0x00, 0x00];
+const FAULT_FRAME: [u8; 3] = [0xe0, 0x31, 0x31];
+const FAULT_INK: [u8; 3] = [0xff, 0x6b, 0x6b];
+const UP: [[u8; 3]; 2] = [[0x9d, 0x9d, 0x9d], [0x6a, 0x6a, 0x6a]];
+const OVER: [[u8; 3]; 2] = [[0xc4, 0xc4, 0xc4], [0x6a, 0x6a, 0x6a]];
+const DOWN: [[u8; 3]; 2] = [[0x6a, 0x6a, 0x6a], [0xbb, 0xbb, 0xbb]];
+
+/// The sign-in screen.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Login {
+  value: String,
+  hover: Option<Target>,
+  pressed: Option<Target>,
+  blink: u32,
+  fault: Option<Fault>,
+}
+
+/// A part of the box that the pointer can press.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Target {
+  Field,
+  Button,
+}
+
+/// Why the screen does not let the player play yet. The box shows it under the button.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Fault {
+  /// The player sent no name.
+  Empty,
+  /// The player typed a character that a name does not hold.
+  Character,
+  /// The player typed a character past the [`NAME_MOST`] of a name.
+  Long,
+  /// A fighter of the game holds the name `asked`, so the server gives the player `given`.
+  Taken {
+    /// The name that the player sent.
+    asked: String,
+    /// The name that the server gives.
+    given: String,
+  },
+  /// The server refused the player, or the client lost it, for this reason.
+  Server(String),
+}
+
+/// What the player asks when he sends the box.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Sent {
+  /// He joins the game under this name.
+  Join(String),
+  /// He plays under the name that the server gave in place of a name that a fighter holds.
+  Accept,
+}
+
+impl Fault {
+  /// The message that the box shows.
+  pub fn message(&self) -> String {
+    match self {
+      Self::Empty => "Type a name first.".to_owned(),
+      Self::Character => "Only letters A to Z and digits.".to_owned(),
+      Self::Long => format!("A name has {NAME_MOST} characters at most."),
+      Self::Taken { asked, given } => format!("{asked} is taken: you play as {given}."),
+      Self::Server(why) => why.clone(),
+    }
+  }
+}
+
+impl Login {
+  /// The screen with `name` in its field, which holds only the characters of a name that it
+  /// allows, and no fault.
+  pub fn new(name: &str) -> Self {
+    let mut login = Self::default();
+    for character in name.chars() {
+      login.typed(character);
+    }
+    login.fault = None;
+    login
+  }
+
+  /// The name in the field.
+  pub fn name(&self) -> &str {
+    &self.value
+  }
+
+  /// The fault that the box shows.
+  pub fn fault(&self) -> Option<&Fault> {
+    self.fault.as_ref()
+  }
+
+  /// Shows `fault` in the box, until the next key that the field takes.
+  pub fn show(&mut self, fault: Fault) {
+    self.fault = Some(fault);
+  }
+
+  /// The height of the box: it grows down when it shows a fault.
+  pub fn height(&self) -> f64 {
+    if self.fault.is_some() { FAULT_BOX[1] + FAULT_BOX[3] } else { SIZE[1] }
+  }
+
+  /// Takes `key`, held with no modifier when `plain`: a letter or a digit goes into the field,
+  /// Backspace takes the last character out, and Enter sends the box. Each key restarts the
+  /// blink of the caret. A key that changes the field clears the fault.
+  pub fn key(&mut self, key: &Key, plain: bool) -> Option<Sent> {
+    self.blink = 0;
+    match key {
+      Key::Named(NamedKey::Backspace) => {
+        self.value.pop();
+        self.fault = None;
+        None
+      }
+      Key::Named(NamedKey::Enter) => self.send(),
+      Key::Named(NamedKey::Space) if plain => {
+        self.typed(' ');
+        None
+      }
+      Key::Character(text) if plain => {
+        let mut characters = text.chars();
+        if let (Some(character), None) = (characters.next(), characters.next()) {
+          self.typed(character);
+        }
+        None
+      }
+      _ => None,
+    }
+  }
+
+  /// Moves the pointer to `at`, in the pixels of the box.
+  pub fn point(&mut self, at: [f64; 2]) {
+    self.hover = target(at);
+  }
+
+  /// Presses the button of the pointer at `at`.
+  pub fn press(&mut self, at: [f64; 2]) {
+    self.pressed = target(at);
+    self.blink = 0;
+  }
+
+  /// Lets go the button of the pointer at `at`: a press and a release on the button send the box.
+  pub fn release(&mut self, at: [f64; 2]) -> Option<Sent> {
+    let hit = self.pressed == Some(Target::Button) && target(at) == Some(Target::Button);
+    self.pressed = None;
+    self.hover = target(at);
+    if hit { self.send() } else { None }
+  }
+
+  /// Plays one frame of the blink of the caret.
+  pub fn tick(&mut self) {
+    self.blink = (self.blink + 1) % BLINK;
+  }
+
+  /// The marks that draw the box, in their order, where `width` gives the advance in units of a
+  /// text in a font of a family and a size in units.
+  pub fn marks(&self, width: impl Fn(&str, Family, f64) -> f64) -> Vec<Mark> {
+    let faulty = self.fault.is_some();
+    let mut marks =
+      vec![Mark::Round { rect: [0.0, 0.0, SIZE[0], SIZE[1]], radius: RADIUS, colour: BACK }];
+    if faulty {
+      marks.push(Mark::Round { rect: FAULT_BOX, radius: RADIUS, colour: BACK });
+    }
+    marks.push(text("Login name :", LABEL, 13.0, WHITE, false));
+    let [x, y, w, h] = FIELD;
+    marks.push(Mark::Fill { rect: FIELD, colour: WHITE });
+    let (line, colour) = if faulty { (2.0, FAULT_FRAME) } else { (1.0, BLACK) };
+    let half = line / 2.0;
+    marks.push(Mark::Frame { rect: [x + half, y + half, w - line, h - line], width: line, colour });
+    marks.push(text(&self.value, [x + 4.0, y + 2.0], 15.0, BLACK, false));
+    if self.blink < BLINK / 2 {
+      let caret = (x + 4.0 + width(&self.value, Family::Arial, 15.0) + 1.0).min(x + w - 3.0);
+      marks.push(Mark::Fill { rect: [caret, y + 3.0, 1.0, h - 6.0], colour: BLACK });
+    }
+    let [bx, by, bw, bh] = BUTTON;
+    let [top, bottom] = match (self.hover, self.pressed) {
+      (Some(Target::Button), Some(Target::Button)) => DOWN,
+      (Some(Target::Button), _) => OVER,
+      _ => UP,
+    };
+    marks.push(Mark::Gradient { rect: BUTTON, top, bottom });
+    marks.push(text("LOGIN !", [bx + bw / 2.0, by + bh / 2.0 + 0.5], 16.0, WHITE, true));
+    if let Some(fault) = &self.fault {
+      marks.push(text(&fault.message(), FAULT_TEXT, 12.0, FAULT_INK, false));
+    }
+    marks
+  }
+
+  /// Adds `character` to the field when the name that it makes keeps the rules of the names, and
+  /// else shows the rule that it breaks.
+  fn typed(&mut self, character: char) {
+    let mut name = self.value.clone();
+    name.push(character);
+    self.fault = match named(&name) {
+      Ok(()) => {
+        self.value = name;
+        None
+      }
+      Err(Misnamed::Long) => Some(Fault::Long),
+      Err(Misnamed::Empty | Misnamed::Character) => Some(Fault::Character),
+    };
+  }
+
+  fn send(&mut self) -> Option<Sent> {
+    match self.fault.take() {
+      Some(Fault::Taken { .. }) => Some(Sent::Accept),
+      _ if self.value.is_empty() => {
+        self.fault = Some(Fault::Empty);
+        None
+      }
+      _ => Some(Sent::Join(self.value.clone())),
+    }
+  }
+}
+
+/// The stage of the box, in units: the box stands at its centre.
+const STAGE: [f64; 2] = [700.0, 500.0];
+
+/// The scale of the box on a window of `window` pixels, in pixels for each unit, and the pixel of
+/// its top left corner. The stage fills 95 percent of the window on its shorter side, at its
+/// centre.
+pub fn placed(window: [u32; 2]) -> (f64, [f64; 2]) {
+  let [width, height] = window.map(f64::from);
+  let scale = (width / STAGE[0]).min(height / STAGE[1]) * 0.95;
+  let stage = [(width - STAGE[0] * scale) / 2.0, (height - STAGE[1] * scale) / 2.0];
+  let corner = [(STAGE[0] - SIZE[0]) / 2.0, (STAGE[1] - SIZE[1]) / 2.0];
+  (scale, [stage[0] + corner[0] * scale, stage[1] + corner[1] * scale])
+}
+
+/// The part of the box under `at`: the button first, then the field. Each holds its edges.
+fn target(at: [f64; 2]) -> Option<Target> {
+  let inside =
+    |[x, y, w, h]: [f64; 4]| (x..=x + w).contains(&at[0]) && (y..=y + h).contains(&at[1]);
+  if inside(BUTTON) {
+    Some(Target::Button)
+  } else if inside(FIELD) {
+    Some(Target::Field)
+  } else {
+    None
+  }
+}
+
+fn text(text: &str, at: [f64; 2], size: f64, colour: [u8; 3], centred: bool) -> Mark {
+  Mark::Text(Line { text: text.to_owned(), at, family: Family::Arial, size, colour, centred })
+}
+
+#[cfg(test)]
+mod tests;

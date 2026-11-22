@@ -2,7 +2,7 @@
 
 use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 
-use crate::font::Glyphs;
+use crate::font::{Family, Glyphs, PAD, Writing, Written};
 use crate::paint::Painter;
 
 /// Covers the left half of each cell, so that a pixel there shows the ink, and a pixel of the
@@ -13,6 +13,22 @@ impl Glyphs for Halves {
   fn draw(&self, _: char, size: [u32; 2]) -> Vec<u8> {
     let [width, height] = size;
     (0..width * height).map(|at| if at % width < width / 2 { 255 } else { 0 }).collect()
+  }
+}
+
+/// Writes each text as one full pixel in its pad, with an advance of half its size for each
+/// character.
+impl Writing for Halves {
+  fn width(&self, text: &str, _: Family, size: f64) -> f64 {
+    size / 2.0 * f64::from(u8::try_from(text.len()).unwrap_or(u8::MAX))
+  }
+
+  fn write(&self, text: &str, family: Family, size: f64) -> Written {
+    let width = self.width(text, family, size);
+    let across = 2 * PAD + 1;
+    let mut mask = vec![0; (across * across) as usize];
+    mask[(PAD * across + PAD) as usize] = 255;
+    Written { size: [across; 2], mask, origin: [f64::from(PAD); 2], width }
   }
 }
 

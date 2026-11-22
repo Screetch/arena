@@ -1,7 +1,10 @@
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::rc::Rc;
 
-use arena_protocol::{Answer, Client, Hello, Refusal, Server, Shared, Steps, VERSION, Welcome};
+use arena_protocol::{
+  Answer, Client, Hello, Misnamed, Refusal, Server, Shared, Steps, VERSION, Welcome,
+};
 use arena_sim::map::FIRST;
 use arena_sim::moves::{Fighter, Id, Intents, Key, START, Seeded, World};
 
@@ -13,10 +16,10 @@ const ME: Id = Id(1);
 
 type Scripted = Session<Rc<RefCell<Script>>>;
 
-/// Gives `heard` to the session at `now` seconds.
-fn hear(session: &mut Scripted, now: f64, heard: Heard) {
+/// Gives `heard` to the session.
+fn hear(session: &mut Scripted, heard: Heard) {
   session.transport.borrow_mut().heard.push_back(vec![heard]);
-  session.hear(now, 2);
+  session.hear(2);
 }
 
 fn opens(session: &Scripted) -> u32 {
@@ -28,14 +31,15 @@ fn welcome(version: u16, answer: Answer) -> Heard {
 }
 
 fn joined() -> Heard {
-  welcome(VERSION, Answer::Joined { fighter: Id(4), step: 30 })
+  welcome(VERSION, Answer::Joined { fighter: Id(4), step: 30, name: "Hello".to_owned() })
 }
 
-/// A session that the server welcomed.
+/// A session that joined as `Hello`, and that the server welcomed.
 fn welcomed() -> Scripted {
   let mut session = Session::new(Script::new());
-  hear(&mut session, 0.0, Heard::Opened);
-  hear(&mut session, 0.0, joined());
+  session.join("Hello");
+  hear(&mut session, Heard::Opened);
+  hear(&mut session, joined());
   session
 }
 
@@ -69,7 +73,7 @@ fn brawl(step: u32) -> Intents {
 
 /// Plays one step of the client with `intents`, then one step of the server.
 fn play(session: &mut Session<End>, net: &Rc<RefCell<Net>>, intents: Intents) {
-  session.hear(0.0, 1);
+  session.hear(1);
   session.step(intents);
   net.borrow_mut().step();
 }
@@ -78,9 +82,16 @@ fn server(net: &Rc<RefCell<Net>>, id: Id) -> Fighter {
   net.borrow_mut().world().fighters()[&id].clone()
 }
 
+/// A session on `net` that joined.
+fn connected(net: &Rc<RefCell<Net>>) -> Session<End> {
+  let mut session = Session::new(Net::end(net));
+  session.join("Player");
+  session
+}
+
 /// A session on `net` that got its first state, after `steps` steps of the client.
 fn seen(net: &Rc<RefCell<Net>>, steps: u32) -> Session<End> {
-  let mut session = Session::new(Net::end(net));
+  let mut session = connected(net);
   for _ in 0..steps {
     play(&mut session, net, idle());
   }
@@ -89,15 +100,27 @@ fn seen(net: &Rc<RefCell<Net>>, steps: u32) -> Session<End> {
 }
 
 #[test]
-fn a_session_says_hello_with_its_role_and_sends_the_intents_of_each_step_once_welcomed() {
+fn a_session_opens_no_connection_before_the_player_joins_then_says_hello_with_his_name() {
   let mut session = Session::new(Script::new());
-  assert_eq!((opens(&session), session.title().as_str()), (1, "arena: connecting"));
-  session.step(idle());
-  hear(&mut session, 0.0, Heard::Opened);
-  assert_eq!(session.transport.borrow().sent, [Client::Hello(Hello { version: VERSION, role: 2 })]);
+  assert_eq!(
+    (opens(&session), session.open(), session.title().as_str()),
+    (0, false, "arena: sign in")
+  );
+  session.join("Hello");
+  assert_eq!(
+    (opens(&session), session.open(), session.title().as_str()),
+    (1, true, "arena: connecting")
+  );
+  hear(&mut session, joined());
   assert_eq!(session.title(), "arena: connecting");
-  hear(&mut session, 0.0, joined());
+  session.step(idle());
+  hear(&mut session, Heard::Opened);
+  let hello = Hello { version: VERSION, role: 2, name: "Hello".to_owned() };
+  assert_eq!(session.transport.borrow().sent, [Client::Hello(hello)]);
+  assert_eq!(session.title(), "arena: connecting");
+  hear(&mut session, joined());
   assert_eq!((session.connected(), session.title().as_str()), (true, "arena: connected"));
+  assert_eq!(session.name(), Some("Hello"));
   assert!(session.me().is_none() && session.scene().is_none());
   let (one, two) = (idle(), holding(Key::Right));
   session.step(one);
@@ -112,73 +135,79 @@ fn a_session_says_hello_with_its_role_and_sends_the_intents_of_each_step_once_we
 }
 
 #[test]
-fn a_session_that_loses_its_server_says_why_and_tries_again_each_second() {
+fn a_session_that_loses_its_server_gives_why_once_and_opens_no_connection_again() {
   let mut session = welcomed();
-  hear(&mut session, 5.0, Heard::Closed("reset".to_owned()));
-  let lost = "arena: connecting, the last try failed: reset";
-  assert_eq!((session.connected(), session.title().as_str()), (false, lost));
-  assert!(session.me().is_none() && session.scene().is_none());
-  session.hear(5.9, 2);
-  assert_eq!(opens(&session), 1);
-  session.hear(6.0, 2);
-  assert_eq!((opens(&session), session.title().as_str()), (2, lost));
-  hear(&mut session, 6.5, Heard::Closed("refused".to_owned()));
-  session.hear(7.4, 2);
-  assert_eq!(opens(&session), 2);
-  session.hear(7.5, 2);
-  assert_eq!(opens(&session), 3);
-  hear(&mut session, 7.5, Heard::Opened);
-  hear(&mut session, 7.5, joined());
-  assert_eq!(session.title(), "arena: connected");
+  hear(&mut session, Heard::Closed("reset".to_owned()));
+  assert_eq!(
+    (session.connected(), session.open(), session.title().as_str()),
+    (false, false, "arena: sign in")
+  );
+  assert!(session.me().is_none() && session.scene().is_none() && session.name().is_none());
+  assert_eq!(session.ended().as_deref(), Some("reset"));
+  assert_eq!(session.ended(), None);
+  hear(&mut session, Heard::Closed("late".to_owned()));
+  hear(&mut session, joined());
+  assert_eq!((session.ended(), opens(&session), session.connected()), (None, 1, false));
 }
 
 #[test]
-fn a_refusal_says_its_reason_and_the_session_tries_no_more() {
-  let role = "arena: refused, the role lies out of 1 to 3";
-  let version = "arena: refused, the server speaks another version of the protocol";
-  let other = Answer::Joined { fighter: Id(1), step: 0 };
-  for (answer, title) in [
+fn a_session_that_leaves_ends_its_connection_and_hears_it_no_more() {
+  let mut session = welcomed();
+  session.leave();
+  assert_eq!(session.transport.borrow().closes, 1);
+  assert_eq!(
+    (session.open(), session.title().as_str(), session.ended()),
+    (false, "arena: sign in", None)
+  );
+  hear(&mut session, joined());
+  assert!(!session.connected());
+}
+
+#[test]
+fn a_refusal_gives_its_reason_and_the_session_opens_no_connection_again() {
+  let refused = "the server refused the player: ";
+  let role = format!("{refused}the role lies out of 1 to 3");
+  let version = format!("{refused}it speaks another version of the protocol");
+  let long = format!("{refused}the name holds more than 12 characters");
+  let other = Answer::Joined { fighter: Id(1), step: 0, name: "Hello".to_owned() };
+  for (answer, why) in [
     (welcome(VERSION, Answer::Refused(Refusal::Role)), role),
-    (welcome(VERSION, Answer::Refused(Refusal::Version)), version),
+    (welcome(VERSION, Answer::Refused(Refusal::Version)), version.clone()),
     (welcome(VERSION + 1, other), version),
+    (welcome(VERSION, Answer::Refused(Refusal::Name(Misnamed::Long))), long),
   ] {
     let mut session = Session::new(Script::new());
-    hear(&mut session, 0.0, Heard::Opened);
-    hear(&mut session, 0.0, answer);
-    hear(&mut session, 0.0, joined());
-    hear(&mut session, 0.0, Heard::Closed("ended".to_owned()));
-    session.hear(100.0, 2);
-    assert_eq!((opens(&session), session.title().as_str()), (1, title));
+    session.join("Hello");
+    hear(&mut session, Heard::Opened);
+    hear(&mut session, answer);
+    hear(&mut session, joined());
+    hear(&mut session, Heard::Closed("ended".to_owned()));
+    assert_eq!((session.ended(), opens(&session)), (Some(why), 1));
   }
 }
 
 #[test]
-fn a_message_out_of_the_protocol_ends_the_link_and_the_session_tries_again() {
+fn a_message_out_of_the_protocol_ends_the_link_with_its_reason() {
   let mut session = Session::new(Script::new());
-  hear(&mut session, 0.0, Heard::Opened);
-  hear(&mut session, 2.0, Heard::Message(vec![0xff, 0xff]));
-  let broken =
-    "arena: connecting, the last try failed: the server sent bytes that are no message: ";
-  assert!(session.title().starts_with(broken), "{}", session.title());
-  let title = session.title();
-  hear(&mut session, 2.5, joined());
-  hear(&mut session, 2.5, Heard::Closed("gone".to_owned()));
-  assert_eq!((session.connected(), session.title()), (false, title));
-  session.hear(3.0, 2);
-  assert_eq!(opens(&session), 2);
-  hear(&mut session, 3.0, Heard::Opened);
+  session.join("Hello");
+  hear(&mut session, Heard::Opened);
+  hear(&mut session, Heard::Message(vec![0xff, 0xff]));
+  let broken = "the server sent bytes that are no message: ";
+  let why = session.ended().expect("the link ended");
+  assert!(why.starts_with(broken), "{why}");
+  session.join("Hello");
+  hear(&mut session, Heard::Opened);
   let world = World::new(FIRST, Seeded::new(1)).state().clone();
-  let state = Shared { world, starts: Vec::new() }.encode().state(0);
-  hear(&mut session, 3.0, Heard::Message(state));
-  let order = "arena: connecting, the last try failed: the server sent a message out of the order \
-               of the protocol";
-  assert_eq!(session.title(), order);
+  let state = Shared { world, starts: Vec::new(), names: BTreeMap::default() }.encode().state(0);
+  hear(&mut session, Heard::Message(state));
+  let order = "the server sent a message out of the order of the protocol";
+  assert_eq!(session.ended().as_deref(), Some(order));
 }
 
 #[test]
 fn with_no_delay_and_no_loss_the_predicted_fighter_equals_the_fighter_of_the_server_at_each_step() {
   let net = Net::new(Faults::default());
-  let mut session = Session::new(Net::end(&net));
+  let mut session = connected(&net);
   let mut compared = 0;
   for step in 0..300 {
     play(&mut session, &net, brawl(step));
@@ -230,7 +259,7 @@ fn the_other_fighters_move_between_two_states_about_100_ms_in_the_past() {
   const OTHER: Id = Id(9);
   let net = Net::new(Faults::default());
   assert!(net.borrow_mut().world().add(OTHER, 2));
-  let mut session = Session::new(Net::end(&net));
+  let mut session = connected(&net);
   let (mut places, mut halves, mut whole) = (Vec::new(), 0, 0);
   for step in 0..200 {
     assert!(net.borrow_mut().world().intend(OTHER, brawl(step)));
@@ -259,4 +288,14 @@ fn the_other_fighters_move_between_two_states_about_100_ms_in_the_past() {
   play(&mut session, &net, idle());
   let shown = session.scene().expect("the scene").state.state().step();
   assert_eq!(shown, last - 4, "a client far behind catches up at once");
+}
+
+#[test]
+fn a_session_that_leaves_the_server_takes_its_fighter_out_of_the_world() {
+  let net = Net::new(Faults::default());
+  let mut session = seen(&net, 10);
+  session.leave();
+  assert!(net.borrow_mut().world().fighters().is_empty());
+  play(&mut session, &net, idle());
+  assert!(!session.open() && session.me().is_none());
 }

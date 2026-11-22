@@ -1,23 +1,25 @@
 //! The window of the client: it moves the events of the window to the play, draws each frame at
 //! the time of the window, and says the state of the connection in its title.
 //!
-//! On a system, `arena-client [--server <url>] [--frames <n>]` plays on the server at the URL, by
-//! default `ws://127.0.0.1:7800`, and ends after n frames played on the server, as the gate does
-//! under a virtual display. In a browser, the window is a canvas that the page sizes, wgpu draws
-//! with WebGPU, else with WebGL2, the client plays on the server that the page names, and the text
-//! of the page says the state of the connection.
+//! The client opens on its sign-in screen, and connects once the player sends a name. On a system,
+//! `arena-client [--server <url>] [--name <name>] [--frames <n>]` plays on the server at the URL,
+//! by default `ws://127.0.0.1:7800`, signs in at once under the name when it is given, and ends
+//! after n frames played on the server, as the gate does under a virtual display. In a browser, the
+//! window is a canvas that the page sizes, wgpu draws with WebGPU, else with WebGL2, the client
+//! plays on the server that the page names, signs in at once under the parameter `name` of the
+//! page when it is given, and the text of the page says the state of the connection.
 
 use std::sync::Arc;
 
 use arena_client::font;
 use arena_client::online::Socket;
 use arena_client::paint::Painter;
-use arena_client::play::Play;
 use arena_client::screen::Screen;
+use arena_client::stage::Stage;
 use arena_sim::map::FIRST;
 use winit::application::ApplicationHandler;
 use winit::dpi::PhysicalSize;
-use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
+use winit::event::{ElementState, Modifiers, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, EventLoop, EventLoopProxy, OwnedDisplayHandle};
 use winit::window::{Window, WindowAttributes, WindowId};
 
@@ -32,7 +34,7 @@ type Opened = Result<Open, Error>;
 #[derive(Debug, thiserror::Error)]
 enum Error {
   #[cfg(not(target_arch = "wasm32"))]
-  #[error("the client takes --server <url> and --frames <n>, each with its value")]
+  #[error("the client takes --server <url>, --name <name> and --frames <n>, each with its value")]
   Usage,
   #[cfg(not(target_arch = "wasm32"))]
   #[error("--frames takes a whole number of frames")]
@@ -59,6 +61,8 @@ enum Error {
 struct Client {
   /// The frames that the client plays on the server before it ends, when a number is given.
   frames: Option<u32>,
+  /// The name under which the client signs in at once, when one is given.
+  name: Option<String>,
   start: Option<(Font, Socket)>,
   open: Option<Open>,
   proxy: EventLoopProxy<Opened>,
@@ -72,7 +76,9 @@ struct Open {
   queue: wgpu::Queue,
   config: wgpu::SurfaceConfiguration,
   screen: Screen<Font>,
-  play: Play<Socket>,
+  stage: Stage<Socket>,
+  /// Says whether the keys of the keyboard are held with no modifier.
+  plain: bool,
   title: String,
   clock: Clock,
 }
@@ -81,17 +87,20 @@ struct Open {
 #[cfg(not(target_arch = "wasm32"))]
 struct Arguments {
   server: String,
+  name: Option<String>,
   frames: Option<u32>,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 fn main() -> Result<(), Error> {
-  let Arguments { server, frames } = arguments(&std::env::args().skip(1).collect::<Vec<_>>())?;
+  let Arguments { server, name, frames } =
+    arguments(&std::env::args().skip(1).collect::<Vec<_>>())?;
   let font = Font::find()?;
-  eprintln!("arena draws its characters with the font {}", font.name());
+  let text = font.text(font::Family::Arial);
+  eprintln!("arena draws its characters with the font {}, and its text with {text}", font.name());
   eprintln!("arena plays on the server at {server}");
   let events = EventLoop::with_user_event().build()?;
-  let mut client = Client::new(&events, frames, font, Socket::new(&server));
+  let mut client = Client::new(&events, frames, name, font, Socket::new(&server));
   events.run_app(&mut client)?;
   client.fault.map_or(Ok(()), Err)
 }
@@ -100,12 +109,13 @@ fn main() -> Result<(), Error> {
 fn arguments(words: &[String]) -> Result<Arguments, Error> {
   use tokio_tungstenite::tungstenite::client::IntoClientRequest;
   let server = format!("ws://127.0.0.1:{}", arena_protocol::PORT);
-  let mut arguments = Arguments { server, frames: None };
+  let mut arguments = Arguments { server, name: None, frames: None };
   let mut words = words.iter();
   while let Some(flag) = words.next() {
     let value = words.next().ok_or(Error::Usage)?;
     match flag.as_str() {
       "--frames" => arguments.frames = Some(value.parse()?),
+      "--name" => arguments.name = Some(value.clone()),
       "--server" => {
         value.as_str().into_client_request()?;
         arguments.server.clone_from(value);
@@ -125,17 +135,30 @@ fn main() {
   });
   match started {
     Ok((events, font)) => {
-      let client = Client::new(&events, None, font, Socket::page());
+      let client = Client::new(&events, None, page_name(), font, Socket::page());
       events.spawn_app(client);
     }
     Err(fault) => report(&fault),
   }
 }
 
+/// The parameter `name` of the address of the page, as `?name=Hello`.
+#[cfg(target_arch = "wasm32")]
+fn page_name() -> Option<String> {
+  let search = web_sys::window().and_then(|window| window.location().search().ok())?;
+  web_sys::UrlSearchParams::new_with_str(&search).ok()?.get("name")
+}
+
 impl Client {
-  fn new(events: &EventLoop<Opened>, frames: Option<u32>, font: Font, link: Socket) -> Self {
+  fn new(
+    events: &EventLoop<Opened>,
+    frames: Option<u32>,
+    name: Option<String>,
+    font: Font,
+    link: Socket,
+  ) -> Self {
     let (start, proxy) = (Some((font, link)), events.create_proxy());
-    Self { frames, start, open: None, proxy, fault: None }
+    Self { frames, name, start, open: None, proxy, fault: None }
   }
 
   fn fail(&mut self, events: &ActiveEventLoop, fault: Error) {
@@ -150,7 +173,8 @@ impl ApplicationHandler<Opened> for Client {
     match events.create_window(attributes()) {
       Ok(window) => {
         let display = events.owned_display_handle();
-        open(Open::new(Arc::new(window), display, font, link), &self.proxy);
+        let opening = Open::new(Arc::new(window), display, font, link, self.name.take());
+        open(opening, &self.proxy);
       }
       Err(fault) => self.fail(events, fault.into()),
     }
@@ -171,12 +195,14 @@ impl ApplicationHandler<Opened> for Client {
     match event {
       WindowEvent::CloseRequested => events.exit(),
       WindowEvent::Resized(size) => open.resize(size),
+      WindowEvent::ModifiersChanged(modifiers) => open.plain = plain(modifiers),
       WindowEvent::KeyboardInput { event, .. } => {
-        open.play.key(&event.logical_key, event.state == ElementState::Pressed);
+        let pressed = event.state == ElementState::Pressed;
+        open.stage.key(&event.logical_key, pressed, open.plain);
       }
-      WindowEvent::CursorMoved { position, .. } => open.play.point([position.x, position.y]),
+      WindowEvent::CursorMoved { position, .. } => open.stage.point([position.x, position.y]),
       WindowEvent::MouseInput { state, button: MouseButton::Left, .. } => {
-        open.play.button(state == ElementState::Pressed);
+        open.stage.button(state == ElementState::Pressed);
       }
       WindowEvent::MouseWheel { delta, .. } => {
         let y = match delta {
@@ -184,13 +210,13 @@ impl ApplicationHandler<Opened> for Client {
           MouseScrollDelta::PixelDelta(position) => position.y,
         };
         if y != 0.0 {
-          open.play.wheel(y < 0.0);
+          open.stage.wheel(y < 0.0);
         }
       }
       WindowEvent::RedrawRequested => {
         open.draw();
         if let Some(left) = self.frames.as_mut()
-          && open.play.connected()
+          && open.stage.signing().is_none()
         {
           *left = left.saturating_sub(1);
           if *left == 0 {
@@ -210,6 +236,13 @@ impl ApplicationHandler<Opened> for Client {
       report(fault);
     }
   }
+}
+
+/// Says whether `modifiers` hold no Control, no Alt and no Super, so that a key types its
+/// character.
+fn plain(modifiers: Modifiers) -> bool {
+  let held = modifiers.state();
+  !(held.control_key() || held.alt_key() || held.super_key())
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -259,6 +292,7 @@ impl Open {
     display: OwnedDisplayHandle,
     font: Font,
     link: Socket,
+    name: Option<String>,
   ) -> Opened {
     let instance = wgpu::util::new_instance_with_webgpu_detection(
       wgpu::InstanceDescriptor::new_with_display_handle(Box::new(display)),
@@ -289,10 +323,10 @@ impl Open {
     surface.configure(&device, &config);
     let screen =
       Screen::new(Painter::new(device.clone(), queue.clone(), config.format, font), FIRST);
-    let play = Play::new([config.width, config.height], link);
-    let title = String::new();
+    let stage = Stage::new([config.width, config.height], link, name.as_deref());
+    let (title, plain, clock) = (String::new(), true, Clock::new());
     window.focus_window();
-    Ok(Self { window, surface, device, queue, config, screen, play, title, clock: Clock::new() })
+    Ok(Self { window, surface, device, queue, config, screen, stage, plain, title, clock })
   }
 
   fn resize(&mut self, size: PhysicalSize<u32>) {
@@ -302,7 +336,7 @@ impl Open {
     self.config.width = size.width;
     self.config.height = size.height;
     self.surface.configure(&self.device, &self.config);
-    self.play.resize([size.width, size.height]);
+    self.stage.resize([size.width, size.height]);
     self.window.request_redraw();
   }
 
@@ -318,11 +352,16 @@ impl Open {
       }
     };
     let target = frame.texture.create_view(&wgpu::TextureViewDescriptor::default());
-    let sprites = self.play.frame(self.clock.seconds());
-    self.screen.draw(self.play.view(), &sprites, &target);
+    let sprites = self.stage.frame(self.clock.seconds());
+    if let Some(login) = self.stage.signing() {
+      self.screen.login(login, [self.config.width, self.config.height], &target);
+    } else {
+      let play = self.stage.play();
+      self.screen.draw(play.view(), &sprites, &play.names(), &target);
+    }
     self.window.pre_present_notify();
     self.queue.present(frame);
-    let title = self.play.title();
+    let title = self.stage.play().title();
     if title != self.title {
       say(&self.window, &title);
       self.title = title;

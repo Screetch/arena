@@ -56,6 +56,11 @@ impl Transport for Socket {
     });
   }
 
+  fn close(&mut self) {
+    // The connection ends when its letters drop, and no one reads its events then.
+    *self = Self::new(&self.url);
+  }
+
   fn send(&mut self, bytes: Vec<u8>) {
     // The send fails only when the connection ended, which its event Closed tells.
     self.letters.send(bytes).unwrap_or_default();
@@ -135,7 +140,7 @@ fn give(
 
 #[cfg(test)]
 mod tests {
-  use std::collections::BTreeSet;
+  use std::collections::{BTreeMap, BTreeSet};
   use std::thread;
   use std::time::{Duration, Instant};
 
@@ -150,7 +155,7 @@ mod tests {
   use tokio_tungstenite::tungstenite::{Bytes, Message};
 
   use super::Socket;
-  use crate::online::{Heard, Transport};
+  use crate::online::{Heard, Session, Transport};
 
   /// The longest wait of a test for the network, which a loaded machine does not cross.
   const LIMIT: Duration = Duration::from_secs(60);
@@ -200,7 +205,8 @@ mod tests {
   /// Opens a connection, which says hello as soon as it opens.
   fn open(socket: &mut Socket, role: u8) {
     socket.open();
-    socket.send(Client::Hello(Hello { version: VERSION, role }).encode());
+    let name = "Player".to_owned();
+    socket.send(Client::Hello(Hello { version: VERSION, role, name }).encode());
   }
 
   fn messages(heard: &[Heard]) -> Vec<Server> {
@@ -235,12 +241,56 @@ mod tests {
     let heard = until(socket, |heard| fighters(heard).is_some_and(|ids| done(&ids)));
     assert_eq!(heard[0], Heard::Opened);
     let welcome = &messages(&heard)[0];
-    let joined = Answer::Joined { fighter: me, step: 0 };
+    let joined = Answer::Joined { fighter: me, step: 0, name: "Player".to_owned() };
     assert!(
       matches!(welcome, Server::Welcome(Welcome { answer: Answer::Joined { fighter, .. }, .. }) if *fighter == me),
       "{welcome:?} is not {joined:?}"
     );
     fighters(&heard).expect("a state")
+  }
+
+  /// Lets `sessions` hear the server until `done` holds of them, as the frames of a window do.
+  #[expect(
+    clippy::disallowed_methods,
+    reason = "the test polls the sessions as the frames of a window do, with a pause between two"
+  )]
+  fn heeded(sessions: &mut [Session<Socket>], done: impl Fn(&[Session<Socket>]) -> bool) {
+    let end = Instant::now() + LIMIT;
+    while !done(sessions) {
+      assert!(Instant::now() < end, "the server gives no more in time");
+      for session in sessions.iter_mut() {
+        session.hear(1);
+      }
+      thread::sleep(Duration::from_millis(5));
+    }
+  }
+
+  fn names(session: &Session<Socket>) -> BTreeMap<Id, String> {
+    session.scene().map(|scene| scene.names.clone()).unwrap_or_default()
+  }
+
+  #[test]
+  fn two_players_of_one_name_play_under_it_and_under_it_with_1_and_each_sees_the_other() {
+    let (_server, url) = server();
+    let mut sessions = [Session::new(Socket::new(&url)), Session::new(Socket::new(&url))];
+    sessions[0].join("Hello");
+    heeded(&mut sessions, |sessions| sessions[0].name().is_some());
+    sessions[1].join("hello");
+    heeded(&mut sessions, |sessions| sessions.iter().all(|session| names(session).len() == 2));
+    let both = BTreeMap::from([(Id(1), "Hello".to_owned()), (Id(2), "Hello_1".to_owned())]);
+    assert_eq!((names(&sessions[0]), names(&sessions[1])), (both.clone(), both));
+    assert_eq!(sessions.each_ref().map(|session| session.name()), [Some("Hello"), Some("Hello_1")]);
+  }
+
+  #[test]
+  fn a_socket_that_closes_ends_its_connection_and_its_fighter_leaves() {
+    let (_server, url) = server();
+    let mut socket = Socket::new(&url);
+    assert_eq!(join(&mut socket, Id(1), |ids| !ids.is_empty()), BTreeSet::from([Id(1)]));
+    socket.close();
+    assert_eq!(socket.heard(), []);
+    let mut other = Socket::new(&url);
+    assert_eq!(join(&mut other, Id(2), |ids| !ids.contains(&Id(1))), BTreeSet::from([Id(2)]));
   }
 
   #[test]

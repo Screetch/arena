@@ -1,24 +1,43 @@
-//! The glyphs of a system, drawn from the file of a font of the system.
+//! The fonts of a system, drawn from the files of the fonts of the system.
 
-use ab_glyph::{Font, FontVec, PxScale, ScaleFont, point};
-use fontdb::{Database, Family, Query, Weight};
+use ab_glyph::{Font, FontVec, GlyphId, PxScale, PxScaleFont, ScaleFont, point};
+use fontdb::{Database, Family as Named, Query, Weight};
 
-use super::{Glyphs, NAMED, em};
+use super::{Family, Glyphs, NAMED, PAD, Writing, Written, em};
 
-/// A bold monospace font of the system: Menlo, else Consolas, else the default monospace font of
-/// the system. When the system names a default that it does not hold, the font is the monospace
-/// face of the system whose weight is nearest to bold.
+/// The fonts of the system that the client draws with: a bold monospace font for the cells, and a
+/// font for each [`Family`] of the text.
+///
+/// The monospace font is Menlo, else Consolas, else the default monospace font of the system. A
+/// family of the text takes its first font that the system holds. When the system holds none,
+/// the font is a face of the right kind, monospace or not, whose name holds `Sans` first, and
+/// whose weight is nearest to the weight that the font asks: bold for the cells, normal for the
+/// text.
 pub struct SystemFont {
+  mono: Face,
+  arial: Face,
+  sans: Face,
+}
+
+struct Face {
   name: String,
   font: FontVec,
+}
+
+/// A line of text in a font: its glyphs, with the top left corner of its em box at the origin,
+/// and its advance.
+struct Laid<'a> {
+  font: PxScaleFont<&'a FontVec>,
+  glyphs: Vec<ab_glyph::Glyph>,
+  width: f32,
 }
 
 /// Why no font of the system can draw the glyphs.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-  /// The system holds no monospace font.
-  #[error("the system holds no monospace font")]
-  NoFont,
+  /// The system holds no font of the kind that it names, as monospace.
+  #[error("the system holds no {0} font")]
+  NoFont(&'static str),
   /// The file of the font cannot be read.
   #[error("the file of the font {0} cannot be read")]
   Unread(String),
@@ -33,53 +52,100 @@ pub enum Error {
 }
 
 impl SystemFont {
-  /// Finds the font in the fonts of the system, and reads it.
+  /// Finds the fonts in the fonts of the system, and reads them.
   pub fn find() -> Result<Self, Error> {
     let mut fonts = Database::new();
     fonts.load_system_fonts();
     Self::among(&fonts)
   }
 
-  /// The PostScript name of the font, as `Menlo-Bold`.
+  /// The PostScript name of the monospace font, as `Menlo-Bold`.
   pub fn name(&self) -> &str {
-    &self.name
+    &self.mono.name
+  }
+
+  /// The PostScript name of the font of `family`, as `ArialMT`.
+  pub fn text(&self, family: Family) -> &str {
+    &self.face(family).name
   }
 
   fn among(fonts: &Database) -> Result<Self, Error> {
-    let families = [Family::Name(NAMED[0]), Family::Name(NAMED[1]), Family::Monospace];
-    let query = Query { families: &families, weight: Weight::BOLD, ..Query::default() };
-    let face = fonts
-      .query(&query)
-      .and_then(|id| fonts.face(id))
-      .or_else(|| {
-        let mono = fonts.faces().filter(|face| face.monospaced);
-        mono.min_by_key(|face| face.weight.0.abs_diff(Weight::BOLD.0))
-      })
-      .ok_or(Error::NoFont)?;
-    let name = face.post_script_name.clone();
-    match fonts
-      .with_face_data(face.id, |data, index| FontVec::try_from_vec_and_index(data.to_vec(), index))
-    {
-      Some(Ok(font)) => Ok(Self { name, font }),
-      Some(Err(source)) => Err(Error::Invalid { name, source }),
-      None => Err(Error::Unread(name)),
+    let mono = [Named::Name(NAMED[0]), Named::Name(NAMED[1]), Named::Monospace];
+    let mono = chosen(fonts, &mono, Weight::BOLD, true)?;
+    let arial = [Named::Name("Arial"), Named::Name("Helvetica"), Named::SansSerif];
+    let arial = chosen(fonts, &arial, Weight::NORMAL, false)?;
+    let sans = chosen(fonts, &[Named::SansSerif], Weight::NORMAL, false)?;
+    Ok(Self { mono, arial, sans })
+  }
+
+  fn face(&self, family: Family) -> &Face {
+    match family {
+      Family::Arial => &self.arial,
+      Family::SansSerif => &self.sans,
     }
+  }
+
+  fn laid(&self, text: &str, family: Family, size: f64) -> Laid<'_> {
+    let font = &self.face(family).font;
+    let em = single(size);
+    let scaled = scaled(font, em);
+    let (ascent, descent) = (font.ascent_unscaled(), font.descent_unscaled());
+    let top = em * ascent / (ascent - descent);
+    let (mut glyphs, mut pen, mut last) = (Vec::new(), 0.0, None::<GlyphId>);
+    for character in text.chars() {
+      let id = scaled.glyph_id(character);
+      if let Some(last) = last {
+        pen += scaled.kern(last, id);
+      }
+      glyphs.push(id.with_scale_and_position(scaled.scale(), point(pen, top)));
+      pen += scaled.h_advance(id);
+      last = Some(id);
+    }
+    Laid { font: scaled, glyphs, width: pen }
   }
 }
 
+/// The face of the first of `families` that `fonts` hold, else the face of the kind `monospaced`
+/// whose name holds `Sans` first, and whose weight is nearest to `weight`.
+fn chosen(
+  fonts: &Database,
+  families: &[Named<'_>],
+  weight: Weight,
+  monospaced: bool,
+) -> Result<Face, Error> {
+  let query = Query { families, weight, ..Query::default() };
+  let kind = if monospaced { "monospace" } else { "sans-serif" };
+  let info = fonts
+    .query(&query)
+    .and_then(|id| fonts.face(id))
+    .or_else(|| {
+      let faces = fonts.faces().filter(|face| face.monospaced == monospaced);
+      faces.min_by_key(|face| {
+        let sans = face.families.iter().any(|(name, _)| name.contains("Sans"));
+        (!sans, face.weight.0.abs_diff(weight.0))
+      })
+    })
+    .ok_or(Error::NoFont(kind))?;
+  let name = info.post_script_name.clone();
+  match fonts
+    .with_face_data(info.id, |data, index| FontVec::try_from_vec_and_index(data.to_vec(), index))
+  {
+    Some(Ok(font)) => Ok(Face { name, font }),
+    Some(Err(source)) => Err(Error::Invalid { name, source }),
+    None => Err(Error::Unread(name)),
+  }
+}
+
+/// `font` at an em of `em` pixels.
+fn scaled(font: &FontVec, em: f32) -> PxScaleFont<&FontVec> {
+  let units = font.units_per_em().unwrap_or(1.0);
+  font.as_scaled(PxScale::from(em * font.height_unscaled() / units))
+}
+
 impl Glyphs for SystemFont {
-  #[expect(
-    clippy::cast_possible_truncation,
-    clippy::cast_precision_loss,
-    clippy::cast_sign_loss,
-    reason = "a side of a cell and each pixel in it are far under 2^24, and a coverage lies from 0 \
-              to 1"
-  )]
   fn draw(&self, character: char, size: [u32; 2]) -> Vec<u8> {
-    let [width, height] = size.map(|side| side as f32);
-    let units = self.font.units_per_em().unwrap_or(1.0);
-    let scale = PxScale::from(em(size) * self.font.height_unscaled() / units);
-    let font = self.font.as_scaled(scale);
+    let [width, height] = size.map(float);
+    let font = scaled(&self.mono.font, em(size));
     let mut glyph = font.scaled_glyph(character);
     glyph.position = point(
       width / 2.0 - font.h_advance(glyph.id) / 2.0,
@@ -89,14 +155,73 @@ impl Glyphs for SystemFont {
     if let Some(outline) = font.outline_glyph(glyph) {
       let bounds = outline.px_bounds();
       outline.draw(|x, y, coverage| {
-        let (x, y) = (bounds.min.x + x as f32, bounds.min.y + y as f32);
+        let (x, y) = (bounds.min.x + float(x), bounds.min.y + float(y));
         if (0.0..width).contains(&x) && (0.0..height).contains(&y) {
-          mask[(y as u32 * size[0] + x as u32) as usize] = (coverage * 255.0).round() as u8;
+          mask[(whole(y) * size[0] + whole(x)) as usize] = byte(coverage);
         }
       });
     }
     mask
   }
+}
+
+impl Writing for SystemFont {
+  fn width(&self, text: &str, family: Family, size: f64) -> f64 {
+    f64::from(self.laid(text, family, size).width)
+  }
+
+  fn write(&self, text: &str, family: Family, size: f64) -> Written {
+    let Laid { font, glyphs, width } = self.laid(text, family, size);
+    let outlines: Vec<_> =
+      glyphs.into_iter().filter_map(|glyph| font.outline_glyph(glyph)).collect();
+    let (mut low, mut high) = ([0.0_f32; 2], [0.0_f32; 2]);
+    for outline in &outlines {
+      let bounds = outline.px_bounds();
+      low = [low[0].min(bounds.min.x), low[1].min(bounds.min.y)];
+      high = [high[0].max(bounds.max.x), high[1].max(bounds.max.y)];
+    }
+    let shift = low.map(|at| float(PAD) - at.floor());
+    let size = [0, 1].map(|axis| whole(high[axis].ceil() - low[axis].floor()) + 2 * PAD);
+    let mut mask = vec![0_u8; (size[0] * size[1]) as usize];
+    for outline in &outlines {
+      let bounds = outline.px_bounds();
+      outline.draw(|x, y, coverage| {
+        let at = [bounds.min.x + float(x) + shift[0], bounds.min.y + float(y) + shift[1]];
+        let pixel = &mut mask[(whole(at[1]) * size[0] + whole(at[0])) as usize];
+        let held = f32::from(*pixel) / 255.0;
+        *pixel = byte(held + coverage * (1.0 - held));
+      });
+    }
+    Written { size, mask, origin: shift.map(f64::from), width: f64::from(width) }
+  }
+}
+
+#[expect(clippy::cast_precision_loss, reason = "a pixel of a drawing is far under 2^24")]
+fn float(pixels: u32) -> f32 {
+  pixels as f32
+}
+
+#[expect(
+  clippy::cast_possible_truncation,
+  clippy::cast_sign_loss,
+  reason = "each caller gives a whole pixel of a drawing, from 0 and far under 2^32"
+)]
+fn whole(value: f32) -> u32 {
+  value as u32
+}
+
+#[expect(
+  clippy::cast_possible_truncation,
+  clippy::cast_sign_loss,
+  reason = "a coverage lies from 0 to 1"
+)]
+fn byte(coverage: f32) -> u8 {
+  (coverage * 255.0).round() as u8
+}
+
+#[expect(clippy::cast_possible_truncation, reason = "the size of a text is a few pixels")]
+fn single(value: f64) -> f32 {
+  value as f32
 }
 
 #[cfg(test)]
@@ -108,11 +233,10 @@ mod tests {
 
   use super::{Error, SystemFont};
   use crate::cells::RAMP;
-  use crate::font::Glyphs;
+  use crate::font::{Family, Glyphs, PAD, Writing};
 
-  fn holding(family: &str, monospaced: bool, source: Source) -> Database {
-    let mut fonts = Database::new();
-    fonts.push_face_info(FaceInfo {
+  fn face(family: &str, monospaced: bool, source: Source) -> FaceInfo {
+    FaceInfo {
       id: ID::dummy(),
       source,
       index: 0,
@@ -122,7 +246,24 @@ mod tests {
       weight: Weight::BOLD,
       stretch: Stretch::Normal,
       monospaced,
-    });
+    }
+  }
+
+  fn holding(family: &str, monospaced: bool, source: Source) -> Database {
+    let mut fonts = Database::new();
+    fonts.push_face_info(face(family, monospaced, source));
+    fonts
+  }
+
+  /// The monospace faces of the system alone.
+  fn monospace() -> Database {
+    let mut fonts = Database::new();
+    fonts.load_system_fonts();
+    let plain: Vec<ID> =
+      fonts.faces().filter(|face| !face.monospaced).map(|face| face.id).collect();
+    for id in plain {
+      fonts.remove_face(id);
+    }
     fonts
   }
 
@@ -148,6 +289,24 @@ mod tests {
     assert!(narrow.iter().any(|&coverage| coverage > 0));
   }
 
+  #[test]
+  fn the_text_of_a_screen_draws_its_ink_about_its_origin_with_its_advance() {
+    let font = SystemFont::find().expect("the system holds its fonts");
+    for family in [Family::Arial, Family::SansSerif] {
+      assert!(!font.text(family).is_empty());
+      let written = font.write("Hello", family, 15.0);
+      let [width, height] = written.size;
+      assert_eq!(written.mask.len(), (width * height) as usize);
+      assert!(written.mask.iter().any(|&coverage| coverage > 0));
+      assert!((written.width - font.width("Hello", family, 15.0)).abs() < 1e-9);
+      assert!(written.width > font.width("Hell", family, 15.0));
+      assert!(written.origin.iter().all(|&at| at >= f64::from(PAD)));
+    }
+    let empty = font.write("", Family::Arial, 12.0);
+    assert_eq!((empty.size, empty.origin, empty.width), ([8, 8], [4.0, 4.0], 0.0));
+    assert_eq!(empty.mask, vec![0; 64]);
+  }
+
   fn fault(fonts: &Database) -> Option<String> {
     SystemFont::among(fonts).err().as_ref().map(Error::to_string)
   }
@@ -157,6 +316,21 @@ mod tests {
     let none = Some("the system holds no monospace font");
     assert_eq!(fault(&Database::new()).as_deref(), none);
     assert_eq!(fault(&holding("Plain Sans", false, text())).as_deref(), none);
+  }
+
+  #[test]
+  fn a_system_with_only_monospace_faces_gives_no_font_for_the_text() {
+    assert_eq!(fault(&monospace()).as_deref(), Some("the system holds no sans-serif font"));
+  }
+
+  #[test]
+  fn a_family_of_the_text_whose_font_is_not_valid_gives_its_name_in_the_error() {
+    let mut fonts = monospace();
+    let source = fonts.faces().next().expect("a monospace face").source.clone();
+    fonts.push_face_info(face("Arial", false, source));
+    fonts.push_face_info(face("Plain Sans", false, text()));
+    fonts.set_sans_serif_family("Plain Sans");
+    assert_eq!(fault(&fonts).as_deref(), Some("the font PlainSans-Bold is not valid"));
   }
 
   #[test]

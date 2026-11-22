@@ -19,6 +19,7 @@ mod tests;
 mod timeline;
 
 use std::collections::{BTreeMap, VecDeque};
+use std::mem;
 
 use arena_protocol::{
   Answer, Client, Error, Hello, REPEATS, Refusal, Server, State, Steps, VERSION, Welcome,
@@ -32,9 +33,6 @@ pub use page::Socket;
 pub use socket::Socket;
 use timeline::Timeline;
 
-/// The seconds after which the client tries again to connect.
-const RETRY: f64 = 1.0;
-
 /// The steps of intents that wait for the server at most: a second. Past them, the client drops the
 /// oldest, which the server no longer applies.
 const PENDING: usize = 40;
@@ -45,6 +43,9 @@ pub trait Transport {
   /// Starts a connection to the server, and ends the connection before it, whose events come no
   /// more.
   fn open(&mut self);
+
+  /// Ends the open connection, whose events come no more.
+  fn close(&mut self);
 
   /// Sends the bytes of a message to the server. The bytes go nowhere when no connection is open.
   fn send(&mut self, bytes: Vec<u8>);
@@ -73,26 +74,40 @@ enum Fault {
   Message(#[from] Error),
   #[error("the server sent a message out of the order of the protocol")]
   Order,
+  #[error("the server refused the player: {}", refused(*.0))]
+  Refused(Refusal),
+}
+
+/// Why the server refused a player, in words.
+fn refused(refusal: Refusal) -> String {
+  match refusal {
+    Refusal::Version => "it speaks another version of the protocol".to_owned(),
+    Refusal::Role => "the role lies out of 1 to 3".to_owned(),
+    Refusal::Name(misnamed) => misnamed.to_string(),
+  }
 }
 
 /// The link of the client to the server.
 enum Link {
-  /// The client has no server. It tries again at the time `retry`, or waits for the connection
-  /// that it opened when `retry` is `None`. `fault` says why the last connection failed.
-  Connecting { fault: Option<Fault>, retry: Option<f64> },
+  /// The client opened no connection since the player signed in last.
+  Idle,
+  /// The client opened a connection, and waits for it.
+  Connecting,
   /// The connection opened, and the client sent its hello.
   Greeting,
   /// The player plays a fighter on the server.
   Joined(Box<Joined>),
-  /// The server refused the player. The client does not try again, since the server would give
-  /// the same answer.
-  Refused(Refusal),
+  /// The link ended for the reason of the fault. The client opens no connection again before the
+  /// player signs in again.
+  Ended(Fault),
 }
 
 /// A player in the game of the server.
 struct Joined {
   /// The fighter of the player.
   me: Id,
+  /// The name that the player plays under.
+  name: String,
   /// The sequence of the last step of intents.
   sequence: u32,
   /// The intents of the last steps, the oldest first.
@@ -107,12 +122,16 @@ struct Seen {
   /// The last state of the server, with each step of intents that it did not apply yet.
   predicted: World<Seeded>,
   timeline: Timeline,
+  /// The name of each fighter of the last state.
+  names: BTreeMap<Id, String>,
 }
 
 /// The link of the client to the server, and what it shows of the world of the server.
 pub(crate) struct Session<T> {
   transport: T,
   link: Link,
+  /// The name that the hello asks.
+  name: String,
 }
 
 /// What a frame draws of the world of the server.
@@ -125,33 +144,47 @@ pub(crate) struct Scene<'a> {
   pub(crate) state: &'a World<Seeded>,
   /// The world that plays the effects and the drops of each shown step.
   pub(crate) show: &'a World<Seeded>,
+  /// The name of each fighter of the last state.
+  pub(crate) names: &'a BTreeMap<Id, String>,
 }
 
 impl<T: Transport> Session<T> {
-  /// The session that opens its first connection.
-  pub(crate) fn new(mut transport: T) -> Self {
-    transport.open();
-    Self { transport, link: Link::Connecting { fault: None, retry: None } }
+  /// The session that opens no connection before the player signs in.
+  pub(crate) fn new(transport: T) -> Self {
+    Self { transport, link: Link::Idle, name: String::new() }
   }
 
-  /// Hears what the transport gave at `now` seconds, and opens a connection again a second after
-  /// the last one failed. The hello asks the role `role`.
-  pub(crate) fn hear(&mut self, now: f64, role: u8) {
+  /// Opens a connection to the server, whose hello asks `name`, and ends the one before it.
+  pub(crate) fn join(&mut self, name: &str) {
+    name.clone_into(&mut self.name);
+    self.transport.open();
+    self.link = Link::Connecting;
+  }
+
+  /// Ends the connection, and waits for the player to sign in again.
+  pub(crate) fn leave(&mut self) {
+    self.transport.close();
+    self.link = Link::Idle;
+  }
+
+  /// The name that the player plays under.
+  pub(crate) fn name(&self) -> Option<&str> {
+    let Link::Joined(joined) = &self.link else { return None };
+    Some(&joined.name)
+  }
+
+  /// Hears what the transport gave. The hello asks the role `role`.
+  pub(crate) fn hear(&mut self, role: u8) {
     for heard in self.transport.heard() {
       match heard {
         Heard::Opened => {
-          self.transport.send(Client::Hello(Hello { version: VERSION, role }).encode());
+          let hello = Hello { version: VERSION, role, name: self.name.clone() };
+          self.transport.send(Client::Hello(hello).encode());
           self.link = Link::Greeting;
         }
-        Heard::Message(bytes) => self.read(&bytes, now),
-        Heard::Closed(why) => self.closed(why, now),
+        Heard::Message(bytes) => self.read(&bytes),
+        Heard::Closed(why) => self.closed(why),
       }
-    }
-    if let Link::Connecting { retry, .. } = &mut self.link
-      && retry.is_some_and(|at| now >= at)
-    {
-      *retry = None;
-      self.transport.open();
     }
   }
 
@@ -166,21 +199,29 @@ impl<T: Transport> Session<T> {
   /// The title of the window, which says the state of the link.
   pub(crate) fn title(&self) -> String {
     match &self.link {
-      Link::Connecting { fault: None, .. } | Link::Greeting => "arena: connecting".to_owned(),
-      Link::Connecting { fault: Some(fault), .. } => {
-        format!("arena: connecting, the last try failed: {fault}")
-      }
-      Link::Joined(_) => "arena: connected".to_owned(),
-      Link::Refused(Refusal::Version) => {
-        "arena: refused, the server speaks another version of the protocol".to_owned()
-      }
-      Link::Refused(Refusal::Role) => "arena: refused, the role lies out of 1 to 3".to_owned(),
+      Link::Idle | Link::Ended(_) => "arena: sign in",
+      Link::Connecting | Link::Greeting => "arena: connecting",
+      Link::Joined(_) => "arena: connected",
     }
+    .to_owned()
   }
 
   /// Says whether the player plays on the server.
   pub(crate) fn connected(&self) -> bool {
     matches!(self.link, Link::Joined(_))
+  }
+
+  /// Says whether the client opened a connection that did not end.
+  pub(crate) fn open(&self) -> bool {
+    !matches!(self.link, Link::Idle | Link::Ended(_))
+  }
+
+  /// Why the link ended, once: the session then waits for the player to sign in again.
+  pub(crate) fn ended(&mut self) -> Option<String> {
+    let Link::Ended(fault) = &self.link else { return None };
+    let why = fault.to_string();
+    self.link = Link::Idle;
+    Some(why)
   }
 
   /// The fighter of the player, as the client predicts it.
@@ -201,42 +242,43 @@ impl<T: Transport> Session<T> {
       (joined.me, mine)
     });
     fighters.extend(mine);
-    Some(Scene { fighters, state: seen.timeline.state(), show: seen.timeline.show() })
+    let (state, show, names) = (seen.timeline.state(), seen.timeline.show(), &seen.names);
+    Some(Scene { fighters, state, show, names })
   }
 
-  fn read(&mut self, bytes: &[u8], now: f64) {
+  fn read(&mut self, bytes: &[u8]) {
     match (&mut self.link, Server::decode(bytes)) {
       (Link::Greeting, Ok(Server::Welcome(Welcome { answer, .. }))) => {
         self.link = match answer {
-          Answer::Joined { fighter, .. } => Link::Joined(Box::new(Joined::new(fighter))),
-          Answer::Refused(refusal) => Link::Refused(refusal),
+          Answer::Joined { fighter, name, .. } => {
+            Link::Joined(Box::new(Joined::new(fighter, name)))
+          }
+          Answer::Refused(refusal) => Link::Ended(Fault::Refused(refusal)),
         };
       }
-      (Link::Greeting, Err(Error::Version(_))) => self.link = Link::Refused(Refusal::Version),
+      (Link::Greeting, Err(Error::Version(_))) => {
+        self.link = Link::Ended(Fault::Refused(Refusal::Version));
+      }
       (Link::Joined(joined), Ok(Server::State(state))) => joined.take(state),
-      (Link::Greeting | Link::Joined(_), Err(fault)) => self.lose(fault.into(), now),
-      (Link::Greeting | Link::Joined(_), Ok(_)) => self.lose(Fault::Order, now),
-      // A message after a fault or a refusal belongs to a connection that the client left.
-      (Link::Connecting { .. } | Link::Refused(_), _) => {}
+      (Link::Greeting | Link::Joined(_), Err(fault)) => self.link = Link::Ended(fault.into()),
+      (Link::Greeting | Link::Joined(_), Ok(_)) => self.link = Link::Ended(Fault::Order),
+      // A message after an end, or before the connection opens, belongs to a connection that the
+      // client left.
+      (Link::Idle | Link::Connecting | Link::Ended(_), _) => {}
     }
   }
 
-  fn closed(&mut self, why: String, now: f64) {
-    match self.link {
-      // The connection of a refusal or of a fault ends after the client left it.
-      Link::Refused(_) | Link::Connecting { retry: Some(_), .. } => {}
-      _ => self.lose(Fault::Transport(why), now),
+  fn closed(&mut self, why: String) {
+    // The connection of an end closes after the client left it.
+    if self.open() {
+      self.link = Link::Ended(Fault::Transport(why));
     }
-  }
-
-  fn lose(&mut self, fault: Fault, now: f64) {
-    self.link = Link::Connecting { fault: Some(fault), retry: Some(now + RETRY) };
   }
 }
 
 impl Joined {
-  fn new(me: Id) -> Self {
-    Self { me, sequence: 0, recent: None, pending: VecDeque::new(), seen: None }
+  fn new(me: Id, name: String) -> Self {
+    Self { me, name, sequence: 0, recent: None, pending: VecDeque::new(), seen: None }
   }
 
   fn step(&mut self, intents: Intents, transport: &mut impl Transport) {
@@ -261,7 +303,8 @@ impl Joined {
   /// Takes a state of the server: the client predicts its fighter again from it, with each step of
   /// intents that the server did not apply yet. A state older than the last one changes nothing.
   fn take(&mut self, state: State) {
-    let State { applied, shared } = state;
+    let State { applied, mut shared } = state;
+    let names = mem::take(&mut shared.names);
     if self.seen.as_ref().is_some_and(|seen| shared.world.step() <= seen.timeline.latest()) {
       return;
     }
@@ -273,10 +316,10 @@ impl Joined {
     }
     match &mut self.seen {
       Some(seen) => {
-        seen.predicted = predicted;
+        (seen.predicted, seen.names) = (predicted, names);
         seen.timeline.take(shared);
       }
-      None => self.seen = Some(Seen { predicted, timeline: Timeline::new(shared) }),
+      None => self.seen = Some(Seen { predicted, timeline: Timeline::new(shared), names }),
     }
   }
 }

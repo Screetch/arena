@@ -8,11 +8,14 @@ pub mod cells;
 pub mod font;
 #[cfg(test)]
 mod gpu;
+pub mod login;
 pub mod online;
 pub mod paint;
+pub mod picture;
 pub mod play;
 mod sample;
 pub mod screen;
 mod shapes;
 pub mod sprites;
+pub mod stage;
 pub mod view;

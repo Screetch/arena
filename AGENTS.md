@@ -6,8 +6,9 @@ crates: `crates/arena-sim`, the shared simulation, which holds the map of the wo
 effects, and the moves of the fighters and the hits of their shots; `crates/arena-protocol`, the messages between a
 client and the server and their codec; `crates/arena-server`, the server, which runs one game on the first map for each
 player that connects, with no rooms and no modes yet; and `crates/arena-client`, the client, which plays a fighter on
-that server with the keys and the mouse and draws the world of the server as characters. Claude Code reads this file
-through `CLAUDE.md`, which holds only `@AGENTS.md`.
+that server under the name with which its player signs in, with the keys and the mouse, and draws the world of the
+server as characters, with the name of each fighter over its figure. Claude Code reads this file through `CLAUDE.md`,
+which holds only `@AGENTS.md`.
 
 The shape of the game is fixed, and each crate serves it:
 
@@ -223,20 +224,24 @@ fix what your change broke, and report what was broken before.
 - `python3 script/title.py "<title>"`: check the title of a pull request, as the check `the title` does.
 - `sh script/build-slot.sh cargo build -p arena-server`, then `target/debug/arena-server`: start the server locally. It
   listens for WebSockets on `127.0.0.1:7800`, the port `PORT` of `crates/arena-protocol`, or on the address that
-  `--listen <address>` gives. It prints one line when it starts, one when a player joins and one when a player leaves,
-  and it runs until you stop it: `kill <pid>` sends SIGTERM, and the server prints one line and exits with 0. Do not
-  start it with `cargo run` through `script/build-slot.sh`: the slot would stay held for as long as the server runs,
-  and the builds of the other worktrees would wait for it.
+  `--listen <address>` gives. It prints one line when it starts, and one with the name of the player when a player
+  joins or leaves, and it runs until you stop it: `kill <pid>` sends SIGTERM, and the server prints one line and exits
+  with 0. Do not start it with `cargo run` through `script/build-slot.sh`: the slot would stay held for as long as the
+  server runs, and the builds of the other worktrees would wait for it.
 - To play locally with several players, a person starts the server as the line above says, then builds the client with
   `sh script/build-slot.sh cargo build -p arena-client` and starts `target/debug/arena-client` once for each player,
-  each in a terminal of its own. Each client opens a window and plays on the server at `ws://127.0.0.1:7800`, or at
-  the URL that `--server <url>` gives. A client on another machine needs a server that listens on its network, as
-  `--listen 0.0.0.0:7800`. The title of each window says whether the client connects, plays, or was refused, and why.
-  A client with no server shows the map with no fighter and tries again each second. A player in a browser runs
-  `sh script/web.sh serve` beside the server and opens `http://127.0.0.1:8000` in a tab for each player, beside the
-  native clients or in their place: the page plays on the server at `ws://<the host of the page>:7800`, or at the URL
-  that its parameter `server` gives, as `http://127.0.0.1:8000/?server=ws://10.0.0.2:7800`. The text at the top of
-  the page says whether it connects, plays, or was refused, and why.
+  each in a terminal of its own. Each client opens a window on its sign-in screen: the player types his name, from 1 to
+  12 letters from A to Z or digits, and sends it with Enter or the button LOGIN !. The client then plays on the server
+  at `ws://127.0.0.1:7800`, or at the URL that `--server <url>` gives, under that name, or under that name with `_1`,
+  `_2` and so on when a fighter of the game holds it, which the screen shows first. `--name <name>` signs in at once
+  under that name, as the gate `the window` does. A client on another machine needs a server that listens on its
+  network, as `--listen 0.0.0.0:7800`. The title of each window says whether the client signs in, connects or plays. A
+  client that the server refuses, that finds no server, or that loses it, shows the sign-in screen again with the
+  reason, and the player sends his name again. A player in a browser runs `sh script/web.sh serve` beside the server
+  and opens `http://127.0.0.1:8000` in a tab for each player, beside the native clients or in their place: the page
+  plays on the server at `ws://<the host of the page>:7800`, or at the URL that its parameter `server` gives, as
+  `http://127.0.0.1:8000/?server=ws://10.0.0.2:7800`, and its parameter `name` signs in at once, as `?name=Hello`.
+  The text at the top of the page says whether it signs in, connects or plays.
 - `sh script/web.sh [serve | test]`: build the web client into `target/web`, with its page from
   `crates/arena-client/web/`, in a slot of `script/build-slot.sh`. With `serve`, the script then serves it on
   `http://127.0.0.1:8000`, or on the port that `PORT` gives, and opens no browser: the line above says how a person
@@ -261,14 +266,14 @@ Every pull request and every push to `main` runs the gates in `.github/workflows
   with the width read against the base of a pull request.
 - `the suite` runs `cargo coverage` on Linux, and `the crate on` runs clippy and `cargo coverage` on Windows and on
   macOS, each when the scope says that the change needs it.
-- `the window` starts the server, runs the native client on a virtual display of Linux, Xvfb, for 30 frames that it
-  plays on that server, ends the server by its pid, and fails unless both exit with 0 and the server printed the join of
-  the client, since the coverage leaves out `crates/arena-client/src/main.rs`, which only moves the events of the
-  window. Never run the client on this machine: its window takes the mouse and the keyboard of the owner. `the web` runs
-  clippy on the web client, builds it with `script/web.sh`, starts the server, runs the tests of the browser in a
-  headless Chrome with `script/web.sh test`, ends the server by its pid, and fails unless both exit with 0 and the
-  server printed the join of the test. Each job runs when the scope says that the change needs the suite. No job opens
-  the page of the web client.
+- `the window` starts the server, runs the native client on a virtual display of Linux, Xvfb, signed in at once with
+  `--name`, for 30 frames that it plays on that server, ends the server by its pid, and fails unless both exit with 0
+  and the server printed the join of the client, since the coverage leaves out `crates/arena-client/src/main.rs`,
+  which only moves the events of the window. Never run the client on this machine: its window takes the mouse and the
+  keyboard of the owner. `the web` runs clippy on the web client, builds it with `script/web.sh`, starts the server,
+  runs the tests of the browser in a headless Chrome with `script/web.sh test`, ends the server by its pid, and fails
+  unless both exit with 0 and the server printed the join of the test. Each job runs when the scope says that the
+  change needs the suite. No job opens the page of the web client.
 - `the gates` stands for all the jobs, and a job that the scope skips passes there, so a ruleset of `main` requires
   this check alone, with `the title` and `the contract`.
 

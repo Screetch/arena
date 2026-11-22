@@ -67,6 +67,11 @@ impl Transport for Socket {
     }
   }
 
+  fn close(&mut self) {
+    self.connection = None;
+    self.heard = Rc::default();
+  }
+
   fn send(&mut self, bytes: Vec<u8>) {
     if let Some(connection) = &self.connection {
       // A send fails only before the connection opens, and the client sends nothing then. After

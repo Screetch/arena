@@ -25,7 +25,9 @@ fn letter(text: &str) -> Key {
 /// A play on a window of `size` pixels, on a server with no delay and no loss.
 fn online(size: [u32; 2]) -> (Play<End>, Shared<Net>) {
   let net = Net::new(Faults::default());
-  (Play::new(size, Net::end(&net)), net)
+  let mut play = Play::new(size, Net::end(&net));
+  play.join("Player");
+  (play, net)
 }
 
 /// A play that got its first state.
@@ -66,6 +68,10 @@ impl Transport for Tape {
     self.end.open();
   }
 
+  fn close(&mut self) {
+    self.end.close();
+  }
+
   fn send(&mut self, bytes: Vec<u8>) {
     self.end.send(bytes);
   }
@@ -81,7 +87,7 @@ impl Transport for Tape {
 fn a_play_shows_the_map_alone_until_the_server_gives_its_fighter() {
   let (mut play, net) = online([1600, 1000]);
   play_steps(&mut play, &net, 2);
-  assert_eq!(play.sprites(0.0), []);
+  assert_eq!((play.sprites(0.0), play.names()), (vec![], vec![]));
   assert_eq!((play.connected(), play.title().as_str()), (true, "arena: connected"));
   play_steps(&mut play, &net, 1);
   let (mine, theirs) = (fighter(&play), net.borrow_mut().world().fighters()[&Id(1)].clone());
@@ -93,10 +99,11 @@ fn a_play_shows_the_map_alone_until_the_server_gives_its_fighter() {
 #[test]
 fn the_time_of_the_window_plays_40_steps_a_second_and_at_most_5_in_a_frame() {
   let script = Script::new();
-  let answer = Answer::Joined { fighter: Id(1), step: 0 };
+  let answer = Answer::Joined { fighter: Id(1), step: 0, name: "Player".to_owned() };
   let welcome = Server::Welcome(Welcome { version: VERSION, answer }).encode();
   script.borrow_mut().heard.push_back(vec![Heard::Opened, Heard::Message(welcome)]);
   let mut play = Play::new([1600, 1000], Rc::clone(&script));
+  play.join("Player");
   let steps = |script: &Shared<Script>| match script.borrow().sent.last() {
     Some(Client::Intents(steps)) => steps.sequence,
     _ => 0,
@@ -257,6 +264,8 @@ fn each_fighter_shows_the_life_that_the_server_gives_it() {
   assert_eq!(lives(&scene.fighters), [(Id(1), 20), (OTHER, 100)]);
   assert_eq!(fighter(&play).life, 10, "the prediction runs ahead of the shown step");
   assert_eq!(drawn.iter().filter(|drawn| drawn.look == LIFE).count(), 2);
+  let names = play.names();
+  assert_eq!(names.iter().map(|named| named.name.as_str()).collect::<Vec<_>>(), ["Player"]);
 }
 
 #[test]
@@ -268,6 +277,8 @@ fn two_clients_that_get_the_same_messages_show_the_same_cells() {
   let mut one = Play::new([1600, 1000], Tape { end: Net::end(&net), heard: Rc::clone(&heard) });
   let script = Script::new();
   let mut two = Play::new([1600, 1000], Rc::clone(&script));
+  one.join("One");
+  two.join("Two");
   let (mut figures, mut effects) = (0, 0);
   for step in 0..300 {
     let mut keys = [false; 5];

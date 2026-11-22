@@ -12,8 +12,8 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use arena_client::cells::{Glyph, RAMP};
-use arena_client::font::{CanvasFont, Glyphs};
+use arena_client::cells::{BACK, Glyph, RAMP};
+use arena_client::font::{CanvasFont, Family, Glyphs, PAD, Writing};
 use arena_client::online::{Heard, Socket, Transport};
 use arena_client::paint::{Painter, Plan};
 use arena_client::screen::Screen;
@@ -40,7 +40,8 @@ async fn the_socket_of_the_page_joins_the_server_and_sees_its_fighter_in_a_state
   let mut socket = Socket::page();
   socket.open();
   assert_eq!(until(&mut socket, |heard| !heard.is_empty()).await, [Heard::Opened]);
-  socket.send(Client::Hello(Hello { version: VERSION, role: 1 }).encode());
+  let name = "Page".to_owned();
+  socket.send(Client::Hello(Hello { version: VERSION, role: 1, name }).encode());
   until(&mut socket, joined).await;
 }
 
@@ -57,6 +58,20 @@ fn the_canvas_of_the_browser_draws_each_character_of_the_ramp_but_the_space() {
   }
   assert!(ink('.', 16) < ink('@', 16));
   assert!(ink('@', 8) > 0);
+}
+
+#[wasm_bindgen_test]
+fn the_canvas_of_the_browser_writes_a_text_after_its_origin_with_its_advance() {
+  let font = CanvasFont::new().expect("the page gives a canvas with a 2D context");
+  for family in [Family::Arial, Family::SansSerif] {
+    let written = font.write("Hello", family, 15.0);
+    let [width, height] = written.size;
+    assert_eq!(written.mask.len(), (width * height) as usize);
+    assert!(written.mask.iter().any(|&coverage| coverage > 0));
+    assert!((written.width - font.width("Hello", family, 15.0)).abs() < 1e-9);
+    assert!(written.width > font.width("Hell", family, 15.0));
+    assert!(written.origin.iter().all(|&at| at >= f64::from(PAD)));
+  }
 }
 
 #[wasm_bindgen_test]
@@ -78,11 +93,12 @@ async fn the_webgl2_of_the_page_draws_the_figure_over_the_map_and_one_frame_the_
   let sprites: Vec<_> =
     figure(&Clip::figure(), view.matrix(), [320.0, 200.0], 0.0).into_iter().collect();
   assert_eq!(sprites.len(), 1);
-  let map = painted(&device, &queue, [320, 200], |target| screen.draw(&view, &[], target)).await;
+  let map =
+    painted(&device, &queue, [320, 200], |target| screen.draw(&view, &[], &[], target)).await;
   let figure =
-    painted(&device, &queue, [320, 200], |target| screen.draw(&view, &sprites, target)).await;
+    painted(&device, &queue, [320, 200], |target| screen.draw(&view, &sprites, &[], target)).await;
   let again =
-    painted(&device, &queue, [320, 200], |target| screen.draw(&view, &sprites, target)).await;
+    painted(&device, &queue, [320, 200], |target| screen.draw(&view, &sprites, &[], target)).await;
   assert_ne!(map, figure);
   assert_eq!(figure, again);
 }
@@ -105,7 +121,8 @@ async fn the_webgl2_of_the_page_blurs_the_glow_of_a_patch_about_its_cells() {
   let glow = painter.glow(&tile, 4.0, [1.0, 0.0, 0.0, 1.0]);
   let tiles = [(&glow, [0, 0]), (&tile, [0, 0])];
   let pixels =
-    painted(&device, &queue, [40, 40], |target| painter.paint(target, [40, 40], &tiles)).await;
+    painted(&device, &queue, [40, 40], |target| painter.paint(target, [40, 40], BACK, &tiles))
+      .await;
   let at = |x: u32, y: u32| pixels[(y * 40 + x) as usize];
   assert_eq!(at(20, 20), [200, 100, 50, 255]);
   let near = at(9, 20);

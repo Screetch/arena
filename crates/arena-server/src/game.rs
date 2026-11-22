@@ -6,7 +6,8 @@ use std::collections::{BTreeMap, VecDeque};
 use std::mem;
 
 use arena_protocol::{
-  Answer, Client, Error, Refusal, STATE_EVERY, Server, Shared, Steps, VERSION, Welcome,
+  Answer, Client, Error, Hello, Refusal, STATE_EVERY, Server, Shared, Steps, VERSION, Welcome,
+  named,
 };
 use arena_sim::map::FIRST;
 use arena_sim::moves::{Id, Intents, Seeded, Start, World};
@@ -56,6 +57,8 @@ pub(crate) struct Game {
   next: u32,
   /// What each step since the last state started.
   starts: Vec<Vec<Start>>,
+  /// The name of the fighter of each player.
+  names: BTreeMap<Id, String>,
 }
 
 impl Game {
@@ -65,6 +68,7 @@ impl Game {
       links: BTreeMap::new(),
       next: 1,
       starts: Vec::new(),
+      names: BTreeMap::new(),
     }
   }
 
@@ -89,7 +93,7 @@ impl Game {
         queue.take(&steps);
         Vec::new()
       }
-      (Some(Link::Greeting), Ok(Client::Hello(hello))) => self.join(id, hello.role),
+      (Some(Link::Greeting), Ok(Client::Hello(hello))) => self.join(id, &hello),
       (Some(Link::Greeting), Err(Error::Version(_))) => self.refuse(id, Refusal::Version),
       (Some(_), _) => self.close(id),
     }
@@ -100,7 +104,8 @@ impl Game {
     match self.links.remove(&id) {
       Some(Link::Playing(_)) => {
         self.world.remove(id);
-        vec![Do::End(id), Do::Say(format!("player {} leaves", id.0))]
+        let name = self.names.remove(&id).unwrap_or_default();
+        vec![Do::End(id), Do::Say(format!("player {} {name} leaves", id.0))]
       }
       Some(Link::Greeting) => vec![Do::End(id)],
       None => Vec::new(),
@@ -123,16 +128,37 @@ impl Game {
     done
   }
 
-  fn join(&mut self, id: Id, role: u8) -> Vec<Do> {
-    if !self.world.add(id, role) {
+  /// Lets the player of a hello join under its name, or under the first free name after it.
+  fn join(&mut self, id: Id, hello: &Hello) -> Vec<Do> {
+    if let Err(misnamed) = named(&hello.name) {
+      return self.refuse(id, Refusal::Name(misnamed));
+    }
+    if !self.world.add(id, hello.role) {
       return self.refuse(id, Refusal::Role);
     }
+    let name = self.free(&hello.name);
+    self.names.insert(id, name.clone());
     self.links.insert(id, Link::Playing(Queue::default()));
-    let joined = Answer::Joined { fighter: id, step: self.world.state().step() };
-    vec![
-      Do::Send(id, welcome(joined)),
-      Do::Say(format!("player {} joins as the role {role}", id.0)),
-    ]
+    let said = format!("player {} {name} joins as the role {}", id.0, hello.role);
+    let joined = Answer::Joined { fighter: id, step: self.world.state().step(), name };
+    vec![Do::Send(id, welcome(joined)), Do::Say(said)]
+  }
+
+  /// `name`, else, when a fighter of the game holds it with no regard to the case of the letters,
+  /// the first of the name of that fighter with `_1`, `_2` and so on at its end that no fighter
+  /// holds.
+  fn free(&self, name: &str) -> String {
+    let held =
+      |candidate: &str| self.names.values().find(|one| one.eq_ignore_ascii_case(candidate));
+    let Some(base) = held(name) else { return name.to_owned() };
+    let mut count = 0;
+    loop {
+      count += 1;
+      let candidate = format!("{base}_{count}");
+      if held(&candidate).is_none() {
+        return candidate;
+      }
+    }
   }
 
   fn refuse(&mut self, id: Id, refusal: Refusal) -> Vec<Do> {
@@ -155,7 +181,8 @@ impl Game {
 
   /// Encodes the shared part of the state once, and gives the state of each player.
   fn send(&mut self, done: &mut Vec<Do>) {
-    let shared = Shared { world: self.world.state().clone(), starts: mem::take(&mut self.starts) };
+    let starts = mem::take(&mut self.starts);
+    let shared = Shared { world: self.world.state().clone(), starts, names: self.names.clone() };
     let encoded = shared.encode();
     for (&id, link) in &self.links {
       if let Link::Playing(queue) = link {

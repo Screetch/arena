@@ -60,9 +60,9 @@ async fn received(socket: &mut Socket) -> Server {
   Server::decode(&message.into_data()).expect("a message of the protocol")
 }
 
-/// The answer of the server to a hello of `version` and `role`.
+/// The answer of the server to a hello of `version` and `role`, whose name is `Player`.
 async fn hello(socket: &mut Socket, version: u16, role: u8) -> Answer {
-  send(socket, &Client::Hello(Hello { version, role })).await;
+  send(socket, &Client::Hello(Hello { version, role, name: "Player".to_owned() })).await;
   match received(socket).await {
     Server::Welcome(Welcome { version: VERSION, answer }) => answer,
     other => panic!("{other:?}"),
@@ -128,6 +128,8 @@ async fn two_clients_join_and_each_sees_the_fighter_of_the_other() {
     let roles: Vec<(Id, u8)> =
       fighters(&state.shared).iter().map(|(&id, fighter)| (id, fighter.role)).collect();
     assert_eq!(roles, [(Id(1), 1), (Id(2), 3)]);
+    let names = BTreeMap::from([(Id(1), "Player".to_owned()), (Id(2), "Player_1".to_owned())]);
+    assert_eq!(state.shared.names, names);
   }
 }
 
