@@ -9,7 +9,7 @@ use crate::font::{Family, Glyphs, Writing};
 use crate::login::{Login, SIZE, placed};
 use crate::paint::{Painter, Plan, Tile};
 use crate::picture::Picture;
-use crate::play::Named;
+use crate::play::{Named, Shown};
 use crate::sprites::Drawn;
 use crate::view::View;
 
@@ -42,15 +42,10 @@ impl<G: Glyphs + Writing> Screen<G> {
     Self { painter, map, grid: None, glyphs: HashMap::new(), kept: HashMap::new(), frame: 0 }
   }
 
-  /// Draws on `target` the part of the map that `view` shows, over it `sprites` in their order,
-  /// and over them the name of each fighter.
-  pub fn draw(
-    &mut self,
-    view: &View,
-    sprites: &[Drawn],
-    names: &[Named],
-    target: &wgpu::TextureView,
-  ) {
+  /// Draws on `target` the part of the map that `view` shows, and over it what the play shows: the
+  /// characters of its sprites in their order, the name of each fighter over them, and the pointer
+  /// of the game over all.
+  pub fn draw(&mut self, view: &View, shown: &Shown, target: &wgpu::TextureView) {
     let grid = Grid::new(view.scale());
     if self.grid != Some(grid) {
       self.glyphs.clear();
@@ -70,8 +65,9 @@ impl<G: Glyphs + Writing> Screen<G> {
       kept.shown = self.frame;
     }
     let mut baked: Vec<(Tile, [i32; 2])> =
-      sprites.iter().flat_map(|drawn| self.sprite(drawn)).collect();
-    baked.extend(names.iter().map(|named| self.name(named)));
+      shown.sprites.iter().flat_map(|drawn| self.sprite(drawn)).collect();
+    baked.extend(shown.names.iter().map(|named| self.name(named)));
+    baked.extend(shown.pointer.iter().flat_map(|drawn| self.sprite(drawn)));
     let mut tiles: Vec<(&Tile, [i32; 2])> = spots
       .iter()
       .filter_map(|spot| {
@@ -157,7 +153,7 @@ mod tests {
   use crate::cells::{Glyph, Look, Patch};
   use crate::gpu::Gpu;
   use crate::login::Login;
-  use crate::play::Named;
+  use crate::play::{Named, Shown};
   use crate::sprites::Drawn;
   use crate::view::View;
 
@@ -174,18 +170,32 @@ mod tests {
   }
 
   #[test]
-  fn the_name_of_a_fighter_shows_white_with_a_black_glow_centred_on_its_place() {
+  fn the_name_of_a_fighter_shows_white_with_a_black_glow_centred_on_its_place_under_the_pointer() {
     const BACK: [u8; 4] = [43, 47, 58, 255];
     let gpu = Gpu::held();
     let mut screen = Screen::new(gpu.painter(), Map { blocks: &[], ramps: &[], ..FIRST });
     let view = View::new(&FIRST, [80, 50]);
     let named = Named { name: "A".to_owned(), at: [40.0, 20.0], size: 12.0 };
-    let pixels = gpu.painted([80, 50], |target| screen.draw(&view, &[], &[named], target));
-    let at = |x: usize, y: usize| pixels[y * 80 + x];
-    assert_eq!(at(37, 20), [255, 255, 255, 255]);
-    let glow = at(38, 20);
+    let mut shown = Shown { names: vec![named], ..Shown::default() };
+    let pixels = gpu.painted([80, 50], |target| screen.draw(&view, &shown, target));
+    let at = |pixels: &[[u8; 4]], x: usize, y: usize| pixels[y * 80 + x];
+    assert_eq!(at(&pixels, 37, 20), [255, 255, 255, 255]);
+    let glow = at(&pixels, 38, 20);
     assert!(glow[0] < BACK[0] && glow[2] < BACK[2], "{glow:?}");
-    assert_eq!(at(60, 40), BACK);
+    assert_eq!(at(&pixels, 60, 40), BACK);
+    let glyph = Glyph {
+      column: 0,
+      row: 0,
+      level: 9,
+      ink: [255, 0, 0],
+      fill: [0; 3],
+      opacity: 1.0,
+      fill_opacity: 0.0,
+    };
+    let patch = Patch { x0: 36.0, y0: 16.0, columns: 1, rows: 1, width: 8, height: 8 };
+    shown.pointer = Some(Drawn { patch, glyphs: vec![glyph], look: Look::PLAIN });
+    let pixels = gpu.painted([80, 50], |target| screen.draw(&view, &shown, target));
+    assert_eq!(at(&pixels, 37, 20), [255, 0, 0, 255]);
   }
 
   #[test]
@@ -194,7 +204,7 @@ mod tests {
     let mut screen = Screen::new(gpu.painter(), FIRST);
     let mut view = View::new(&FIRST, [320, 200]);
     view.follow([0.0, 1000.0]);
-    let pixels = gpu.painted([320, 200], |target| screen.draw(&view, &[], &[], target));
+    let pixels = gpu.painted([320, 200], |target| screen.draw(&view, &Shown::default(), target));
     let at = |x: usize, y: usize| pixels[y * 320 + x];
     assert_eq!(at(1, 195), [126, 138, 167, 255]);
     assert_eq!(at(2, 195), [75, 83, 100, 255]);
@@ -211,11 +221,11 @@ mod tests {
     pan(&mut view, 0);
     let tiles = view.tiles(&super::Grid::new(view.scale()));
     let first = (tiles[0].column, tiles[0].row);
-    let before = gpu.painted([320, 200], |target| screen.draw(&view, &[], &[], target));
+    let before = gpu.painted([320, 200], |target| screen.draw(&view, &Shown::default(), target));
     assert!(before.contains(&[126, 138, 167, 255]));
     for step in 1..=40 {
       pan(&mut view, step);
-      gpu.painted([320, 200], |target| screen.draw(&view, &[], &[], target));
+      gpu.painted([320, 200], |target| screen.draw(&view, &Shown::default(), target));
     }
     assert!(!screen.kept.contains_key(&first));
     // A tile that is measured again would now measure an empty map and show only the back.
@@ -223,11 +233,11 @@ mod tests {
     let mut after = Vec::new();
     for step in (0..40).rev() {
       pan(&mut view, step);
-      after = gpu.painted([320, 200], |target| screen.draw(&view, &[], &[], target));
+      after = gpu.painted([320, 200], |target| screen.draw(&view, &Shown::default(), target));
     }
     assert_eq!(after, before);
     view.key(&Key::Character("+".into()));
-    let zoomed = gpu.painted([320, 200], |target| screen.draw(&view, &[], &[], target));
+    let zoomed = gpu.painted([320, 200], |target| screen.draw(&view, &Shown::default(), target));
     assert!(zoomed.iter().all(|pixel| *pixel == BACK));
   }
 
@@ -239,12 +249,12 @@ mod tests {
     let shown = |view: &View| view.tiles(&super::Grid::new(view.scale())).len();
     for step in 0..40 {
       view.follow([f64::from(step * 100).min(3200.0), 1000.0]);
-      gpu.painted([320, 200], |target| screen.draw(&view, &[], &[], target));
+      gpu.painted([320, 200], |target| screen.draw(&view, &Shown::default(), target));
       assert!(screen.kept.len() <= 2 * shown(&view));
     }
     assert_eq!(screen.kept.len(), 2 * shown(&view));
     view.key(&Key::Character("+".into()));
-    gpu.painted([320, 200], |target| screen.draw(&view, &[], &[], target));
+    gpu.painted([320, 200], |target| screen.draw(&view, &Shown::default(), target));
     assert_eq!(screen.kept.len(), shown(&view));
   }
   #[test]
@@ -264,8 +274,8 @@ mod tests {
     };
     let patch = Patch { x0: 16.0, y0: 8.0, columns: 2, rows: 1, width: 8, height: 8 };
     let plain = Drawn { patch, glyphs: vec![glyph], look: Look::PLAIN };
-    let pixels =
-      gpu.painted([80, 50], |target| screen.draw(&view, std::slice::from_ref(&plain), &[], target));
+    let shown = Shown { sprites: vec![plain.clone()], ..Shown::default() };
+    let pixels = gpu.painted([80, 50], |target| screen.draw(&view, &shown, target));
     let at = |pixels: &[[u8; 4]], x: usize, y: usize| pixels[y * 80 + x];
     assert_eq!(
       (at(&pixels, 25, 12), at(&pixels, 29, 12), at(&pixels, 20, 12)),
@@ -273,7 +283,8 @@ mod tests {
     );
     let shine = Look { shine: Some([168.0, 85.0, 247.0, 0.75]), ..Look::PLAIN };
     let glowing = Drawn { look: shine, ..plain };
-    let pixels = gpu.painted([80, 50], |target| screen.draw(&view, &[glowing], &[], target));
+    let shown = Shown { sprites: vec![glowing], ..Shown::default() };
+    let pixels = gpu.painted([80, 50], |target| screen.draw(&view, &shown, target));
     let near = at(&pixels, 22, 12);
     assert_eq!(at(&pixels, 25, 12), [255, 0, 0, 255]);
     assert!(near != BACK && near[2] > BACK[2] && near[0] > BACK[0], "{near:?}");

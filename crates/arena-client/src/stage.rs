@@ -5,8 +5,7 @@ use winit::keyboard::{Key, NamedKey};
 
 use crate::login::{Fault, Login, Sent, placed};
 use crate::online::Transport;
-use crate::play::Play;
-use crate::sprites::Drawn;
+use crate::play::{Play, Shown};
 
 /// The sign-in screen and the play of a window.
 pub struct Stage<T> {
@@ -74,6 +73,11 @@ impl<T: Transport> Stage<T> {
     }
   }
 
+  /// Hides the pointer of the game of the play, since the pointer left the window.
+  pub fn leave_window(&mut self) {
+    self.play.leave_window();
+  }
+
   /// Holds or lets go the button of the pointer.
   pub fn button(&mut self, pressed: bool) {
     if !self.signing {
@@ -93,10 +97,10 @@ impl<T: Transport> Stage<T> {
     }
   }
 
-  /// Plays the frame at `now` seconds, and gives what the play draws. A play that ends shows the
+  /// Plays the frame at `now` seconds, and gives what the play shows. A play that ends shows the
   /// sign-in screen with its reason, and a name that the server changed shows there as a fault.
-  pub fn frame(&mut self, now: f64) -> Vec<Drawn> {
-    let drawn = self.play.frame(now);
+  pub fn frame(&mut self, now: f64) -> Shown {
+    let shown = self.play.frame(now);
     if let Some(why) = self.play.ended() {
       self.signing = true;
       self.login.show(Fault::Server(sentence(&why)));
@@ -114,7 +118,7 @@ impl<T: Transport> Stage<T> {
     if self.signing {
       self.login.tick();
     }
-    drawn
+    shown
   }
 
   fn sent(&mut self, sent: Option<Sent>) {
