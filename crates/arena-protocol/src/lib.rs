@@ -15,13 +15,18 @@
 //!
 //! [`FPS`]: arena_sim::clip::FPS
 
+use std::collections::BTreeMap;
+
 use arena_sim::moves::{self, Id, Intents, Seeded, Start};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 /// The version of the protocol. It comes first in a hello and in a welcome, and a side that
 /// decodes one of another version gives [`Error::Version`].
-pub const VERSION: u16 = 2;
+pub const VERSION: u16 = 3;
+
+/// The most characters of a name.
+pub const NAME_MOST: usize = 12;
 
 /// The port on which the server listens.
 pub const PORT: u16 = 7800;
@@ -47,14 +52,16 @@ pub enum Client {
   Intents(Steps),
 }
 
-/// The first message of a client: the version of its protocol, and the role that its player
-/// chooses.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// The first message of a client: the version of its protocol, the role that its player
+/// chooses, and the name that he asks.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Hello {
   /// The version of the protocol of the client.
   pub version: u16,
   /// The role of the fighter of the player, from 1 to 3.
   pub role: u8,
+  /// The name that the player asks, which [`named`] checks.
+  pub name: String,
 }
 
 /// The intents of the last [`REPEATS`] steps of a player, the oldest first. The last is the
@@ -79,7 +86,7 @@ pub enum Server {
 }
 
 /// The answer of the server to a hello: the version of its protocol, then its answer.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Welcome {
   /// The version of the protocol of the server.
   pub version: u16,
@@ -88,14 +95,19 @@ pub struct Welcome {
 }
 
 /// What the server answers to a hello.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Answer {
-  /// The player plays the fighter `fighter`, and the world stands at the step `step`.
+  /// The player plays the fighter `fighter` under the name `name`, and the world stands at the
+  /// step `step`.
   Joined {
     /// The fighter of the player.
     fighter: Id,
     /// The step of the world.
     step: u64,
+    /// The name of the hello, or, when a fighter of the game holds that name with no regard to
+    /// the case of its letters, the first of the name of that fighter with `_1`, `_2` and so on
+    /// at its end that no fighter holds.
+    name: String,
   },
   /// The server refuses the player.
   Refused(Refusal),
@@ -108,6 +120,36 @@ pub enum Refusal {
   Version,
   /// The role lies out of 1 to 3.
   Role,
+  /// The name breaks a rule of the names.
+  Name(Misnamed),
+}
+
+/// The rule of the names that a name breaks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, thiserror::Error)]
+pub enum Misnamed {
+  /// The name holds no character.
+  #[error("the name is empty")]
+  Empty,
+  /// The name holds a character that is not a letter from A to Z, small or capital, or a digit.
+  #[error("the name holds a character that is not a letter from A to Z or a digit")]
+  Character,
+  /// The name holds more than [`NAME_MOST`] characters.
+  #[error("the name holds more than {NAME_MOST} characters")]
+  Long,
+}
+
+/// Checks the rules of a name: 1 to [`NAME_MOST`] characters, each a letter from A to Z, small or
+/// capital, or a digit.
+pub fn named(name: &str) -> Result<(), Misnamed> {
+  if name.is_empty() {
+    Err(Misnamed::Empty)
+  } else if !name.chars().all(|character| character.is_ascii_alphanumeric()) {
+    Err(Misnamed::Character)
+  } else if name.len() > NAME_MOST {
+    Err(Misnamed::Long)
+  } else {
+    Ok(())
+  }
 }
 
 /// The state of the world for one client: the part that differs for each client, then the part
@@ -132,6 +174,8 @@ pub struct Shared {
   ///
   /// [`World::start`]: arena_sim::moves::World::start
   pub starts: Vec<Vec<Start>>,
+  /// The name of each fighter of `world`.
+  pub names: BTreeMap<Id, String>,
 }
 
 /// The bytes of a [`Shared`], which give the message of each client.

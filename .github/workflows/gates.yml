@@ -173,19 +173,20 @@ jobs:
           sudo apt-get install -y -q --no-install-recommends mesa-vulkan-drivers xvfb xauth libxkbcommon-x11-0 \
             libxcursor1 libxrandr2 libxi6 libx11-xcb1 fonts-dejavu-core
       - run: cargo build --locked -p arena-server -p arena-client --bins
-      # The client tries again each second until the server listens. It needs a few seconds, so a bound of 120 seconds
-      # ends a hang.
+      # The client signs in at once under the name of --name, and connects once: the step waits until the server
+      # listens, for 30 seconds at most. The client needs a few seconds, so a bound of 120 seconds ends a hang.
       - run: |
           target/debug/arena-server > "$RUNNER_TEMP/server.log" &
           server=$!
+          for _ in $(seq 150); do grep -q listens "$RUNNER_TEMP/server.log" && break; sleep 0.2; done
           client=0
-          xvfb-run -a timeout 120 target/debug/arena-client --frames 30 || client=$?
+          xvfb-run -a timeout 120 target/debug/arena-client --name Gate --frames 30 || client=$?
           kill "$server"
           ended=0
           wait "$server" || ended=$?
           cat "$RUNNER_TEMP/server.log"
           echo "the client exits with $client, and the server with $ended"
-          grep -q '^player 1 joins' "$RUNNER_TEMP/server.log" && [ "$client" -eq 0 ] && [ "$ended" -eq 0 ]
+          grep -q '^player 1 Gate joins' "$RUNNER_TEMP/server.log" && [ "$client" -eq 0 ] && [ "$ended" -eq 0 ]
       - uses: ./.github/actions/clear
 
   web:
@@ -222,6 +223,7 @@ jobs:
       - run: |
           target/debug/arena-server > "$RUNNER_TEMP/server.log" &
           server=$!
+          for _ in $(seq 150); do grep -q listens "$RUNNER_TEMP/server.log" && break; sleep 0.2; done
           tests=0
           CHROMEDRIVER="$CHROMEWEBDRIVER/chromedriver" sh script/web.sh test || tests=$?
           kill "$server"
@@ -229,7 +231,7 @@ jobs:
           wait "$server" || ended=$?
           cat "$RUNNER_TEMP/server.log"
           echo "the tests exit with $tests, and the server with $ended"
-          grep -q '^player 1 joins' "$RUNNER_TEMP/server.log" && [ "$tests" -eq 0 ] && [ "$ended" -eq 0 ]
+          grep -q '^player 1 Page joins' "$RUNNER_TEMP/server.log" && [ "$tests" -eq 0 ] && [ "$ended" -eq 0 ]
       - uses: ./.github/actions/clear
 
   gates:

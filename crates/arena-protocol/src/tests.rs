@@ -1,19 +1,19 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use arena_sim::map::FIRST;
 use arena_sim::moves::{Burst, Chance, Id, Intents, Key, Seeded, Spray, Start, World};
 
 use super::{
-  Answer, Client, Error, Hello, Refusal, STATE_EVERY, Server, Shared, State, Steps, VERSION,
-  Welcome,
+  Answer, Client, Error, Hello, Misnamed, Refusal, STATE_EVERY, Server, Shared, State, Steps,
+  VERSION, Welcome, named,
 };
 
 /// The fighters of a brawl.
 const FIGHTERS: u32 = 10;
 
 /// The most bytes of the message of a state of a brawl, which [`FIGHTERS`] fighters that each fire
-/// gave.
-const MOST: usize = 19_469;
+/// and each hold a name of the most characters gave.
+const MOST: usize = 19_610;
 
 /// The role of the fighter `id`.
 fn role(id: u32) -> u8 {
@@ -61,10 +61,15 @@ fn brawl(steps: u32) -> (World<Seeded>, Vec<Vec<Start>>) {
   (world, starts)
 }
 
+/// The name of each fighter of a brawl, each of the most characters.
+fn names() -> BTreeMap<Id, String> {
+  (1..=FIGHTERS).map(|id| (Id(id), format!("Fighter{id:05}"))).collect()
+}
+
 /// The shared part of the state of `world`, with what its last [`STATE_EVERY`] steps started.
 fn shared(world: &World<Seeded>, starts: &[Vec<Start>]) -> Shared {
   let last = starts.len() - STATE_EVERY as usize;
-  Shared { world: world.state().clone(), starts: starts[last..].to_vec() }
+  Shared { world: world.state().clone(), starts: starts[last..].to_vec(), names: names() }
 }
 
 /// A message of each kind, and of each answer to a hello.
@@ -74,16 +79,17 @@ fn messages() -> (Vec<Client>, Vec<Server>) {
   let started = starts.concat();
   assert!(started.iter().any(|start| matches!(start, Start::Effect(_))));
   assert!(started.iter().any(|start| matches!(start, Start::Burst { .. })));
-  let shared = Shared { world: world.state().clone(), starts };
+  let shared = Shared { world: world.state().clone(), starts, names: names() };
   let clients = vec![
-    Client::Hello(Hello { version: VERSION, role: 2 }),
+    Client::Hello(Hello { version: VERSION, role: 2, name: "Hello".to_owned() }),
     Client::Intents(Steps { sequence: 7, intents: [5, 6, 7].map(|step| intents(4, step)) }),
   ];
   let welcome = |answer| Server::Welcome(Welcome { version: VERSION, answer });
   let servers = vec![
-    welcome(Answer::Joined { fighter: Id(3), step: 200 }),
+    welcome(Answer::Joined { fighter: Id(3), step: 200, name: "Hello_1".to_owned() }),
     welcome(Answer::Refused(Refusal::Version)),
     welcome(Answer::Refused(Refusal::Role)),
+    welcome(Answer::Refused(Refusal::Name(Misnamed::Long))),
     Server::State(State { applied: 9, shared }),
   ];
   (clients, servers)
@@ -114,7 +120,7 @@ fn the_shared_part_that_the_server_encodes_once_gives_the_state_of_each_client()
 #[test]
 fn a_hello_or_a_welcome_of_another_version_gives_that_version_and_no_more() {
   let other = VERSION + 1;
-  let mut hello = Client::Hello(Hello { version: other, role: 1 }).encode();
+  let mut hello = Client::Hello(Hello { version: other, role: 1, name: String::new() }).encode();
   let answer = Answer::Refused(Refusal::Version);
   let mut welcome = Server::Welcome(Welcome { version: other, answer }).encode();
   for bytes in [&mut hello, &mut welcome] {
@@ -219,4 +225,23 @@ fn a_decoder_gives_an_error_and_never_panics_on_bytes_that_are_not_a_message() {
     let bytes: Vec<u8> = (0..length).map(|_| byte(&mut chance)).collect();
     either(&bytes);
   }
+}
+
+#[test]
+fn a_name_holds_1_to_12_characters_each_a_letter_from_a_to_z_or_a_digit() {
+  assert_eq!((named("Hello"), named("ABCDEFGHIJ12")), (Ok(()), Ok(())));
+  assert_eq!(
+    (named(""), named("Hé"), named("Hello_1")),
+    (Err(Misnamed::Empty), Err(Misnamed::Character), Err(Misnamed::Character))
+  );
+  assert_eq!(named("ABCDEFGHIJ123"), Err(Misnamed::Long));
+  let said = [Misnamed::Empty, Misnamed::Character, Misnamed::Long].map(|fault| fault.to_string());
+  assert_eq!(
+    said,
+    [
+      "the name is empty",
+      "the name holds a character that is not a letter from A to Z or a digit",
+      "the name holds more than 12 characters",
+    ]
+  );
 }

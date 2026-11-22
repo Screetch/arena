@@ -10,8 +10,9 @@ use std::collections::HashMap;
 use bytemuck::{Pod, Zeroable};
 use wgpu::util::{BufferInitDescriptor, DeviceExt};
 
-use crate::cells::{BACK, Glyph, RAMP};
+use crate::cells::{Glyph, RAMP};
 use crate::font::Glyphs;
+use crate::picture::Picture;
 
 /// The glyph of one cell, as the shader of the patches reads it.
 #[repr(C)]
@@ -146,12 +147,45 @@ impl<G: Glyphs> Painter<G> {
     self.tile(glow, tile.size)
   }
 
-  /// Fills the target of `size` pixels with the colour behind the map, and places each tile with
-  /// its top left corner at its origin, in pixels of the target.
-  pub fn paint(&self, target: &wgpu::TextureView, size: [u32; 2], tiles: &[(&Tile, [i32; 2])]) {
+  /// The texture of `picture`, whose colours are premultiplied, as the colours of a tile are.
+  pub fn picture(&self, picture: &Picture) -> Tile {
+    let size = picture.size();
+    let bytes: Vec<u8> = picture.bytes().concat();
+    let texture = self.device.create_texture_with_data(
+      &self.queue,
+      &wgpu::TextureDescriptor {
+        label: Some("picture"),
+        size: wgpu::Extent3d { width: size[0], height: size[1], depth_or_array_layers: 1 },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING,
+        view_formats: &[],
+      },
+      wgpu::util::TextureDataOrder::LayerMajor,
+      &bytes,
+    );
+    self.tile(texture.create_view(&wgpu::TextureViewDescriptor::default()), size)
+  }
+
+  /// The glyphs and the fonts of the painter.
+  pub fn font(&self) -> &G {
+    &self.glyphs
+  }
+
+  /// Fills the target of `size` pixels with `back`, and places each tile with its top left corner
+  /// at its origin, in pixels of the target.
+  pub fn paint(
+    &self,
+    target: &wgpu::TextureView,
+    size: [u32; 2],
+    back: [u8; 3],
+    tiles: &[(&Tile, [i32; 2])],
+  ) {
     let screen = [float(size[0]), float(size[1]), 0.0, 0.0];
     self.queue.write_buffer(&self.screen, 0, bytemuck::cast_slice(&screen));
-    let back = BACK.map(|channel| f64::from(channel) / 255.0);
+    let back = back.map(|channel| f64::from(channel) / 255.0);
     let back = wgpu::Color { r: back[0], g: back[1], b: back[2], a: 1.0 };
     let mut encoder =
       self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
@@ -383,8 +417,9 @@ mod tests {
   use arena_sim::map::FIRST;
 
   use super::Plan;
-  use crate::cells::{Grid, TILE};
+  use crate::cells::{BACK, Grid, TILE};
   use crate::gpu::Gpu;
+  use crate::picture::Picture;
 
   fn tile(grid: Grid) -> Plan {
     Plan { cells: [u32::from(TILE); 2], cell: [grid.cell(); 2], margin: 0 }
@@ -397,7 +432,7 @@ mod tests {
     let grid = Grid::new(2.0);
     let tile = painter.bake(tile(grid), &grid.tile(&FIRST, 0, 2));
     let pixels =
-      gpu.painted([768, 768], |target| painter.paint(target, [768, 768], &[(&tile, [0, 0])]));
+      gpu.painted([768, 768], |target| painter.paint(target, [768, 768], BACK, &[(&tile, [0, 0])]));
     let at = |x: u32, y: u32| pixels[(y * 768 + x) as usize];
     assert_eq!(at(16 + 4, 160 + 8), [126, 138, 167, 255]);
     assert_eq!(at(16 + 12, 160 + 8), [75, 83, 100, 255]);
@@ -413,12 +448,24 @@ mod tests {
     let grid = Grid::new(1.0);
     let tile = painter.bake(tile(grid), &grid.tile(&FIRST, 0, 2));
     let pixels =
-      gpu.painted([64, 64], |target| painter.paint(target, [64, 64], &[(&tile, [-8, 16])]));
+      gpu.painted([64, 64], |target| painter.paint(target, [64, 64], BACK, &[(&tile, [-8, 16])]));
     let at = |x: u32, y: u32| pixels[(y * 64 + x) as usize];
     assert_eq!(at(1, 18), [126, 138, 167, 255]);
     assert_eq!(at(5, 18), [75, 83, 100, 255]);
     assert_eq!(at(1, 10), [43, 47, 58, 255]);
     assert_eq!(at(40, 18), [43, 47, 58, 255]);
+  }
+
+  #[test]
+  fn a_picture_shows_its_premultiplied_pixels_over_the_back_that_the_paint_gives() {
+    let gpu = Gpu::held();
+    let painter = gpu.painter();
+    let mut picture = Picture::new([2, 1], 1.0, [0.0, 0.0]);
+    picture.fill([0.0, 0.0, 1.5, 1.0], [255, 255, 255]);
+    let tile = painter.picture(&picture);
+    let pixels =
+      gpu.painted([3, 1], |target| painter.paint(target, [3, 1], [0, 0, 0], &[(&tile, [1, 0])]));
+    assert_eq!(pixels, [[0, 0, 0, 255], [255, 255, 255, 255], [128, 128, 128, 255]]);
   }
 
   #[test]
@@ -431,9 +478,9 @@ mod tests {
     let empty = painter.bake(tile(grid), &glyphs);
     let back = vec![[43, 47, 58, 255]; 16 * 16];
     assert_eq!(
-      gpu.painted([16, 16], |target| painter.paint(target, [16, 16], &[(&empty, [0, 0])])),
+      gpu.painted([16, 16], |target| painter.paint(target, [16, 16], BACK, &[(&empty, [0, 0])])),
       back
     );
-    assert_eq!(gpu.painted([16, 16], |target| painter.paint(target, [16, 16], &[])), back);
+    assert_eq!(gpu.painted([16, 16], |target| painter.paint(target, [16, 16], BACK, &[])), back);
   }
 }

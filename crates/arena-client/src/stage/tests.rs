@@ -1,0 +1,145 @@
+use std::rc::Rc;
+
+use arena_protocol::{Answer, Client, Hello, Refusal, Server, VERSION, Welcome};
+use arena_sim::moves::Id;
+use winit::keyboard::{Key, NamedKey};
+
+use super::Stage;
+use crate::login::{Fault, Login};
+use crate::online::Heard;
+use crate::online::fake::{Faults, Net, Script};
+
+fn letter(text: &str) -> Key {
+  Key::Character(text.into())
+}
+
+fn enter() -> Key {
+  Key::Named(NamedKey::Enter)
+}
+
+fn welcome(answer: Answer) -> Heard {
+  Heard::Message(Server::Welcome(Welcome { version: VERSION, answer }).encode())
+}
+
+fn joined(name: &str) -> Heard {
+  welcome(Answer::Joined { fighter: Id(1), step: 0, name: name.to_owned() })
+}
+
+fn fault<T>(stage: &Stage<T>) -> Option<Fault> {
+  stage.signing.then(|| stage.login.fault().cloned()).flatten()
+}
+
+/// The names of the hellos that the client sent.
+fn hellos(script: &Script) -> Vec<String> {
+  let named = |sent: &Client| match sent {
+    Client::Hello(Hello { name, .. }) => Some(name.clone()),
+    Client::Intents(_) => None,
+  };
+  script.sent.iter().filter_map(named).collect()
+}
+
+#[test]
+fn a_name_sent_with_enter_joins_and_the_play_shows_once_the_server_gives_that_name() {
+  let net = Net::new(Faults::default());
+  let mut stage = Stage::new([1600, 1000], Net::end(&net), None);
+  assert!(stage.signing().is_some() && !stage.play().open());
+  for key in ["H", "e", "l", "l", "o"].map(letter) {
+    stage.key(&key, true, true);
+    stage.key(&key, false, true);
+  }
+  assert!(!stage.play().open());
+  stage.key(&enter(), true, true);
+  assert!(stage.play().open() && stage.signing().is_some());
+  for step in 0..4 {
+    stage.frame(f64::from(step) / 40.0);
+    net.borrow_mut().step();
+  }
+  assert!(stage.signing().is_none());
+  assert_eq!(
+    (stage.play().title().as_str(), stage.play().name()),
+    ("arena: connected", Some("Hello"))
+  );
+  let names = stage.play().names();
+  assert_eq!(
+    names.iter().map(|named| (named.name.as_str(), named.size)).collect::<Vec<_>>(),
+    [("Hello", 12.0)]
+  );
+  stage.key(&letter("+"), true, true);
+  assert!((stage.play().view().scale() - 2f64.powf(0.25)).abs() < 1e-12);
+}
+
+#[test]
+fn a_name_that_the_server_changed_waits_for_enter_and_a_key_that_changes_the_field_ends_the_link() {
+  let script = Script::new();
+  let mut stage = Stage::new([1600, 1000], Rc::clone(&script), Some("hello"));
+  assert_eq!(script.borrow().opens, 1);
+  script.borrow_mut().heard.push_back(vec![Heard::Opened, joined("Hello_1")]);
+  stage.frame(0.0);
+  let taken = |asked: &str, given: &str| {
+    Some(Fault::Taken { asked: asked.to_owned(), given: given.to_owned() })
+  };
+  assert_eq!(fault(&stage), taken("hello", "Hello_1"));
+  stage.frame(0.025);
+  assert_eq!(fault(&stage), taken("hello", "Hello_1"));
+  stage.key(&letter("2"), true, true);
+  assert_eq!((script.borrow().closes, stage.play().open(), fault(&stage)), (1, false, None));
+  stage.key(&enter(), true, true);
+  script.borrow_mut().heard.push_back(vec![Heard::Opened, joined("Hello_3")]);
+  stage.frame(0.05);
+  assert_eq!(fault(&stage), taken("hello2", "Hello_3"));
+  stage.key(&enter(), true, true);
+  assert!(stage.signing().is_none());
+  assert_eq!((script.borrow().opens, script.borrow().closes), (2, 1));
+  assert_eq!(hellos(&script.borrow()), ["hello", "hello2"]);
+}
+
+#[test]
+fn a_refusal_or_a_lost_server_shows_the_sign_in_screen_again_with_its_reason_and_the_name() {
+  let script = Script::new();
+  let mut stage = Stage::new([1600, 1000], Rc::clone(&script), Some("Hello"));
+  script
+    .borrow_mut()
+    .heard
+    .push_back(vec![Heard::Opened, welcome(Answer::Refused(Refusal::Version))]);
+  stage.frame(0.0);
+  let refused = "The server refused the player: it speaks another version of the protocol.";
+  assert_eq!(fault(&stage), Some(Fault::Server(refused.to_owned())));
+  stage.key(&enter(), true, true);
+  script.borrow_mut().heard.push_back(vec![Heard::Opened, joined("Hello")]);
+  stage.frame(0.025);
+  assert!(stage.signing().is_none());
+  script.borrow_mut().heard.push_back(vec![Heard::Closed("reset by the peer".to_owned())]);
+  stage.frame(0.05);
+  assert_eq!(fault(&stage), Some(Fault::Server("Reset by the peer.".to_owned())));
+  assert_eq!(stage.signing().map(Login::name), Some("Hello"));
+}
+
+#[test]
+fn the_pointer_sends_the_box_with_its_button_and_moves_the_play_once_the_player_plays() {
+  let script = Script::new();
+  let mut stage = Stage::new([700, 500], Rc::clone(&script), None);
+  stage.key(&letter("H"), true, true);
+  stage.key(&letter("H"), false, true);
+  stage.key(&letter("i"), true, true);
+  stage.wheel(true);
+  stage.point([350.0, 283.6]);
+  stage.button(true);
+  assert_eq!(script.borrow().opens, 0);
+  stage.button(false);
+  assert_eq!(hellos(&script.borrow()), Vec::<String>::new());
+  assert_eq!(script.borrow().opens, 1);
+  script.borrow_mut().heard.push_back(vec![Heard::Opened, joined("Hi")]);
+  stage.frame(0.0);
+  assert!(stage.signing().is_none());
+  stage.resize([800, 500]);
+  assert_eq!(stage.play().view().size(), [800, 500]);
+  stage.key(&Key::Named(NamedKey::ArrowRight), true, true);
+  stage.point([400.0, 250.0]);
+  stage.button(true);
+  stage.wheel(true);
+  stage.frame(0.05);
+  let last = script.borrow().sent.last().cloned();
+  let Some(Client::Intents(steps)) = last else { panic!("{last:?}") };
+  let intents = steps.intents[2];
+  assert_eq!((intents.button, intents.slot, intents.keys[3]), (true, 2, true));
+}

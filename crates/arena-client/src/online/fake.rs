@@ -36,6 +36,8 @@ pub(crate) struct Net {
   chance: Seeded,
   /// Says whether the server drops each message of intents.
   pub(crate) deaf: bool,
+  /// The name of the fighter of each client, as its hello asked it.
+  names: BTreeMap<Id, String>,
 }
 
 #[derive(Default)]
@@ -63,6 +65,7 @@ impl Net {
       faults,
       chance: Seeded::new(7),
       deaf: false,
+      names: BTreeMap::new(),
     }))
   }
 
@@ -87,7 +90,9 @@ impl Net {
           Ok(Client::Hello(hello)) => {
             self.world.add(id, hello.role);
             link.joined = true;
-            let answer = Answer::Joined { fighter: id, step: self.world.state().step() };
+            self.names.insert(id, hello.name.clone());
+            let step = self.world.state().step();
+            let answer = Answer::Joined { fighter: id, step, name: hello.name };
             let welcome = Server::Welcome(Welcome { version: VERSION, answer }).encode();
             link.down.push((tick, Heard::Message(welcome)));
           }
@@ -103,7 +108,8 @@ impl Net {
     self.starts.push(self.world.frame());
     if tick.is_multiple_of(u64::from(STATE_EVERY)) {
       let starts = mem::take(&mut self.starts);
-      let shared = Shared { world: self.world.state().clone(), starts }.encode();
+      let (world, names) = (self.world.state().clone(), self.names.clone());
+      let shared = Shared { world, starts, names }.encode();
       for link in self.links.values_mut().filter(|link| link.joined) {
         let state = Heard::Message(shared.state(link.applied));
         post(&mut link.down, state, tick, self.faults, &mut self.chance);
@@ -134,6 +140,13 @@ impl Transport for End {
     net.links.insert(self.link, Link { down: vec![(tick, Heard::Opened)], ..Link::default() });
   }
 
+  fn close(&mut self) {
+    let net = &mut *self.net.borrow_mut();
+    net.links.remove(&self.link);
+    net.names.remove(&self.link);
+    net.world.remove(self.link);
+  }
+
   fn send(&mut self, bytes: Vec<u8>) {
     let net = &mut *self.net.borrow_mut();
     let tick = net.world.state().step();
@@ -148,8 +161,8 @@ impl Transport for End {
   fn heard(&mut self) -> Vec<Heard> {
     let net = &mut *self.net.borrow_mut();
     let tick = net.world.state().step();
-    let link = net.links.get_mut(&self.link).expect("a client hears after it opened");
-    due(&mut link.down, tick)
+    // A client hears nothing of a connection that it closed.
+    net.links.get_mut(&self.link).map_or_else(Vec::new, |link| due(&mut link.down, tick))
   }
 }
 
@@ -182,6 +195,7 @@ pub(crate) struct Script {
   pub(crate) heard: VecDeque<Vec<Heard>>,
   pub(crate) sent: Vec<Client>,
   pub(crate) opens: u32,
+  pub(crate) closes: u32,
 }
 
 impl Script {
@@ -193,6 +207,10 @@ impl Script {
 impl Transport for Rc<RefCell<Script>> {
   fn open(&mut self) {
     self.borrow_mut().opens += 1;
+  }
+
+  fn close(&mut self) {
+    self.borrow_mut().closes += 1;
   }
 
   fn send(&mut self, bytes: Vec<u8>) {

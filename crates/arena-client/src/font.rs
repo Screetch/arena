@@ -1,5 +1,6 @@
-//! The glyphs of the characters of the cells, drawn from the fonts of the system: from the file of
-//! a font on a system, and through the 2D text of a canvas in a browser.
+//! The fonts of the system that draw the client: the glyphs of the characters of the cells, and
+//! the text of the screens. A system draws them from the files of its fonts, and a browser through
+//! the 2D text of a canvas.
 
 #[cfg(target_arch = "wasm32")]
 mod canvas;
@@ -15,6 +16,9 @@ pub use system::{Error, SystemFont};
 /// default monospace font draws the glyphs.
 const NAMED: [&str; 2] = ["Menlo", "Consolas"];
 
+/// The pixels about the ink of a [`Written`] on each side, which hold the glow of a text.
+pub const PAD: u32 = 4;
+
 /// A source of the glyphs of the characters of [`crate::cells::RAMP`].
 ///
 /// A browser gives its fonts in another way than a system, so each platform has a source of its
@@ -24,6 +28,37 @@ pub trait Glyphs {
   /// the least of 1.15 times its height and 1.9 times its width, as one byte of coverage for each
   /// pixel, row by row. The cell clips the glyph.
   fn draw(&self, character: char, size: [u32; 2]) -> Vec<u8>;
+}
+
+/// The family of the font of a text, as a page of the web names it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Family {
+  /// Arial, else Helvetica, else the sans-serif font of the system.
+  Arial,
+  /// The sans-serif font of the system.
+  SansSerif,
+}
+
+/// A line of text, drawn as one byte of coverage for each pixel, row by row.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Written {
+  /// The width and the height of the drawing, in pixels.
+  pub size: [u32; 2],
+  /// The coverage of each pixel.
+  pub mask: Vec<u8>,
+  /// The point of the drawing at the left edge of the text and the top of its em box, in pixels.
+  pub origin: [f64; 2],
+  /// The advance of the text, in pixels.
+  pub width: f64,
+}
+
+/// A source of the text of the screens, in the fonts of the system.
+pub trait Writing {
+  /// The advance of `text` in the font `family` of `size` pixels.
+  fn width(&self, text: &str, family: Family, size: f64) -> f64;
+
+  /// Draws `text` in the font `family` of `size` pixels, with [`PAD`] pixels about its ink.
+  fn write(&self, text: &str, family: Family, size: f64) -> Written;
 }
 
 /// The size of the em of the font in a cell of `size` pixels, its width and its height: the least

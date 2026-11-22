@@ -21,6 +21,24 @@ const FEET: [f64; 2] = [-0.35, -3.95];
 /// The units about the camera in which a stuck shot, a stain or a drop shows.
 const MARGIN: f64 = 120.0;
 
+/// The middle of the name of a fighter and the top of its em box, about its feet, in units of the
+/// map.
+const NAME: [f64; 2] = [3.625, -119.25];
+
+/// The size of the font of the name of a fighter, in units of the map.
+const NAME_SIZE: f64 = 12.0;
+
+/// The name of a fighter on the window.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Named {
+  /// The name.
+  pub name: String,
+  /// The pixel of the middle of the text and of the top of its em box.
+  pub at: [f64; 2],
+  /// The size of its font, in pixels.
+  pub size: f64,
+}
+
 /// A player on the server, its intents, and the view that follows the camera on its fighter.
 pub struct Play<T> {
   session: Session<T>,
@@ -34,7 +52,7 @@ pub struct Play<T> {
 
 impl<T: Transport> Play<T> {
   /// A player of the role 1 on a window of `size` pixels, which connects to the server through
-  /// `transport` at once.
+  /// `transport` when he joins.
   pub fn new(size: [u32; 2], transport: T) -> Self {
     let intents = Intents { keys: [false; 5], aim: [0.0; 2], button: false, slot: 1, role: 1 };
     Self {
@@ -57,6 +75,46 @@ impl<T: Transport> Play<T> {
   /// Says whether the player plays on the server.
   pub fn connected(&self) -> bool {
     self.session.connected()
+  }
+
+  /// Connects to the server, with a hello that asks `name`.
+  pub fn join(&mut self, name: &str) {
+    self.session.join(name);
+  }
+
+  /// Ends the connection to the server.
+  pub fn leave(&mut self) {
+    self.session.leave();
+  }
+
+  /// Says whether a connection to the server is open: it connects, or the player plays.
+  pub fn open(&self) -> bool {
+    self.session.open()
+  }
+
+  /// The name that the player plays under, once the server gives it.
+  pub fn name(&self) -> Option<&str> {
+    self.session.name()
+  }
+
+  /// Why the connection ended, once.
+  pub fn ended(&mut self) -> Option<String> {
+    self.session.ended()
+  }
+
+  /// The name of each fighter that the server named, above its figure.
+  pub fn names(&self) -> Vec<Named> {
+    let Some(scene) = self.session.scene() else { return Vec::new() };
+    let matrix = self.view.matrix();
+    let named =
+      scene.fighters.iter().filter_map(|(id, fighter)| Some((scene.names.get(id)?, fighter)));
+    named
+      .map(|(name, fighter)| {
+        let [x, y] = [fighter.x + NAME[0], fighter.y + NAME[1]];
+        let at = [matrix[0] * x + matrix[4], matrix[3] * y + matrix[5]];
+        Named { name: name.clone(), at, size: NAME_SIZE * self.view.scale() }
+      })
+      .collect()
   }
 
   /// The view of the map.
@@ -134,7 +192,7 @@ impl<T: Transport> Play<T> {
   /// their effects and of the drops, in the order that they cover each other. With no server, it
   /// gives none.
   pub fn frame(&mut self, now: f64) -> Vec<Drawn> {
-    self.session.hear(now, self.intents.role);
+    self.session.hear(self.intents.role);
     if let Some(last) = self.last {
       self.owed += (now - last) * f64::from(FPS);
     }
