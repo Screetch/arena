@@ -1,5 +1,5 @@
-//! The moves of the fighters on a map, with their shots, their effects and the drops, at [`FPS`]
-//! steps a second.
+//! The moves of the fighters on a map, with their shots, the hits of their shots, their effects and
+//! the drops, at [`FPS`] steps a second.
 //!
 //! The rules probe points of the map, as [`Map::hit`] says, and truncate each number where they
 //! truncate it. Each sine, cosine and arc tangent comes from `libm`, and not from the system, so
@@ -20,7 +20,7 @@ use serde::de::{self, Unexpected};
 use serde::{Deserialize, Deserializer, Serialize};
 
 pub use drops::{Burst, Drop, Drops, Spray};
-pub use shot::Shot;
+pub use shot::{Impact, Shot};
 use shot::{Kind, Launch, Recoil};
 
 use crate::clip::{At, Book, Clip, Effect, FIGURE};
@@ -33,6 +33,9 @@ const RAD: f64 = PI / 180.0;
 const SIDE: f64 = 20.0;
 const REACH: f64 = SIDE + 4.0;
 const STUCK: usize = 150;
+
+/// The steps that an impact plays.
+const IMPACT: u32 = 30;
 
 /// A source of chance, which the caller gives to a world.
 pub trait Chance {
@@ -122,6 +125,8 @@ pub enum Pose {
   Ledge,
   /// Runs up a wall.
   WallRun,
+  /// Lies stunned, after the blow of a bomb.
+  Knockout,
 }
 
 impl Pose {
@@ -137,6 +142,7 @@ impl Pose {
       Self::Hang => "hang",
       Self::Ledge => "hang2",
       Self::WallRun => "wallrun",
+      Self::Knockout => "knockout",
     }
   }
 }
@@ -190,6 +196,11 @@ pub struct Fighter {
   pub brake: u32,
   /// The steps until it can act again.
   pub stunned: u32,
+  /// Says whether the blow of a bomb knocked it out once: each stun since then shows
+  /// [`Pose::Knockout`].
+  pub knocked_out: bool,
+  /// Its life, from 0 to [`Fighter::most`]. A fighter at 0 takes no more hits, and still moves.
+  pub life: u32,
   /// The steps until it can jump in the air again.
   pub air_jump_wait: u32,
   /// Its energy, from 0 to 100.
@@ -243,6 +254,9 @@ pub struct Spawn {
   pub clip: Clip,
   /// The fighter that started it.
   pub by: Id,
+  /// The steps that it still plays, for an effect that a count of steps ends and not its script, as
+  /// an impact.
+  pub left: Option<u32>,
 }
 
 /// An effect that a fighter starts at `at`, turned by `rotation` and scaled in y by `scale_y`. A
@@ -262,6 +276,8 @@ pub struct Cue {
   /// Says whether it started before the clips of its step played, so that its clip played one
   /// frame in that step.
   pub early: bool,
+  /// The variant of an impact, at whose label its clip stops for the 30 steps that it plays.
+  pub impact: Option<Impact>,
 }
 
 /// What a world started, which [`World::start`] starts the same on another world.
@@ -286,7 +302,7 @@ pub enum Start {
 /// as [`World::start`] says.
 ///
 /// A state travels with serde, each number bit for bit. A state in which a shot in flight has no
-/// fighter does not travel.
+/// fighter, or in which a fighter holds more life than its most, does not travel.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct State<C> {
   fighters: BTreeMap<Id, Fighter>,
@@ -326,20 +342,21 @@ struct Weapon {
   delay: u32,
   energy: f64,
   pressure: bool,
+  guard: bool,
 }
 
-/// The weapons, from 1 to 9: their shot, the steps between two shots, the energy of a shot, and
-/// whether a held button charges the shot.
+/// The weapons, from 1 to 9: their shot, the steps between two shots, the energy of a shot,
+/// whether a held button charges the shot, and whether it parries as a shield.
 const WEAPONS: [Weapon; 9] = [
-  Weapon { shot: Kind::Arrow, delay: 5, energy: 15.0, pressure: true },
-  Weapon { shot: Kind::Slash, delay: 15, energy: 20.0, pressure: false },
-  Weapon { shot: Kind::SmokeBomb, delay: 60, energy: 40.0, pressure: true },
-  Weapon { shot: Kind::Sweep, delay: 5, energy: 17.0, pressure: false },
-  Weapon { shot: Kind::Spear, delay: 15, energy: 15.0, pressure: true },
-  Weapon { shot: Kind::ShieldBash, delay: 27, energy: 20.0, pressure: false },
-  Weapon { shot: Kind::Fireball, delay: 5, energy: 15.0, pressure: true },
-  Weapon { shot: Kind::Lightning, delay: 1, energy: 10.0, pressure: false },
-  Weapon { shot: Kind::Shockwave, delay: 8, energy: 15.0, pressure: false },
+  Weapon { shot: Kind::Arrow, delay: 5, energy: 15.0, pressure: true, guard: false },
+  Weapon { shot: Kind::Slash, delay: 15, energy: 20.0, pressure: false, guard: false },
+  Weapon { shot: Kind::SmokeBomb, delay: 60, energy: 40.0, pressure: true, guard: false },
+  Weapon { shot: Kind::Sweep, delay: 5, energy: 17.0, pressure: false, guard: false },
+  Weapon { shot: Kind::Spear, delay: 15, energy: 15.0, pressure: true, guard: false },
+  Weapon { shot: Kind::ShieldBash, delay: 27, energy: 20.0, pressure: false, guard: true },
+  Weapon { shot: Kind::Fireball, delay: 5, energy: 15.0, pressure: true, guard: false },
+  Weapon { shot: Kind::Lightning, delay: 1, energy: 10.0, pressure: false, guard: false },
+  Weapon { shot: Kind::Shockwave, delay: 8, energy: 15.0, pressure: false, guard: false },
 ];
 
 impl Fighter {
@@ -369,6 +386,8 @@ impl Fighter {
       air_time: 0,
       brake: 0,
       stunned: 0,
+      knocked_out: false,
+      life: 0,
       air_jump_wait: 0,
       energy: 100.0,
       thrusted: false,
@@ -405,15 +424,65 @@ impl Fighter {
     self.intents
   }
 
+  /// The most life of the fighter, which its role gives: 150 in the role 2, else 100.
+  pub fn most(&self) -> u32 {
+    if self.role == 2 { 150 } else { 100 }
+  }
+
+  /// Says whether `(x, y)` lies near enough for a shot to look for the fighter there.
+  fn near(&self, x: f64, y: f64) -> bool {
+    (self.x - x).abs() < 150.0 && (self.y - 50.0 - y).abs() < 150.0
+  }
+
+  /// Says whether `(x, y)` lies in one of the five boxes of 30 by 20 units along the body.
+  fn touches(&self, x: f64, y: f64) -> bool {
+    let t = (self.figure.rotation + 90.0) * RAD;
+    (1..6).any(|part| {
+      let along = 10.0 - f64::from(part) * 20.0;
+      let (left, top) = (self.x + (along * cos(t) - 15.0), self.y + along * sin(t));
+      left < x && left + 30.0 > x && top < y && top + 20.0 > y
+    })
+  }
+
+  /// Says whether the shield in the hand, the weapon 6, covers `(x, y)`: a quadrilateral in front
+  /// of the shoulder, along the arm.
+  fn parries(&self, x: f64, y: f64) -> bool {
+    if !weapon_of(self.weapon).guard {
+      return false;
+    }
+    let (tilt, aim) = (self.figure.rotation, arm(&self.figure).rotation);
+    let (base, side) = (tilt + aim - 90.0, (tilt + aim) * RAD);
+    let [sx, sy] = self.hand();
+    let corner = |degrees: f64, length: f64, out: f64| {
+      let angle = (base + degrees) * RAD;
+      let across = sx + length * cos(angle) + out * cos(side);
+      [across.trunc(), (sy + length * sin(angle) + out * sin(side)).trunc()]
+    };
+    let corners = [
+      corner(20.0, 5.0, -30.0),
+      corner(-20.0, 5.0, 30.0),
+      corner(50.0, 45.0, 0.0),
+      corner(-50.0, 45.0, 0.0),
+    ];
+    inside([x.trunc(), y.trunc()], &corners)
+  }
+
+  /// Says whether the feet, in whole units, lie nearer than `radius` to `(x, y)`.
+  fn within(&self, x: f64, y: f64, radius: f64) -> bool {
+    let (dx, dy) = (self.x.trunc() - x, self.y.trunc() - y);
+    (dx * dx + dy * dy).sqrt() < radius
+  }
+
   fn hand(&self) -> [f64; 2] {
     let t = (self.figure.rotation + 90.0) * RAD;
     let reach = if sitting(&self.figure) { 40.0 } else { 60.0 };
     [self.x - reach * cos(t), self.y - reach * sin(t)]
   }
 
-  /// Takes `role` and the first weapon of that role.
+  /// Takes `role`, the full life of that role and its first weapon.
   fn choose(&mut self, role: u8) {
     self.role = role;
+    self.life = self.most();
     self.thrust = false;
     self.slot = 1;
     self.show_weapon(1 + (role - 1) * 3);
@@ -488,7 +557,11 @@ impl Cue {
     (clip.x, clip.y, clip.rotation, clip.scale_y) =
       (self.at[0], self.at[1], self.rotation + 0.0, scale_y);
     clip.play_from(At::Frame(1));
-    Spawn { effect: self.effect, clip, by: self.by }
+    let left = self.impact.map(|impact| {
+      clip.stop_at(At::Label(impact.label()));
+      IMPACT
+    });
+    Spawn { effect: self.effect, clip, by: self.by, left }
   }
 }
 
@@ -597,9 +670,10 @@ impl<C: Chance> World<C> {
     }
   }
 
-  /// Plays one step: the intents of each fighter, the clips, the shots, the moves of each fighter
-  /// in the order of the ids, a gain of energy and a shot each fourth step, the drops, and the
-  /// bursts that a caller asked. Gives what the step started: the effects and the bursts of drops.
+  /// Plays one step: the intents of each fighter, the clips, the shots and their hits, the moves of
+  /// each fighter in the order of the ids, a gain of energy and a shot each fourth step, the drops,
+  /// and the bursts that a caller or a hit asked. Gives what the step started: the effects and the
+  /// bursts of drops.
   #[expect(
     clippy::redundant_closure_for_method_calls,
     reason = "each turn borrows the world for a lifetime of its own, which a path to the method \
@@ -615,6 +689,10 @@ impl<C: Chance> World<C> {
     }
     for spawn in &mut self.effects {
       spawn.clip.advance();
+      if let Some(left) = &mut spawn.left {
+        *left -= 1;
+        spawn.clip.dead |= *left == 0;
+      }
     }
     self.effects.retain(|spawn| !spawn.clip.dead);
     for shot in &mut state.shots {
@@ -654,9 +732,11 @@ impl<C: Chance> World<C> {
     }
   }
 
+  /// Moves each shot, the newest first, and hurts each fighter but its thrower that it touches, in
+  /// the order of the ids, unless the fighter has no life left.
   #[expect(clippy::expect_used, reason = "a fighter that leaves takes its shots in flight")]
   fn fly(&mut self) {
-    let State { fighters, shots, stuck, .. } = &mut self.state;
+    let State { fighters, shots, stuck, bursts, .. } = &mut self.state;
     let mut at = shots.len();
     while at > 0 {
       at -= 1;
@@ -668,7 +748,22 @@ impl<C: Chance> World<C> {
       if !shot.landed {
         let fighter =
           fighters.get(&shot.by).expect("a fighter that leaves takes its shots in flight");
-        shot.update(fighter.hand(), &self.map);
+        let hand = fighter.hand();
+        shot.update(hand, &self.map);
+        if shot.spent {
+          continue;
+        }
+        for (&id, target) in &mut *fighters {
+          let (x, y) = (shot.clip.x, shot.clip.y);
+          if id == shot.by || target.life == 0 || !target.near(x, y) || !shot.hits(id, target, hand)
+          {
+            continue;
+          }
+          let (cue, burst) = shot.hurt(target);
+          self.effects.push(cue.spawn());
+          self.started.push(Start::Effect(cue));
+          bursts.extend(burst);
+        }
       } else if shot.sticks() {
         shot.clip.dead = true;
         shot.clip.stop_at(At::Label("dead"));
@@ -722,7 +817,7 @@ impl<C: Chance> Turn<'_, C> {
   }
 
   fn spawn(&mut self, effect: Effect, at: [f64; 2], rotation: f64, scale_y: f64) {
-    let cue = Cue { effect, at, rotation, scale_y, by: self.id, early: self.early };
+    let cue = Cue { effect, at, rotation, scale_y, by: self.id, early: self.early, impact: None };
     self.effects.push(cue.spawn());
     self.started.push(Start::Effect(cue));
   }
@@ -827,6 +922,17 @@ impl<C: Chance> Turn<'_, C> {
 
 fn weapon_of(weapon: u8) -> &'static Weapon {
   &WEAPONS[usize::from(weapon - 1)]
+}
+
+/// Says whether `point` lies inside the quadrilateral of `corners`, whose sides all turn the same
+/// way about it.
+fn inside(point: [f64; 2], corners: &[[f64; 2]; 4]) -> bool {
+  let turn = |at: usize| {
+    let ([x1, y1], [x2, y2], [x3, y3]) = (corners[at], corners[(at + 1) % 4], point);
+    let cross = (x2 - x1) * (y3 - y1) - (x3 - x1) * (y2 - y1);
+    cross.partial_cmp(&0.0)
+  };
+  (1..4).all(|at| turn(at) == turn(0))
 }
 
 fn approach(now: f64, target: f64, part: f64) -> f64 {
@@ -944,6 +1050,9 @@ impl<'de, C: Deserialize<'de>> Deserialize<'de> for State<C> {
       let Held { fighters, chance, shots, stuck, bursts, tick, serial } = held;
       if let Some(shot) = shots.iter().find(|shot| !fighters.contains_key(&shot.by)) {
         return Err(de::Error::custom(format!("a shot in flight has no fighter {:?}", shot.by)));
+      }
+      if let Some((id, _)) = fighters.iter().find(|(_, fighter)| fighter.life > fighter.most()) {
+        return Err(de::Error::custom(format!("the fighter {id:?} holds more than its most life")));
       }
       Ok(Self { fighters, chance, shots, stuck, bursts, tick, serial })
     })

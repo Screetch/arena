@@ -1,12 +1,14 @@
-//! The scenes of the moves: each file of `scenes/` gives a role, a start, a seed and steps on its
-//! first line, then a line for each step that it plays: the point that the fighter aims at in the
-//! step, then the state of the world after it.
+//! The scenes of the moves and the fights: each file of `scenes/` or of `fights/` gives a role, a
+//! start, a seed and steps on its first line, then a line for each step that it plays: the point
+//! that the fighter aims at in the step, then the state of the world after it. A fight adds three
+//! targets, which its steps can arm and aim before they play.
 //!
 //! A step is a number of steps to play, a key held or let go (`+up`, `-special`), a weapon (`w2`),
 //! the button of the shots (`+mouse`, `-mouse`), or drops thrown from a point
-//! (`splash:900,1700,90,5`). A line holds the aim, the fighter, the shots in flight, the stuck
-//! shots, the effects, the drops and the stains, parted by `|`, each item parted by `,`. A part `=`
-//! is the same as on the line before.
+//! (`splash:900,1700,90,5`). A line of a scene holds the aim, the fighter, the shots in flight, the
+//! stuck shots, the effects, the drops and the stains, and a line of a fight the aim, each fighter,
+//! the hits of the shots in flight and the effects, parted by `|`, each item parted by `,`. A part
+//! `=` is the same as on the line before.
 
 use super::shot::{Kind, Launch};
 use super::{
@@ -96,7 +98,7 @@ fn state(world: &World<Seeded>) -> Vec<Vec<Value>> {
     let clip = &shot.clip;
     let tail =
       [number(clip.alpha), number(f64::from(clip.frame())), flag(clip.dead), flag(shot.landed)];
-    [clip_row(shot.effect, clip), tail.to_vec()].concat()
+    [clip_row(shot.effect(), clip), tail.to_vec()].concat()
   };
   let effect = |spawn: &Spawn| {
     let clip = &spawn.clip;
@@ -159,15 +161,28 @@ fn whole(count: f64) -> u32 {
   count as u32
 }
 
+/// The world of the first line of a record, the intents of its fighter, and the place of the first
+/// step in that line.
+type Setup = fn(&[&str]) -> (World<Seeded>, Intents, usize);
+
+/// A folder of records: the number of its files, the world that the first line of a file gives,
+/// and the state that each later line gives.
+struct Records {
+  folder: &'static str,
+  count: usize,
+  setup: Setup,
+  state: fn(&World<Seeded>) -> Vec<Vec<Value>>,
+}
+
 /// The world of a scene from the first line of its file, and the intents of its fighter.
-fn scene(head: &[&str]) -> (World<Seeded>, Intents) {
+fn scene(head: &[&str]) -> (World<Seeded>, Intents, usize) {
   let [role, x, y, seed] = numbers::<4>(&head[..4].join(","));
   let mut world = World::new(FIRST, Seeded::new(whole(seed)));
   assert!(world.add(ME, u8::try_from(whole(role)).expect("a role is 1, 2 or 3")));
   let fighter = world.state.fighters.get_mut(&ME).expect("the fighter of the scene came");
   (fighter.x, fighter.y) = (x, y);
   let intents = fighter.intents;
-  (world, intents)
+  (world, intents, 4)
 }
 
 /// The parts of a line of a scene, where a part `=` is the part of the line before.
@@ -178,14 +193,14 @@ fn parts<'a>(line: &'a str, before: &[Vec<&'a str>]) -> Vec<Vec<&'a str>> {
   line.split('|').zip(before).map(part).collect()
 }
 
-fn play(name: &str, text: &str) {
+fn play(name: &str, text: &str, records: &Records) {
   let mut lines = text.lines();
   let head: Vec<&str> = lines.next().expect("a scene starts with its steps").split(' ').collect();
-  let (mut world, mut intents) = scene(&head);
+  let (mut world, mut intents, start) = (records.setup)(&head);
   let mut copies: Vec<World<Seeded>> = Vec::new();
   let mut before: Vec<Vec<&str>> = vec![Vec::new(); 7];
   let mut frame = 0;
-  for step in &head[4..] {
+  for step in &head[start..] {
     let Ok(count) = step.parse::<u32>() else {
       if let Some(burst) = act(&mut intents, step) {
         for one in std::iter::once(&mut world).chain(&mut copies) {
@@ -206,7 +221,9 @@ fn play(name: &str, text: &str) {
         one.frame();
       }
       frame += 1;
-      for (at, (got, wanted)) in state(&world).iter().zip(&expected[1..]).enumerate() {
+      let state = (records.state)(&world);
+      assert_eq!(state.len() + 1, expected.len(), "{name}, step {frame}: the parts of the line");
+      for (at, (got, wanted)) in state.iter().zip(&expected[1..]).enumerate() {
         let same = got.len() == wanted.len()
           && got.iter().zip(wanted).all(|(got, wanted)| got.matches(wanted));
         assert!(same, "{name}, step {frame}, part {at}:\n got {got:?}\nwant {wanted:?}");
@@ -219,21 +236,136 @@ fn play(name: &str, text: &str) {
   assert_eq!(lines.next(), None, "{name} gives more steps than it plays");
 }
 
+/// Plays each file of a folder of records.
+fn each(records: &Records) {
+  let folder = format!("{}/src/moves/{}", env!("CARGO_MANIFEST_DIR"), records.folder);
+  let mut files: Vec<_> = std::fs::read_dir(folder)
+    .expect("the records stand")
+    .map(|entry| entry.expect("a record").path())
+    .collect();
+  files.sort();
+  assert_eq!(files.len(), records.count);
+  for path in files {
+    let text = std::fs::read_to_string(&path).expect("a record reads");
+    play(&path.file_stem().expect("a name").to_string_lossy(), &text, records);
+  }
+}
+
 /// Each scene plays with one fighter, and each world that a copy of its state rebuilds every 50
 /// steps gives the same state at each later step.
 #[test]
 fn each_scene_plays_to_the_state_that_it_records_at_each_step() {
-  let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/src/moves/scenes");
-  let mut scenes: Vec<_> = std::fs::read_dir(folder)
-    .expect("the scenes stand")
-    .map(|entry| entry.expect("a scene").path())
-    .collect();
-  scenes.sort();
-  assert_eq!(scenes.len(), 42);
-  for path in scenes {
-    let text = std::fs::read_to_string(&path).expect("a scene reads");
-    play(&path.file_stem().expect("a name").to_string_lossy(), &text);
+  each(&Records { folder: "scenes", count: 42, setup: scene, state });
+}
+
+/// The role and the feet of each target of a fight, one of each role, which take the ids from 2.
+const TARGETS: [(u8, [f64; 2]); 3] =
+  [(1, [900.0, 1749.0]), (2, [2800.0, 1049.0]), (3, [4450.0, 1569.0])];
+
+fn target(world: &mut World<Seeded>, id: Id) -> &mut Fighter {
+  world.state.fighters.get_mut(&id).expect("the target stands")
+}
+
+/// The world of a fight from the first line of its file: the fighter of a scene, and its targets,
+/// each of which aims 100 units ahead of it and 60 over its feet, or where a step
+/// `target:<n>,<slot>,<x>,<y>` before the first step aims the target `n`, with the weapon `slot`.
+fn arena(head: &[&str]) -> (World<Seeded>, Intents, usize) {
+  let (mut world, intents, start) = scene(head);
+  for (id, (role, [x, y])) in (2..).map(Id).zip(TARGETS) {
+    assert!(world.add(id, role));
+    let target = target(&mut world, id);
+    (target.x, target.y) = (x, y);
+    target.intents.aim = [x + 100.0, y - 60.0];
   }
+  let set: Vec<&str> =
+    head[start..].iter().map_while(|step| step.strip_prefix("target:")).collect();
+  for one in &set {
+    let [n, slot, x, y] = numbers(one);
+    let target = target(&mut world, Id(whole(n) + 1));
+    target.intents.slot = u8::try_from(whole(slot)).expect("a slot is under 4");
+    target.intents.aim = [x, y];
+  }
+  (world, intents, start + set.len())
+}
+
+/// The state of a fight as its files give it, part by part: each fighter, each shot in flight with
+/// its hit, and each effect.
+fn fight(world: &World<Seeded>) -> Vec<Vec<Value>> {
+  let fighter = |fighter: &Fighter| {
+    let label = named(fighter.figure(), "spr").label().unwrap_or("null").to_owned();
+    let numbers = [fighter.x, fighter.y].into_iter().chain(
+      [fighter.life, fighter.most(), fighter.stunned, fighter.brake, u32::from(fighter.weapon)]
+        .map(f64::from),
+    );
+    numbers.map(number).chain([Value::Word(label)]).collect()
+  };
+  let shot = |shot: &Shot| {
+    let [x, y] = shot.hit;
+    let mut row = clip_row(shot.effect(), &shot.clip)[..3].to_vec();
+    row.extend([number(f64::from(shot.damage)), flag(shot.spent), flag(shot.landed)]);
+    row.extend([x, y].map(number));
+    row.extend(shot.struck.iter().map(|id| number(f64::from(id.0))));
+    row
+  };
+  let effect = |spawn: &Spawn| {
+    let mut row = clip_row(spawn.effect, &spawn.clip);
+    row.push(number(f64::from(spawn.clip.frame())));
+    row
+  };
+  vec![
+    joined(world.fighters().values().map(fighter)),
+    joined(world.shots().iter().map(shot)),
+    joined(world.effects().iter().map(effect)),
+  ]
+}
+
+/// Each fight plays with its fighter and its three targets, with the same hits as the rules give,
+/// and each world that a copy of its state rebuilds every 50 steps gives the same state at each
+/// later step.
+#[test]
+fn each_fight_plays_to_the_state_that_it_records_at_each_step() {
+  each(&Records { folder: "fights", count: 13, setup: arena, state: fight });
+}
+
+/// The world of a fight in which the fighter of the role 3 strikes the target 2 with lightnings for
+/// 60 steps, with that target at `life`, and what each step started.
+fn struck(life: u32) -> (World<Seeded>, Vec<Start>) {
+  let (mut world, intents, _) = arena(&["3", "820", "1750", "1"]);
+  target(&mut world, Id(2)).life = life;
+  let intents = Intents { slot: 2, button: true, aim: [950.0, 1700.0], ..intents };
+  let mut started = Vec::new();
+  for _ in 0..60 {
+    assert!(world.intend(ME, intents));
+    started.extend(world.frame());
+  }
+  (world, started)
+}
+
+/// A fighter at 0 life takes no hit, no impact and no parry, and still moves. A fighter that
+/// changes its role takes the full life of its new role.
+#[test]
+#[expect(clippy::float_cmp, reason = "a run on flat ground moves by whole units")]
+fn a_fighter_with_no_life_takes_no_hit_and_a_new_role_gives_it_full_life() {
+  let hits = |started: &[Start]| {
+    let hit = |start: &&Start| matches!(start, Start::Effect(cue) if matches!(cue.effect, Effect::Impact | Effect::Parry));
+    started.iter().filter(hit).count()
+  };
+  let (mut world, started) = struck(100);
+  assert_eq!((target(&mut world, Id(2)).life, hits(&started)), (0, 10));
+  let (mut world, started) = struck(0);
+  assert_eq!((target(&mut world, Id(2)).life, hits(&started)), (0, 0));
+  let x = target(&mut world, Id(2)).x;
+  let mut intents = target(&mut world, Id(2)).intents;
+  intents.keys[Key::Right as usize] = true;
+  for _ in 0..10 {
+    assert!(world.intend(Id(2), intents));
+    world.frame();
+  }
+  assert_eq!(target(&mut world, Id(2)).x - x, 102.0);
+  assert!(world.intend(Id(2), Intents { role: 2, ..intents }));
+  world.frame();
+  let target = target(&mut world, Id(2));
+  assert_eq!((target.life, target.most()), (150, 150));
 }
 
 /// The intents of the fighter `id` at `step` of a brawl: it runs, jumps, plays its special,
@@ -361,7 +493,8 @@ fn a_state_travels_whole_and_not_with_a_fighter_or_a_shot_out_of_its_range() {
   let state = world.state().clone();
   assert!(!state.shots.is_empty());
   assert_eq!(decoded(&state), Ok(state.clone()));
-  let broken: [fn(&mut State<Seeded>); 7] = [
+  let broken: [fn(&mut State<Seeded>); 8] = [
+    |state| fighter(state).life = 151,
     |state| fighter(state).role = 4,
     |state| fighter(state).weapon = 0,
     |state| fighter(state).slot = 4,

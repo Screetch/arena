@@ -179,7 +179,7 @@ impl<T: Transport> Play<T> {
     };
     let mut drawn = Vec::new();
     for shot in scene.state.stuck().iter().filter(|shot| near(shot.clip.x, shot.clip.y)) {
-      drawn.extend(effect(shot.effect, &shot.clip, matrix, screen, time));
+      drawn.extend(effect(shot.effect(), &shot.clip, matrix, screen, time));
     }
     let stamps = scene.show.drops().stamps().iter();
     for stamp in stamps.filter(|stamp| near(stamp.clip.x, stamp.clip.y)) {
@@ -190,7 +190,7 @@ impl<T: Transport> Play<T> {
       drawn.extend(figure(fighter.figure(), feet, screen, time));
     }
     for shot in scene.state.shots() {
-      drawn.extend(effect(shot.effect, &shot.clip, matrix, screen, time));
+      drawn.extend(effect(shot.effect(), &shot.clip, matrix, screen, time));
     }
     for spawn in scene.show.effects() {
       drawn.extend(effect(spawn.effect, &spawn.clip, matrix, screen, time));

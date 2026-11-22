@@ -13,7 +13,7 @@ const FIGHTERS: u32 = 10;
 
 /// The most bytes of the message of a state of a brawl, which [`FIGHTERS`] fighters that each fire
 /// gave.
-const MOST: usize = 15_902;
+const MOST: usize = 19_469;
 
 /// The role of the fighter `id`.
 fn role(id: u32) -> u8 {

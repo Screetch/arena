@@ -785,6 +785,11 @@ mod tests {
       let bytes = postcard::to_allocvec(&forged).expect("a tuple encodes");
       assert_eq!(postcard::from_bytes::<Clip>(&bytes), Err(postcard::Error::SerdeDeCustom));
     }
+    let book = postcard::to_allocvec(&Book::Effects).expect("a book encodes");
+    for cut in [&[][..], &book[..]] {
+      let decoded = postcard::from_bytes::<Clip>(cut);
+      assert_eq!(decoded, Err(postcard::Error::DeserializeUnexpectedEnd), "{cut:?}");
+    }
   }
 
   #[test]

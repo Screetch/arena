@@ -3,11 +3,11 @@
 arena is a multiplayer game of arenas in 2D, in Rust, at its start. The workspace of cargo, `Cargo.toml`, keeps each
 crate in `crates/`, and the crates of the game come one by one, each in a pull request. Today the workspace holds four
 crates: `crates/arena-sim`, the shared simulation, which holds the map of the world, the clips of the figure and of its
-effects, and the moves of a fighter; `crates/arena-protocol`, the messages between a client and the server and their
-codec; `crates/arena-server`, the server, which runs one game on the first map for each player that connects, with no
-rooms and no modes yet; and `crates/arena-client`, the client, which plays a fighter on that server with the keys and
-the mouse and draws the world of the server as characters. Claude Code reads this file through `CLAUDE.md`, which
-holds only `@AGENTS.md`.
+effects, and the moves of the fighters and the hits of their shots; `crates/arena-protocol`, the messages between a
+client and the server and their codec; `crates/arena-server`, the server, which runs one game on the first map for each
+player that connects, with no rooms and no modes yet; and `crates/arena-client`, the client, which plays a fighter on
+that server with the keys and the mouse and draws the world of the server as characters. Claude Code reads this file
+through `CLAUDE.md`, which holds only `@AGENTS.md`.
 
 The shape of the game is fixed, and each crate serves it:
 
