@@ -1,4 +1,5 @@
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use arena_protocol::{Answer, Client, Server, VERSION, Welcome};
@@ -9,7 +10,7 @@ use winit::keyboard::{Key, NamedKey};
 use super::Play;
 use crate::online::fake::{End, Faults, Net, Script};
 use crate::online::{Heard, Transport};
-use crate::sprites::FIGURE;
+use crate::sprites::{FIGURE, LIFE};
 
 type Shared<T> = Rc<RefCell<T>>;
 
@@ -233,7 +234,29 @@ fn a_frame_measures_the_stuck_shots_the_stains_the_figure_the_shots_the_effects_
     [scene.state.stuck().len(), scene.show.drops().stamps().len(), scene.show.effects().len()];
   assert_eq!((counts, scene.show.drops().live().len()), ([1, 1, 3], 6));
   assert_eq!(figure, 2, "the stuck arrow and the stain lie under the figure");
-  assert_eq!(drawn.len(), figure + 1 + 3 + 2, "4 drops lie out of the view and show nothing");
+  assert_eq!(drawn.len(), figure + 2 + 3 + 2, "4 drops lie out of the view and show nothing");
+}
+
+/// A fighter of the server strikes the fighter of the player with lightnings: the frame shows the
+/// life of the server for each fighter, the life of the player too, with a bar over each head.
+#[test]
+fn each_fighter_shows_the_life_that_the_server_gives_it() {
+  const OTHER: Id = Id(9);
+  let (mut play, net) = joined([1600, 1000]);
+  assert!(net.borrow_mut().world().add(OTHER, 3));
+  let aim = [START[0] + 100.0, START[1] - 60.0];
+  let firing = Intents { keys: [false; 5], aim, button: true, slot: 2, role: 3 };
+  assert!(net.borrow_mut().world().intend(OTHER, firing));
+  play_steps(&mut play, &net, 40);
+  let drawn = play.frame(play.last.unwrap_or(0.0) + 0.025);
+  let scene = play.session.scene().expect("the scene");
+  let lives = |fighters: &BTreeMap<Id, Fighter>| {
+    fighters.iter().map(|(&id, fighter)| (id, fighter.life)).collect::<Vec<_>>()
+  };
+  assert_eq!(lives(&scene.fighters), lives(scene.state.fighters()));
+  assert_eq!(lives(&scene.fighters), [(Id(1), 20), (OTHER, 100)]);
+  assert_eq!(fighter(&play).life, 10, "the prediction runs ahead of the shown step");
+  assert_eq!(drawn.iter().filter(|drawn| drawn.look == LIFE).count(), 2);
 }
 
 #[test]
