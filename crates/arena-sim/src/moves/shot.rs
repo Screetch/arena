@@ -10,7 +10,7 @@ use super::{Burst, Chance, Cue, Fighter, Id, RAD, Spray, round};
 use crate::clip::{At, Clip, Effect};
 use crate::map::Map;
 
-/// The steps of the stun that the blow of a bomb gives.
+/// The steps of the knockout that the blow of a bomb gives.
 const KNOCKOUT: u32 = 50;
 
 /// The steps of the brake on the fall that the blow of a sweep gives.
@@ -95,8 +95,8 @@ pub(super) enum Recoil {
 enum Blow {
   /// It brakes the fall of the fighter, also through a shield.
   Brake,
-  /// It knocks the fighter out.
-  Stun,
+  /// It knocks the fighter out, for the steps of [`KNOCKOUT`].
+  Knockout,
 }
 
 /// What a shot found at a point of the map: the shield of a fighter, or its body.
@@ -204,11 +204,11 @@ impl Kind {
     }
   }
 
-  /// The blow of a shot of the kind with the charge or the strike `attack`: a bomb stuns, and a
-  /// single strike of the sweep brakes.
+  /// The blow of a shot of the kind with the charge or the strike `attack`: a bomb knocks out,
+  /// and a single strike of the sweep brakes.
   fn blow(self, attack: u32) -> Option<Blow> {
     match self {
-      Self::SmokeBomb => Some(Blow::Stun),
+      Self::SmokeBomb => Some(Blow::Knockout),
       Self::Sweep if attack != 2 => Some(Blow::Brake),
       _ => None,
     }
@@ -383,7 +383,7 @@ impl Shot {
     } else {
       cue.impact = Some(impact);
       target.life = target.life.saturating_sub(self.damage);
-      if self.blow == Some(Blow::Stun) {
+      if self.blow == Some(Blow::Knockout) {
         (target.stunned, target.knocked_out) = (KNOCKOUT, true);
       }
     }

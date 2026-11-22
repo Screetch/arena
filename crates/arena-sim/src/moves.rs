@@ -125,7 +125,7 @@ pub enum Pose {
   Ledge,
   /// Runs up a wall.
   WallRun,
-  /// Lies stunned, after the blow of a bomb.
+  /// Lies knocked out, after the blow of a bomb.
   Knockout,
 }
 
