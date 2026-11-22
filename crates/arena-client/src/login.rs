@@ -2,6 +2,8 @@
 //! the button. The screen holds no font and no device: it gives the marks that draw it, in the
 //! pixels of its box, from its top left corner.
 
+use std::mem;
+
 use arena_protocol::{Misnamed, NAME_MOST, named};
 use winit::keyboard::{Key, NamedKey};
 
@@ -15,9 +17,13 @@ const RADIUS: f64 = 4.5;
 const LABEL: [f64; 2] = [15.0, 24.0];
 const FIELD: [f64; 4] = [14.85, 42.5, 256.0, 20.8];
 const BUTTON: [f64; 4] = [(SIZE[0] - 171.5) / 2.0, 86.3, 171.5, 21.0];
-/// The part that the box grows down by when it shows a fault.
+/// The part that the box grows down by when it shows a fault of one line.
 const FAULT_BOX: [f64; 4] = [0.0, SIZE[1] - 10.0, SIZE[0], 32.0];
 const FAULT_TEXT: [f64; 2] = [LABEL[0], SIZE[1] + 2.0];
+/// The height that each further line of a fault adds to the box.
+const FAULT_LINE: f64 = 14.0;
+/// The width of a line of a fault: the box less the margin of the label on each side.
+const FAULT_WIDTH: f64 = SIZE[0] - 2.0 * LABEL[0];
 /// The frames of a blink of the caret: it shows in the first half.
 const BLINK: u32 = 40;
 
@@ -116,9 +122,11 @@ impl Login {
     self.fault = Some(fault);
   }
 
-  /// The height of the box: it grows down when it shows a fault.
-  pub fn height(&self) -> f64 {
-    if self.fault.is_some() { FAULT_BOX[1] + FAULT_BOX[3] } else { SIZE[1] }
+  /// The height of the box, where `width` gives the advance as in [`Login::marks`]: it grows down
+  /// when it shows a fault, by one line for each line that the message wraps to.
+  pub fn height(&self, width: impl Fn(&str, Family, f64) -> f64) -> f64 {
+    let lines = self.lines(&width);
+    if lines.is_empty() { SIZE[1] } else { FAULT_BOX[1] + grown(&lines) }
   }
 
   /// Takes `key`, held with no modifier when `plain`: a letter or a digit goes into the field,
@@ -173,13 +181,16 @@ impl Login {
   }
 
   /// The marks that draw the box, in their order, where `width` gives the advance in units of a
-  /// text in a font of a family and a size in units.
+  /// text in a font of a family and a size in units. A message that is wider than the box wraps
+  /// at its spaces, and a word that is wider than a line breaks between its characters.
   pub fn marks(&self, width: impl Fn(&str, Family, f64) -> f64) -> Vec<Mark> {
-    let faulty = self.fault.is_some();
+    let lines = self.lines(&width);
+    let faulty = !lines.is_empty();
     let mut marks =
       vec![Mark::Round { rect: [0.0, 0.0, SIZE[0], SIZE[1]], radius: RADIUS, colour: BACK }];
     if faulty {
-      marks.push(Mark::Round { rect: FAULT_BOX, radius: RADIUS, colour: BACK });
+      let [x, y, w, _] = FAULT_BOX;
+      marks.push(Mark::Round { rect: [x, y, w, grown(&lines)], radius: RADIUS, colour: BACK });
     }
     marks.push(text("Login name :", LABEL, 13.0, WHITE, false));
     let [x, y, w, h] = FIELD;
@@ -200,10 +211,19 @@ impl Login {
     };
     marks.push(Mark::Gradient { rect: BUTTON, top, bottom });
     marks.push(text("LOGIN !", [bx + bw / 2.0, by + bh / 2.0 + 0.5], 16.0, WHITE, true));
-    if let Some(fault) = &self.fault {
-      marks.push(text(&fault.message(), FAULT_TEXT, 12.0, FAULT_INK, false));
+    let mut y = FAULT_TEXT[1];
+    for line in &lines {
+      marks.push(text(line, [FAULT_TEXT[0], y], 12.0, FAULT_INK, false));
+      y += FAULT_LINE;
     }
     marks
+  }
+
+  /// The lines of the message of the fault, each as wide as the box allows, or none with no fault.
+  fn lines(&self, width: &impl Fn(&str, Family, f64) -> f64) -> Vec<String> {
+    self.fault.as_ref().map_or_else(Vec::new, |fault| {
+      wrap(&fault.message(), |line| width(line, Family::Arial, 12.0) <= FAULT_WIDTH)
+    })
   }
 
   /// Adds `character` to the field when the name that it makes keeps the rules of the names, and
@@ -258,6 +278,38 @@ fn target(at: [f64; 2]) -> Option<Target> {
   } else {
     None
   }
+}
+
+/// The height of the part that the box grows by to hold `lines`.
+fn grown(lines: &[String]) -> f64 {
+  lines.iter().skip(1).fold(FAULT_BOX[3], |height, _| height + FAULT_LINE)
+}
+
+/// The lines of `text`, each one that `fits`: it breaks at the spaces, and breaks a word between
+/// its characters when the word alone does not fit. A character that does not fit alone stands
+/// alone on its line. The result holds at least one line.
+fn wrap(text: &str, fits: impl Fn(&str) -> bool) -> Vec<String> {
+  let mut lines = Vec::new();
+  let mut line = String::new();
+  for word in text.split_whitespace() {
+    let joined = if line.is_empty() { word.to_owned() } else { format!("{line} {word}") };
+    if fits(&joined) {
+      line = joined;
+      continue;
+    }
+    if !line.is_empty() {
+      lines.push(mem::take(&mut line));
+    }
+    for character in word.chars() {
+      line.push(character);
+      if !fits(&line) && line.chars().count() > 1 {
+        line.pop();
+        lines.push(mem::replace(&mut line, character.to_string()));
+      }
+    }
+  }
+  lines.push(line);
+  lines
 }
 
 fn text(text: &str, at: [f64; 2], size: f64, colour: [u8; 3], centred: bool) -> Mark {
