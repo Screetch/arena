@@ -99,12 +99,14 @@ pub(crate) struct Shapes {
 
 static FIGURE: LazyLock<Shapes> = LazyLock::new(|| read(include_str!("../data/figure.txt")));
 static EFFECTS: LazyLock<Shapes> = LazyLock::new(|| read(include_str!("../data/effects.txt")));
+static HUD: LazyLock<Shapes> = LazyLock::new(|| read(include_str!("../data/hud.txt")));
 
 /// The shapes of `book`.
 pub(crate) fn shapes(book: Book) -> &'static Shapes {
   match book {
     Book::Figure => &FIGURE,
     Book::Effects => &EFFECTS,
+    Book::Hud => &HUD,
   }
 }
 

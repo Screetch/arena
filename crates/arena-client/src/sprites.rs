@@ -1,5 +1,5 @@
-//! The figure, its life and the effects on the screen: the box and the look of each, and the
-//! measure of its clip into characters.
+//! The figure and the effects on the screen: the box and the look of each, and the measure of a
+//! clip into characters.
 
 use std::f64::consts::PI;
 
@@ -29,16 +29,6 @@ const SMOKE: Look = Look {
   ..Look::PLAIN
 };
 
-/// The look of the bar of life.
-pub const LIFE: Look = Look { cell: 6.0, ..Look::PLAIN };
-
-/// The colour of a cell of the life that a fighter holds, and of a cell of the life that it lost.
-const HELD: [u8; 3] = [0x4a, 0xde, 0x80];
-const LOST: [u8; 3] = [0x6b, 0x72, 0x80];
-
-/// The box of the bar of life over the head, about the feet: `[left, top, right, bottom]`.
-const LIFE_BOX: [f64; 4] = [-30.0, -152.0, 30.0, -148.0];
-
 /// The box of the figure, about its feet: `[left, top, right, bottom]`.
 const FIGURE_BOX: [f64; 4] = [-120.0, -170.0, 120.0, 120.0];
 
@@ -61,30 +51,6 @@ pub struct Drawn {
 pub fn figure(figure: &Clip, matrix: Matrix, screen: [f64; 2], time: f64) -> Option<Drawn> {
   figure.visible.then_some(())?;
   drawn(figure, matrix, false, FIGURE_BOX, FIGURE, screen, time)
-}
-
-/// The bar of the life of a fighter, `life` of `most`, over the head of its feet at `feet` on the
-/// map, whose units `matrix` takes to the pixels of a screen of `screen` pixels: a row of cells,
-/// each a `#` for a part of the life that the fighter holds and a `.` for a part that it lost.
-pub fn life(
-  life: u32,
-  most: u32,
-  feet: [f64; 2],
-  matrix: Matrix,
-  screen: [f64; 2],
-) -> Option<Drawn> {
-  let [x, y] = feet;
-  let [left, top, right, bottom] = LIFE_BOX;
-  let patch = LIFE.patch(matrix, [x + left, y + top, x + right, y + bottom], screen)?;
-  let held = f64::from(life) / f64::from(most) * f64::from(patch.columns);
-  let glyphs = (0..patch.columns)
-    .map(|column| {
-      let full = f64::from(column) + 0.5 < held;
-      let (level, ink) = if full { (7, HELD) } else { (1, LOST) };
-      Glyph { column, row: 0, level, ink, fill: [0; 3], opacity: 1.0, fill_opacity: 0.0 }
-    })
-    .collect();
-  Some(Drawn { patch, glyphs, look: LIFE })
 }
 
 /// The characters of `effect`, whose clip `clip` stands at its place on the map, whose units
@@ -145,7 +111,9 @@ fn framing(effect: Effect) -> ([f64; 4], Look) {
   }
 }
 
-fn drawn(
+/// The characters of `clip` through `matrix`, in the patch of `bounds` and in `look`. A clip that
+/// stands `own` is already placed by `matrix`, else its own fields place it.
+pub(crate) fn drawn(
   clip: &Clip,
   matrix: Matrix,
   own: bool,
@@ -162,7 +130,7 @@ fn drawn(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
   use arena_sim::clip::{At, Clip, Effect};
 
   use std::fmt::Debug;
@@ -182,16 +150,16 @@ mod tests {
     format!("{value:.3}").parse().expect("a number")
   }
 
-  fn number(word: &str) -> f64 {
+  pub(crate) fn number(word: &str) -> f64 {
     word.parse().expect("a number")
   }
 
-  fn field<T: FromStr<Err: Debug>>(words: &[&str], at: usize) -> T {
+  pub(crate) fn field<T: FromStr<Err: Debug>>(words: &[&str], at: usize) -> T {
     words[at].parse().expect("a field of the case")
   }
 
   /// Checks `drawn` against the lines of a case: its grid, then one line for each character.
-  fn check(case: &str, drawn: Option<&Drawn>, lines: &[&str]) {
+  pub(crate) fn check(case: &str, drawn: Option<&Drawn>, lines: &[&str]) {
     let Some(drawn) = drawn else {
       assert_eq!(lines, ["grid none"], "{case}");
       return;
@@ -229,7 +197,7 @@ mod tests {
   }
 
   /// The cases of a file: each starts with a line that `head` names, then its grid and its cells.
-  fn cases<'a>(text: &'a str, head: &str) -> Vec<(&'a str, Vec<&'a str>)> {
+  pub(crate) fn cases<'a>(text: &'a str, head: &str) -> Vec<(&'a str, Vec<&'a str>)> {
     let mut cases: Vec<(&str, Vec<&str>)> = Vec::new();
     for line in text.lines() {
       if line.starts_with(head) {
@@ -278,21 +246,6 @@ mod tests {
       let drawn = figure(&clip, [k, 0.0, 0.0, k, 1000.0, 1000.0], SCREEN, time);
       check(case, drawn.as_ref(), &lines);
     }
-  }
-
-  #[test]
-  fn the_bar_of_life_shows_a_hash_for_each_part_held_and_a_dot_for_each_part_lost() {
-    let matrix = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
-    let bar = |held| super::life(held, 150, [1000.0, 1000.0], matrix, SCREEN).expect("a bar");
-    let levels = |drawn: &Drawn| drawn.glyphs.iter().map(|glyph| glyph.level).collect::<Vec<_>>();
-    let half = bar(75);
-    assert_eq!(
-      (half.patch.x0, half.patch.y0, half.patch.columns, half.patch.rows),
-      (966.0, 846.0, 11, 1)
-    );
-    assert_eq!(levels(&half), [7, 7, 7, 7, 7, 1, 1, 1, 1, 1, 1]);
-    assert_eq!((levels(&bar(150)), levels(&bar(0))), (vec![7; 11], vec![1; 11]));
-    assert_eq!(super::life(75, 150, [-500.0, 1000.0], matrix, SCREEN), None);
   }
 
   #[test]

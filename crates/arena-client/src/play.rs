@@ -1,15 +1,17 @@
 //! The play of a fighter on the server: the keys, the pointer and the wheel of the window give its
 //! intents, each frame plays the steps that the time owes, the camera follows the fighter, and each
-//! frame measures the characters of the world that the server shows.
+//! frame measures the characters of the world that the server shows, and of the interface of the
+//! player over it.
 
 use arena_sim::clip::FPS;
 use arena_sim::map::FIRST;
 use arena_sim::moves::{Intents, Key as Move};
 use winit::keyboard::{Key, NamedKey};
 
+use crate::hud::{self, Pointer, health};
 use crate::online::{Session, Transport};
 use crate::sample::mul;
-use crate::sprites::{Drawn, effect, figure, life};
+use crate::sprites::{Drawn, effect, figure};
 use crate::view::View;
 
 /// The most steps that one frame plays. A frame that owes more forgets the rest.
@@ -39,12 +41,28 @@ pub struct Named {
   pub size: f64,
 }
 
+/// What a frame of the play shows over the map, each part over the one before it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Shown {
+  /// The characters of the world and of the bar of the life of the player, in the order that they
+  /// cover each other.
+  pub sprites: Vec<Drawn>,
+  /// The name of each fighter that the server named.
+  pub names: Vec<Named>,
+  /// The pointer of the game, while the pointer of the window stands over the play.
+  pub pointer: Option<Drawn>,
+}
+
 /// A player on the server, its intents, and the view that follows the camera on its fighter.
 pub struct Play<T> {
   session: Session<T>,
   intents: Intents,
   view: View,
-  pointer: [f64; 2],
+  /// The last pixel of the window under its pointer.
+  pixel: [f64; 2],
+  /// Says whether the pointer of the window stands over the play.
+  over: bool,
+  pointer: Pointer,
   camera: [f64; 2],
   owed: f64,
   last: Option<f64>,
@@ -59,7 +77,9 @@ impl<T: Transport> Play<T> {
       session: Session::new(transport),
       intents,
       view: View::new(&FIRST, size),
-      pointer: [0.0; 2],
+      pixel: [0.0; 2],
+      over: false,
+      pointer: Pointer::new(),
       camera: [0.0, 700.0],
       owed: 0.0,
       last: None,
@@ -103,7 +123,7 @@ impl<T: Transport> Play<T> {
   }
 
   /// The name of each fighter that the server named, above its figure.
-  pub fn names(&self) -> Vec<Named> {
+  fn names(&self) -> Vec<Named> {
     let Some(scene) = self.session.scene() else { return Vec::new() };
     let matrix = self.view.matrix();
     let named =
@@ -170,13 +190,23 @@ impl<T: Transport> Play<T> {
   }
 
   /// Moves the pointer to the pixel `at` of the window: at each step, the fighter aims at the point
-  /// of the map under it.
+  /// of the map under it, and the pointer of the game shows there.
   pub fn point(&mut self, at: [f64; 2]) {
-    self.pointer = at;
+    self.pixel = at;
+    self.over = true;
   }
 
-  /// Holds or lets go the button of the shots.
+  /// Hides the pointer of the game, since the pointer of the window left it.
+  pub fn leave_window(&mut self) {
+    self.over = false;
+  }
+
+  /// Holds or lets go the button of the shots. The pointer of the game shows its first frame at
+  /// once when the button that the fighter held is let go.
   pub fn button(&mut self, pressed: bool) {
+    if !pressed && self.session.me().is_some_and(|fighter| fighter.pressed) {
+      self.pointer.release();
+    }
     self.intents.button = pressed;
   }
 
@@ -188,10 +218,11 @@ impl<T: Transport> Play<T> {
   }
 
   /// Hears what the server sent, plays the steps that the time owes at `now` seconds since the last
-  /// frame, at most 5, and gives the characters of the fighters, of their life, of their shots, of
-  /// their effects and of the drops, in the order that they cover each other. With no server, it
-  /// gives none.
-  pub fn frame(&mut self, now: f64) -> Vec<Drawn> {
+  /// frame, at most 5, and gives what the frame shows: the characters of the fighters, of their
+  /// shots, of their effects, of the drops and of the bar of the life of the player, in the order
+  /// that they cover each other, the names of the fighters, and the pointer of the game. With no
+  /// server, it gives the pointer alone.
+  pub fn frame(&mut self, now: f64) -> Shown {
     self.session.hear(self.intents.role);
     if let Some(last) = self.last {
       self.owed += (now - last) * f64::from(FPS);
@@ -207,16 +238,28 @@ impl<T: Transport> Play<T> {
     }
     self.last = Some(now);
     self.view.follow(self.camera);
-    self.sprites(now % 1000.0)
+    let screen = self.view.size().map(f64::from);
+    let pointer = if self.over {
+      self.pointer.drawn(self.pixel, hud::scale(self.view.size()), screen)
+    } else {
+      None
+    };
+    Shown { sprites: self.sprites(now % 1000.0), names: self.names(), pointer }
   }
 
-  /// Plays one step, in which the fighter aims at the point of the map under the pointer, and then
-  /// moves the camera a quarter of the way to the fighter.
+  /// Plays one step, in which the fighter aims at the point of the map under the pointer, the
+  /// pointer of the game plays the step of the fighter, and the camera moves a quarter of the way
+  /// to the fighter.
   fn step(&mut self) {
     let scale = self.view.scale();
-    self.intents.aim = [0, 1].map(|axis| self.camera[axis] + self.pointer[axis] / scale);
+    self.intents.aim = [0, 1].map(|axis| self.camera[axis] + self.pixel[axis] / scale);
+    let energy = self.session.me().map(|fighter| fighter.energy);
     self.session.step(self.intents);
     let Some(fighter) = self.session.me() else { return };
+    self.pointer.choose(fighter.slot, fighter.role);
+    let charging = fighter.pressed && fighter.charge > 0;
+    let charge = charging.then(|| u16::try_from(fighter.charge).unwrap_or(u16::MAX));
+    self.pointer.step(charge, energy.unwrap_or(fighter.energy));
     let [width, height] = self.view.shown();
     let target = framed(fighter.x - width / 2.0, width, f64::from(FIRST.width));
     self.camera[0] += (target - self.camera[0]) * 0.25;
@@ -248,10 +291,6 @@ impl<T: Transport> Play<T> {
       let feet = mul(matrix, [1.0, 0.0, 0.0, 1.0, fighter.x + FEET[0], fighter.y + FEET[1]]);
       drawn.extend(figure(fighter.figure(), feet, screen, time));
     }
-    for fighter in scene.fighters.values() {
-      let feet = [fighter.x, fighter.y];
-      drawn.extend(life(fighter.life, fighter.most(), feet, matrix, screen));
-    }
     for shot in scene.state.shots() {
       drawn.extend(effect(shot.effect(), &shot.clip, matrix, screen, time));
     }
@@ -262,6 +301,10 @@ impl<T: Transport> Play<T> {
     for drop in live.filter(|drop| near(drop.clip.x, drop.clip.y)) {
       drawn.extend(effect(drop.effect, &drop.clip, matrix, screen, time));
     }
+    let mine = scene.fighters.get(&scene.me);
+    drawn.extend(
+      mine.and_then(|mine| health(mine.life, mine.most(), [mine.x, mine.y], matrix, screen)),
+    );
     drawn
   }
 }

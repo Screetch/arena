@@ -79,6 +79,9 @@ struct Open {
   stage: Stage<Socket>,
   /// Says whether the keys of the keyboard are held with no modifier.
   plain: bool,
+  /// Says whether the window shows the pointer of the system, which the pointer of the game
+  /// replaces over the play.
+  system_pointer: bool,
   title: String,
   clock: Clock,
 }
@@ -201,6 +204,7 @@ impl ApplicationHandler<Opened> for Client {
         open.stage.key(&event.logical_key, pressed, open.plain);
       }
       WindowEvent::CursorMoved { position, .. } => open.stage.point([position.x, position.y]),
+      WindowEvent::CursorLeft { .. } => open.stage.leave_window(),
       WindowEvent::MouseInput { state, button: MouseButton::Left, .. } => {
         open.stage.button(state == ElementState::Pressed);
       }
@@ -324,9 +328,21 @@ impl Open {
     let screen =
       Screen::new(Painter::new(device.clone(), queue.clone(), config.format, font), FIRST);
     let stage = Stage::new([config.width, config.height], link, name.as_deref());
-    let (title, plain, clock) = (String::new(), true, Clock::new());
+    let (title, plain, system_pointer, clock) = (String::new(), true, true, Clock::new());
     window.focus_window();
-    Ok(Self { window, surface, device, queue, config, screen, stage, plain, title, clock })
+    Ok(Self {
+      window,
+      surface,
+      device,
+      queue,
+      config,
+      screen,
+      stage,
+      plain,
+      system_pointer,
+      title,
+      clock,
+    })
   }
 
   fn resize(&mut self, size: PhysicalSize<u32>) {
@@ -352,12 +368,16 @@ impl Open {
       }
     };
     let target = frame.texture.create_view(&wgpu::TextureViewDescriptor::default());
-    let sprites = self.stage.frame(self.clock.seconds());
-    if let Some(login) = self.stage.signing() {
+    let shown = self.stage.frame(self.clock.seconds());
+    let signing = self.stage.signing();
+    if signing.is_some() != self.system_pointer {
+      self.system_pointer = signing.is_some();
+      self.window.set_cursor_visible(self.system_pointer);
+    }
+    if let Some(login) = signing {
       self.screen.login(login, [self.config.width, self.config.height], &target);
     } else {
-      let play = self.stage.play();
-      self.screen.draw(play.view(), &sprites, &play.names(), &target);
+      self.screen.draw(self.stage.play().view(), &shown, &target);
     }
     self.window.pre_present_notify();
     self.queue.present(frame);

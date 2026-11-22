@@ -8,9 +8,10 @@ use arena_sim::moves::{Burst, Fighter, Id, Intents, Key as Move, START, Spray};
 use winit::keyboard::{Key, NamedKey};
 
 use super::Play;
+use crate::hud::{HEALTH_LOOK, health};
 use crate::online::fake::{End, Faults, Net, Script};
 use crate::online::{Heard, Transport};
-use crate::sprites::{FIGURE, LIFE};
+use crate::sprites::FIGURE;
 
 type Shared<T> = Rc<RefCell<T>>;
 
@@ -234,7 +235,7 @@ fn a_frame_measures_the_stuck_shots_the_stains_the_figure_the_shots_the_effects_
   play_steps(&mut play, &net, 40);
   play.key(&named(NamedKey::Space), true);
   play_steps(&mut play, &net, 6);
-  let drawn = play.frame(play.last.unwrap_or(0.0) + 0.025);
+  let drawn = play.frame(play.last.unwrap_or(0.0) + 0.025).sprites;
   let figure = drawn.iter().position(|drawn| drawn.look == FIGURE).expect("the figure shows");
   let scene = play.session.scene().expect("the scene");
   let counts =
@@ -245,9 +246,10 @@ fn a_frame_measures_the_stuck_shots_the_stains_the_figure_the_shots_the_effects_
 }
 
 /// A fighter of the server strikes the fighter of the player with lightnings: the frame shows the
-/// life of the server for each fighter, the life of the player too, with a bar over each head.
+/// life of the server for each fighter, the life of the player too, and the bar of that life over
+/// the fighter of the player alone.
 #[test]
-fn each_fighter_shows_the_life_that_the_server_gives_it() {
+fn each_fighter_shows_the_life_that_the_server_gives_it_and_the_player_his_own_bar() {
   const OTHER: Id = Id(9);
   let (mut play, net) = joined([1600, 1000]);
   assert!(net.borrow_mut().world().add(OTHER, 3));
@@ -255,7 +257,7 @@ fn each_fighter_shows_the_life_that_the_server_gives_it() {
   let firing = Intents { keys: [false; 5], aim, button: true, slot: 2, role: 3 };
   assert!(net.borrow_mut().world().intend(OTHER, firing));
   play_steps(&mut play, &net, 40);
-  let drawn = play.frame(play.last.unwrap_or(0.0) + 0.025);
+  let shown = play.frame(play.last.unwrap_or(0.0) + 0.025);
   let scene = play.session.scene().expect("the scene");
   let lives = |fighters: &BTreeMap<Id, Fighter>| {
     fighters.iter().map(|(&id, fighter)| (id, fighter.life)).collect::<Vec<_>>()
@@ -263,9 +265,40 @@ fn each_fighter_shows_the_life_that_the_server_gives_it() {
   assert_eq!(lives(&scene.fighters), lives(scene.state.fighters()));
   assert_eq!(lives(&scene.fighters), [(Id(1), 20), (OTHER, 100)]);
   assert_eq!(fighter(&play).life, 10, "the prediction runs ahead of the shown step");
-  assert_eq!(drawn.iter().filter(|drawn| drawn.look == LIFE).count(), 2);
-  let names = play.names();
+  let mine = &scene.fighters[&Id(1)];
+  let bar =
+    health(mine.life, mine.most(), [mine.x, mine.y], play.view().matrix(), [1600.0, 1000.0]);
+  let bars: Vec<_> = shown.sprites.iter().filter(|drawn| drawn.look == HEALTH_LOOK).collect();
+  assert_eq!(bars, [bar.as_ref().expect("the bar of the player shows")]);
+  let names = &shown.names;
   assert_eq!(names.iter().map(|named| named.name.as_str()).collect::<Vec<_>>(), ["Player"]);
+}
+
+/// The pointer of the game shows at the pointer of the window while it stands over the play. A held
+/// bow charges it, a release shows its first frame again at once, and the wheel shows for 20 steps
+/// after each change of the weapon.
+#[test]
+fn the_pointer_of_the_game_follows_the_window_with_its_charge_and_its_wheel() {
+  let (mut play, net) = joined([1600, 1000]);
+  let now = |play: &Play<End>| play.last.unwrap_or(0.0);
+  assert_eq!(play.frame(now(&play)).pointer, None);
+  play.point([800.0, 500.0]);
+  play_steps(&mut play, &net, 30);
+  let rest = play.frame(now(&play)).pointer.expect("the pointer shows over the play");
+  assert_eq!((rest.patch.x0, rest.patch.y0), (723.0, 424.0));
+  play.button(true);
+  play_steps(&mut play, &net, 10);
+  assert_ne!(play.frame(now(&play)).pointer.as_ref(), Some(&rest), "the bow charges");
+  play.button(false);
+  assert_eq!(play.frame(now(&play)).pointer.as_ref(), Some(&rest), "a release ends the charge");
+  play_steps(&mut play, &net, 60);
+  assert!(play.key(&letter("2"), true));
+  play_steps(&mut play, &net, 19);
+  assert_ne!(play.frame(now(&play)).pointer.as_ref(), Some(&rest), "the wheel shows");
+  play_steps(&mut play, &net, 1);
+  assert_eq!(play.frame(now(&play)).pointer.as_ref(), Some(&rest), "the wheel hides");
+  play.leave_window();
+  assert_eq!(play.frame(now(&play)).pointer, None);
 }
 
 #[test]
@@ -291,7 +324,7 @@ fn two_clients_that_get_the_same_messages_show_the_same_cells() {
     let drawn = one.frame(now);
     script.borrow_mut().heard.extend(heard.borrow_mut().drain(..));
     assert_eq!(two.frame(now), drawn, "step {step}");
-    figures = figures.max(drawn.iter().filter(|drawn| drawn.look == FIGURE).count());
+    figures = figures.max(drawn.sprites.iter().filter(|drawn| drawn.look == FIGURE).count());
     effects += one.session.scene().map_or(0, |scene| scene.show.effects().len());
     net.borrow_mut().step();
   }

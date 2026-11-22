@@ -136,6 +136,8 @@ pub(crate) struct Session<T> {
 
 /// What a frame draws of the world of the server.
 pub(crate) struct Scene<'a> {
+  /// The fighter of the player.
+  pub(crate) me: Id,
   /// Each fighter, in the order of the ids: the fighter of the player as the client predicts it,
   /// with its life at the shown step of the server, from the first shown step that holds it, and
   /// each other between two states.
@@ -243,7 +245,7 @@ impl<T: Transport> Session<T> {
     });
     fighters.extend(mine);
     let (state, show, names) = (seen.timeline.state(), seen.timeline.show(), &seen.names);
-    Some(Scene { fighters, state, show, names })
+    Some(Scene { me: joined.me, fighters, state, show, names })
   }
 
   fn read(&mut self, bytes: &[u8]) {

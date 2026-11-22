@@ -25,6 +25,8 @@ pub enum Book {
   Figure,
   /// The shots, the specials of the roles, the impacts and the drops.
   Effects,
+  /// The interface of the player: the bar of the life of his fighter and the pointer of the game.
+  Hud,
 }
 
 /// A frame of a timeline.
@@ -252,12 +254,15 @@ static FIGURE_SPRITES: LazyLock<HashMap<u16, Sprite>> =
   LazyLock::new(|| sprites(include_str!("../data/figure.txt")));
 static EFFECT_SPRITES: LazyLock<HashMap<u16, Sprite>> =
   LazyLock::new(|| sprites(include_str!("../data/effects.txt")));
+static HUD_SPRITES: LazyLock<HashMap<u16, Sprite>> =
+  LazyLock::new(|| sprites(include_str!("../data/hud.txt")));
 
 impl Book {
   fn sprite(self, id: u16) -> Option<&'static Sprite> {
     let sprites: &'static HashMap<u16, Sprite> = match self {
       Self::Figure => &FIGURE_SPRITES,
       Self::Effects => &EFFECT_SPRITES,
+      Self::Hud => &HUD_SPRITES,
     };
     sprites.get(&id)
   }
@@ -896,6 +901,17 @@ mod tests {
     let mut expected: Vec<u16> = (3..=10).collect();
     expected.extend([1; 12]);
     assert_eq!(played(&mut figure, 20, frame), expected);
+  }
+
+  #[test]
+  fn the_book_of_the_interface_holds_the_pointer_and_the_bar_of_life() {
+    let pointer = Clip::new(Book::Hud, 593);
+    let parts: Vec<_> =
+      pointer.parts().iter().map(|part| (part.place.name.as_deref(), part.clip.id())).collect();
+    assert_eq!(parts, [(None, 555), (Some("energy"), 576), (Some("wheel"), 590)]);
+    assert_eq!((pointer.frame(), pointer.frames(), pointer.playing()), (1, 35, false));
+    let bar = Clip::new(Book::Hud, 118);
+    assert_eq!(bar.named("bar").map(Clip::id), Some(116));
   }
 
   #[test]

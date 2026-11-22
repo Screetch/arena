@@ -39,7 +39,7 @@ fn hellos(script: &Script) -> Vec<String> {
 }
 
 #[test]
-fn a_name_sent_with_enter_joins_and_the_play_shows_once_the_server_gives_that_name() {
+fn a_name_sent_with_enter_joins_and_the_play_shows_with_its_pointer_once_the_server_gives_it() {
   let net = Net::new(Faults::default());
   let mut stage = Stage::new([1600, 1000], Net::end(&net), None);
   assert!(stage.signing().is_some() && !stage.play().open());
@@ -50,22 +50,26 @@ fn a_name_sent_with_enter_joins_and_the_play_shows_once_the_server_gives_that_na
   assert!(!stage.play().open());
   stage.key(&enter(), true, true);
   assert!(stage.play().open() && stage.signing().is_some());
-  for step in 0..4 {
-    stage.frame(f64::from(step) / 40.0);
+  let mut shown = stage.frame(0.0);
+  for step in 1..4 {
     net.borrow_mut().step();
+    shown = stage.frame(f64::from(step) / 40.0);
   }
   assert!(stage.signing().is_none());
   assert_eq!(
     (stage.play().title().as_str(), stage.play().name()),
     ("arena: connected", Some("Hello"))
   );
-  let names = stage.play().names();
   assert_eq!(
-    names.iter().map(|named| (named.name.as_str(), named.size)).collect::<Vec<_>>(),
+    shown.names.iter().map(|named| (named.name.as_str(), named.size)).collect::<Vec<_>>(),
     [("Hello", 12.0)]
   );
   stage.key(&letter("+"), true, true);
   assert!((stage.play().view().scale() - 2f64.powf(0.25)).abs() < 1e-12);
+  stage.point([400.0, 300.0]);
+  assert!(stage.frame(0.1).pointer.is_some());
+  stage.leave_window();
+  assert_eq!(stage.frame(0.1).pointer, None);
 }
 
 #[test]
