@@ -3,6 +3,28 @@
 Each release of arena is listed here, the newest first. release-please writes the entry of each release from the
 titles of the pull requests that it holds, as [the template of a pull request](.github/pull_request_template.md) says.
 
+## [0.4.0](https://github.com/Screetch/arena/compare/v0.3.0...v0.4.0) (2026-11-22)
+
+
+### ⚠ BREAKING CHANGES
+
+* **client:** Keep a long reason inside the sign-in box ([#42](https://github.com/Screetch/arena/issues/42))
+* **client:** Draw the life bar and the pointer of the game ([#40](https://github.com/Screetch/arena/issues/40))
+* **client:** Open on a sign-in screen and name each fighter ([#39](https://github.com/Screetch/arena/issues/39))
+* **sim:** Hurt the fighters that the shots touch ([#35](https://github.com/Screetch/arena/issues/35))
+
+### Features
+
+* **client:** Draw the life bar and the pointer of the game ([#40](https://github.com/Screetch/arena/issues/40)) ([4eb1314](https://github.com/Screetch/arena/commit/4eb131406036c4a2a9635d51ccd2077818846259))
+* **client:** Open on a sign-in screen and name each fighter ([#39](https://github.com/Screetch/arena/issues/39)) ([8da1624](https://github.com/Screetch/arena/commit/8da16247a69e9131fd381bb640b1cee7a64f4455))
+* **client:** Show the life of each fighter over its head ([#36](https://github.com/Screetch/arena/issues/36)) ([77ab105](https://github.com/Screetch/arena/commit/77ab105ec9b5e806269190bfd8bc270f0d34824c))
+* **sim:** Hurt the fighters that the shots touch ([#35](https://github.com/Screetch/arena/issues/35)) ([f37021c](https://github.com/Screetch/arena/commit/f37021c74b356e5a74d0859f7cc6f8cd2dd735fc))
+
+
+### Fixes
+
+* **client:** Keep a long reason inside the sign-in box ([#42](https://github.com/Screetch/arena/issues/42)) ([ee60419](https://github.com/Screetch/arena/commit/ee604192d66b4813fa434663b6b18f0fbda433ee))
+
 ## [0.3.0](https://github.com/Screetch/arena/compare/v0.2.0...v0.3.0) (2026-11-21)
 
 
