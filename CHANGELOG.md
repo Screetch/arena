@@ -3,6 +3,22 @@
 Each release of arena is listed here, the newest first. release-please writes the entry of each release from the
 titles of the pull requests that it holds, as [the template of a pull request](.github/pull_request_template.md) says.
 
+## [0.3.0](https://github.com/Screetch/arena/compare/v0.2.0...v0.3.0) (2026-11-21)
+
+
+### ⚠ BREAKING CHANGES
+
+* **client:** Play the native client on the server ([#31](https://github.com/Screetch/arena/issues/31))
+* **sim:** Run many fighters in one world from their intents ([#27](https://github.com/Screetch/arena/issues/27))
+
+### Features
+
+* **client:** Play the native client on the server ([#31](https://github.com/Screetch/arena/issues/31)) ([e44f582](https://github.com/Screetch/arena/commit/e44f5822776d6e34cee73e8b11fc385265f2e847))
+* **client:** Play the web client on the server ([#32](https://github.com/Screetch/arena/issues/32)) ([b7bb3a8](https://github.com/Screetch/arena/commit/b7bb3a8570155629e93c1566c8b57e0c5500c859))
+* **protocol:** Add the messages between a client and the server ([#29](https://github.com/Screetch/arena/issues/29)) ([283ff4b](https://github.com/Screetch/arena/commit/283ff4b52861f2539ed581fb0d3fd9652de69c9c))
+* **server:** Run one game for all the players that connect ([#30](https://github.com/Screetch/arena/issues/30)) ([4309366](https://github.com/Screetch/arena/commit/430936628b49697326172f679e329a5b11821912))
+* **sim:** Run many fighters in one world from their intents ([#27](https://github.com/Screetch/arena/issues/27)) ([184c518](https://github.com/Screetch/arena/commit/184c518449e84c36dbd4a99858f38e6600a70c13))
+
 ## [0.2.0](https://github.com/Screetch/arena/compare/v0.1.0...v0.2.0) (2026-11-20)
 
 
