@@ -1,6 +1,6 @@
 use winit::keyboard::{Key, NamedKey};
 
-use super::{Fault, Login, Sent, placed};
+use super::{Fault, Login, Sent, placed, wrap};
 use crate::font::Family;
 use crate::picture::{Line, Mark};
 
@@ -62,10 +62,10 @@ fn typed(login: &mut Login, text: &str) {
 fn the_box_draws_the_marks_of_each_fault_at_their_places_sizes_and_colours() {
   let mut login = Login::default();
   assert_eq!(login.marks(width), shown("", Some(19.85), UP, None));
-  assert_eq!(login.height(), 122.9);
+  assert_eq!(login.height(width), 122.9);
   assert_eq!(login.key(&Key::Named(NamedKey::Enter), true), None);
   assert_eq!(login.marks(width), shown("", Some(19.85), UP, Some("Type a name first.")));
-  assert_eq!(login.height(), 144.9);
+  assert_eq!(login.height(width), 144.9);
   typed(&mut login, "Hello");
   assert_eq!(login.marks(width), shown("Hello", Some(54.85), UP, None));
   typed(&mut login, "_");
@@ -163,4 +163,48 @@ fn a_name_that_the_server_changed_shows_as_a_fault_until_enter_accepts_it_or_a_k
   assert_eq!(login.key(&Key::Named(NamedKey::Enter), true), Some(Sent::Join("Hello2".to_owned())));
   login.show(Fault::Server("The server is gone.".to_owned()));
   assert_eq!(login.marks(width), shown("Hello2", Some(61.85), UP, Some("The server is gone.")));
+}
+
+fn red(text: &str, y: f64) -> Mark {
+  line(text, [15.0, y], 12.0, [0xff, 0x6b, 0x6b], false)
+}
+
+#[test]
+#[expect(clippy::float_cmp, reason = "the box adds exact sums of its sizes")]
+fn a_long_reason_wraps_at_its_spaces_and_the_box_grows_by_a_line_for_each_line() {
+  let mut login = Login::new("Hello");
+  let why = "The server refused the player because the game holds too many fighters at this time, \
+    try again later.";
+  login.show(Fault::Server(why.to_owned()));
+  let marks = login.marks(width);
+  let back = Mark::Round { rect: [0.0, 112.9, 288.0, 74.0], radius: 4.5, colour: [0x22; 3] };
+  assert_eq!(marks[1], back);
+  let lines = [
+    red("The server refused the player", 124.9),
+    red("because the game holds too many", 138.9),
+    red("fighters at this time, try again", 152.9),
+    red("later.", 166.9),
+  ];
+  assert_eq!(marks[marks.len() - 4..], lines);
+  assert_eq!(login.height(width), 186.9);
+}
+
+#[test]
+#[expect(clippy::float_cmp, reason = "the box adds exact sums of its sizes")]
+fn a_word_wider_than_a_line_breaks_between_its_characters() {
+  let mut login = Login::new("Hello");
+  login.show(Fault::Server(format!("ab {}", "x".repeat(40))));
+  let marks = login.marks(width);
+  let lines = [red("ab", 124.9), red(&"x".repeat(36), 138.9), red("xxxx", 152.9)];
+  assert_eq!(marks[marks.len() - 3..], lines);
+  assert_eq!(login.height(width), 112.9 + 60.0);
+}
+
+#[test]
+fn a_message_wraps_to_its_lines_and_an_empty_one_makes_one_empty_line() {
+  let fits = |line: &str| line.chars().count() <= 5;
+  assert_eq!(wrap("", fits), [""]);
+  assert_eq!(wrap("  ab   cd\nef ", fits), ["ab cd", "ef"]);
+  assert_eq!(wrap("abcdefghijk l", fits), ["abcde", "fghij", "k l"]);
+  assert_eq!(wrap("ab", |_: &str| false), ["a", "b"]);
 }

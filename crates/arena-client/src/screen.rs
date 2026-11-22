@@ -87,9 +87,10 @@ impl<G: Glyphs + Writing> Screen<G> {
   pub fn login(&mut self, login: &Login, size: [u32; 2], target: &wgpu::TextureView) {
     let (scale, corner) = placed(size);
     let font = self.painter.font();
-    let marks = login.marks(|text, family, em| font.width(text, family, em * scale) / scale);
+    let width = |text: &str, family, em| font.width(text, family, em * scale) / scale;
+    let marks = login.marks(width);
     let left = corner.map(f64::floor);
-    let extent = [SIZE[0], login.height()].map(|side| whole((side * scale).ceil()) + 1);
+    let extent = [SIZE[0], login.height(width)].map(|side| whole((side * scale).ceil()) + 1);
     let mut picture = Picture::new(extent, scale, [corner[0] - left[0], corner[1] - left[1]]);
     picture.marks(&marks, font);
     let tile = self.painter.picture(&picture);
