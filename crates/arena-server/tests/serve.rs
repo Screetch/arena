@@ -17,11 +17,11 @@ use std::process::Command;
 use std::time::Duration;
 
 use arena_protocol::{
-  Answer, Client, Hello, Refusal, Server, Shared, State, Steps, VERSION, Welcome,
+  Answer, Client, Hello, REPEATS, Refusal, Server, Shared, State, Steps, VERSION, Welcome,
 };
 use arena_server::{Error, run, serve};
 use arena_sim::map::FIRST;
-use arena_sim::moves::{Fighter, Id, Intents, Key, START, World};
+use arena_sim::moves::{Fighter, Id, Impact, Intents, Key, START, Spray, Start, World};
 use futures_util::{SinkExt, StreamExt};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -158,6 +158,27 @@ async fn one_moves_and_the_other_sees_the_same_states() {
   .await;
   assert!(same > 0);
   assert!(fighters(&after.shared)[&mover].x > START[0]);
+}
+
+/// One fires lightnings at the other, which stands where it stands: both see the same life of the
+/// target and the same start of the hit, its spark and its drop of fire.
+#[tokio::test]
+async fn one_fires_at_the_other_and_both_see_the_same_hit() {
+  let address = started().await;
+  let (mut one, mut two) = (connected(address).await, connected(address).await);
+  let shooter = joined(&mut one, 3).await;
+  let target = joined(&mut two, 1).await;
+  let aim = [START[0] + 100.0, START[1] - 60.0];
+  let firing = Intents { keys: [false; 5], aim, button: true, slot: 2, role: 3 };
+  send(&mut one, &Client::Intents(Steps { sequence: 1, intents: [firing; REPEATS] })).await;
+  let hurt = |state: &State| fighters(&state.shared).get(&target).is_some_and(|it| it.life < 100);
+  let (first, second) = tokio::join!(until(&mut one, hurt), until(&mut two, hurt));
+  assert_eq!(first.shared, second.shared);
+  assert_eq!(fighters(&first.shared)[&target].life, 90);
+  let started = || first.shared.starts.iter().flatten();
+  let spark = |start: &&Start| matches!(start, Start::Effect(cue) if cue.impact == Some(Impact::Spark) && cue.by == shooter);
+  let embers = |start: &&Start| matches!(start, Start::Burst { burst, .. } if (burst.spray, burst.count) == (Spray::Embers, 1));
+  assert_eq!((started().filter(spark).count(), started().filter(embers).count()), (1, 1));
 }
 
 #[tokio::test]
