@@ -73,6 +73,9 @@ pub struct Shown {
   pub sprites: Vec<Drawn>,
   /// The name of each fighter that the server named.
   pub names: Vec<Named>,
+  /// The opacity of the red veil over the whole view, from 0 to 1, which a hit that wounds the
+  /// fighter of the player shows. It covers the names and lies under the messages.
+  pub veil: f64,
   /// The messages of the game, the oldest at the top.
   pub messages: Vec<Message>,
   /// The pointer of the game, while the pointer of the window stands over the play.
@@ -263,8 +266,9 @@ impl<T: Transport> Play<T> {
   /// Hears what the server sent, plays the steps that the time owes at `now` seconds since the last
   /// frame, at most 5, and gives what the frame shows: the characters of the packs, of the
   /// fighters, of their shots, of their effects, of the drops and of the bar of the life of the
-  /// player, in the order that they cover each other, the names of the fighters, the messages
-  /// of the game, and the pointer of the game. With no server, it gives the pointer alone.
+  /// player, in the order that they cover each other, the names of the fighters, the veil of the
+  /// hits that wound the fighter, the messages of the game, and the pointer of the game. With no
+  /// server, it gives the pointer alone.
   pub fn frame(&mut self, now: f64) -> Shown {
     self.session.hear(self.intents.role);
     if let Some(last) = self.last {
@@ -288,7 +292,8 @@ impl<T: Transport> Play<T> {
       None
     };
     let (sprites, names, messages) = (self.sprites(now % 1000.0), self.names(), self.messages());
-    Shown { sprites, names, messages, pointer }
+    let veil = self.session.scene().map_or(0.0, |scene| scene.veil);
+    Shown { sprites, names, veil, messages, pointer }
   }
 
   /// Plays one step, in which the fighter aims at the point of the map under the pointer, the

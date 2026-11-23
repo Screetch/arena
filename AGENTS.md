@@ -11,7 +11,9 @@ yet; and
 `crates/arena-client`, the client, which plays a fighter on that server under the name with which its player signs in,
 with the keys and the mouse, and draws the world of the server as characters, with the name of each fighter over its
 figure, the bar of the life of the player over his own fighter, a message with the name of each fighter that takes a
-pack of death, and a pointer of the game in place of the pointer of the system. Claude Code reads this file through `CLAUDE.md`, which holds only `@AGENTS.md`.
+pack of death, a red veil over the whole view that fades in a quarter of a second each time a shot wounds his own
+fighter, and a pointer of the game in place of the pointer of the system. Claude Code reads this file through
+`CLAUDE.md`, which holds only `@AGENTS.md`.
 
 The shape of the game is fixed, and each crate serves it:
 

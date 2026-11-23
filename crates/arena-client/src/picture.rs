@@ -7,7 +7,7 @@ use std::ops::Range;
 use crate::font::{Family, Writing, Written};
 
 /// The points of a pixel on each side, which measure its cover.
-const POINTS: u32 = 4;
+pub(crate) const POINTS: u32 = 4;
 
 /// A mark that draws a part of a screen, in the units of its picture.
 #[derive(Clone, Debug, PartialEq)]
@@ -83,6 +83,16 @@ impl Picture {
         Mark::Frame { rect, width, colour } => self.frame(*rect, *width, *colour),
         Mark::Text(line) => self.line(line, writing),
       }
+    }
+  }
+
+  /// Draws over each pixel the colour that `colour` gives for it, with its red, green, blue and
+  /// opacity premultiplied, from 0 to 1.
+  pub fn shade(&mut self, colour: impl Fn([u32; 2]) -> [f64; 4]) {
+    let width = self.size[0];
+    for (index, pixel) in (0_u32..).zip(&mut self.pixels) {
+      let source = colour([index % width, index / width]);
+      *pixel = [0, 1, 2, 3].map(|at| source[at] + pixel[at] * (1.0 - source[3]));
     }
   }
 

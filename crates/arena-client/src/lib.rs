@@ -19,4 +19,5 @@ pub mod screen;
 mod shapes;
 pub mod sprites;
 pub mod stage;
+mod veil;
 pub mod view;

@@ -40,11 +40,22 @@ pub struct Painter<G> {
   screen_group: wgpu::BindGroup,
 }
 
-/// A patch of cells, drawn into a texture, with its colours premultiplied.
+/// A patch of cells, drawn into a texture, with its colours premultiplied, and the opacity at which
+/// a paint places it.
+#[derive(Clone)]
 pub struct Tile {
   view: wgpu::TextureView,
   size: [u32; 2],
   group: wgpu::BindGroup,
+  opacity: f32,
+}
+
+/// The place of a tile on a target, as the shader of the places reads it.
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct Spot {
+  origin: [i32; 2],
+  opacity: f32,
 }
 
 /// A patch of cells to draw: its cells in a row and its rows, the size of a cell in pixels, and a
@@ -174,8 +185,8 @@ impl<G: Glyphs> Painter<G> {
     &self.glyphs
   }
 
-  /// Fills the target of `size` pixels with `back`, and places each tile with its top left corner
-  /// at its origin, in pixels of the target.
+  /// Fills the target of `size` pixels with `back`, and places each tile at its opacity with its
+  /// top left corner at its origin, in pixels of the target.
   pub fn paint(
     &self,
     target: &wgpu::TextureView,
@@ -196,15 +207,16 @@ impl<G: Glyphs> Painter<G> {
         ..wgpu::RenderPassDescriptor::default()
       });
       if !tiles.is_empty() {
-        let origins: Vec<[i32; 2]> = tiles.iter().map(|&(_, origin)| origin).collect();
-        let origins = self.device.create_buffer_init(&BufferInitDescriptor {
-          label: Some("origins"),
-          contents: bytemuck::cast_slice(&origins),
+        let spots: Vec<Spot> =
+          tiles.iter().map(|&(tile, origin)| Spot { origin, opacity: tile.opacity }).collect();
+        let spots = self.device.create_buffer_init(&BufferInitDescriptor {
+          label: Some("spots"),
+          contents: bytemuck::cast_slice(&spots),
           usage: wgpu::BufferUsages::VERTEX,
         });
         pass.set_pipeline(&self.show);
         pass.set_bind_group(0, &self.screen_group, &[]);
-        pass.set_vertex_buffer(0, origins.slice(..));
+        pass.set_vertex_buffer(0, spots.slice(..));
         for (&(tile, _), index) in tiles.iter().zip(0u32..) {
           pass.set_bind_group(1, &tile.group, &[]);
           pass.draw(0..4, index..index + 1);
@@ -237,7 +249,7 @@ impl<G: Glyphs> Painter<G> {
         resource: wgpu::BindingResource::TextureView(&view),
       }],
     });
-    Tile { view, size, group }
+    Tile { view, size, group, opacity: 1.0 }
   }
 
   /// Draws on `target` the cover of `source` blurred along `step` by a Gaussian of `sigma`
@@ -282,6 +294,14 @@ impl<G: Glyphs> Painter<G> {
   }
 }
 
+impl Tile {
+  /// The same tile at the opacity `opacity`, from 0 to 1.
+  #[must_use]
+  pub fn faded(&self, opacity: f64) -> Self {
+    Self { opacity: single(opacity), ..self.clone() }
+  }
+}
+
 impl Mark {
   fn of(glyph: &Glyph) -> Self {
     let [r, g, b] = glyph.ink;
@@ -306,9 +326,9 @@ const MARKS: wgpu::VertexBufferLayout<'static> = wgpu::VertexBufferLayout {
 };
 
 const SPOTS: wgpu::VertexBufferLayout<'static> = wgpu::VertexBufferLayout {
-  array_stride: size_of::<[i32; 2]>() as u64,
+  array_stride: size_of::<Spot>() as u64,
   step_mode: wgpu::VertexStepMode::Instance,
-  attributes: &wgpu::vertex_attr_array![0 => Sint32x2],
+  attributes: &wgpu::vertex_attr_array![0 => Sint32x2, 1 => Float32],
 };
 
 fn pipeline(

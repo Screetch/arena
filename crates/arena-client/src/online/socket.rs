@@ -147,7 +147,7 @@ mod tests {
   use arena_protocol::{Answer, Client, Hello, Refusal, Server, VERSION, Welcome};
   use arena_server::serve;
   use arena_sim::map::FIRST;
-  use arena_sim::moves::{Id, Intents, Key, PackKind, Placing, World};
+  use arena_sim::moves::{Id, Intents, Key, PackKind, Placing, START, World};
   use futures_util::{SinkExt, StreamExt};
   use tokio::net::TcpListener;
   use tokio::runtime::{Builder, Runtime};
@@ -410,5 +410,54 @@ mod tests {
       "WebSocket protocol error: Connection reset without closing handshake".to_owned(),
     );
     assert_eq!(until(&mut socket, closed), [Heard::Opened, Heard::Message(vec![1, 2, 3]), broke]);
+  }
+
+  /// The opacity of the veil that `session` shows.
+  fn veil(session: &Session<Socket>) -> f64 {
+    session.scene().map_or(0.0, |scene| scene.veil)
+  }
+
+  /// One player fires lightnings at the other, who stands still, until the veil of the target
+  /// shows, then stops for 40 steps: the veil of the target starts at its first frame, and the
+  /// shooter sees no veil. Each session sends a step of intents while fewer than 3 wait for the
+  /// server, as the frames of a window do.
+  #[test]
+  #[expect(
+    clippy::disallowed_methods,
+    reason = "the test polls the sessions as the frames of a window do, with a pause between two"
+  )]
+  #[expect(clippy::float_cmp, reason = "an opacity of the veil is a whole number of 256ths")]
+  fn a_hit_shows_the_veil_of_the_player_that_it_wounds_and_of_no_other() {
+    let (_server, url) = server(Placing::Spots);
+    let mut sessions = [Session::new(Socket::new(&url)), Session::new(Socket::new(&url))];
+    sessions[0].join("Shooter");
+    sessions[1].join("Target");
+    heeded(&mut sessions, |sessions| sessions.iter().all(|session| names(session).len() == 2));
+    let aim = [START[0] + 100.0, START[1] - 60.0];
+    let firing = Intents { keys: [false; 5], aim, button: true, slot: 2, role: 3 };
+    let still = Intents { button: false, slot: 1, role: 1, ..firing };
+    let end = Instant::now() + LIMIT;
+    let (mut first, mut after) = (None, 0);
+    while after < 40 {
+      assert!(Instant::now() < end, "the hit comes in time");
+      for session in &mut sessions {
+        session.hear(1);
+      }
+      if ready(&sessions[0]) {
+        sessions[0].step(if first.is_none() {
+          firing
+        } else {
+          Intents { button: false, ..firing }
+        });
+        after += u32::from(first.is_some());
+      }
+      if ready(&sessions[1]) {
+        sessions[1].step(still);
+        first = first.or(Some(veil(&sessions[1])).filter(|&opacity| opacity > 0.0));
+      }
+      assert_eq!(veil(&sessions[0]), 0.0, "the shooter sees no veil");
+      thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(first, Some(230.0 / 256.0));
   }
 }

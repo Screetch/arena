@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, VecDeque};
 
 use arena_protocol::Shared;
 use arena_sim::map::FIRST;
-use arena_sim::moves::{Fighter, Id, Seeded, Start, Take, World};
+use arena_sim::moves::{Fighter, Id, Seeded, Start, World};
 
 /// The steps by which the shown step stays behind the last state, at least: about 100 ms. Past
 /// twice as many, the shown step catches up at once.
@@ -54,8 +54,8 @@ impl Timeline {
 
   /// Moves the shown step at a step of the client: one step while it stays from [`DELAY`] to twice
   /// [`DELAY`] behind the last state, none nearer, and to [`DELAY`] behind at once farther. Gives
-  /// the takes of the packs that the steps that it showed played.
-  pub(super) fn advance(&mut self) -> Vec<Take> {
+  /// what the steps that it showed started, in their order.
+  pub(super) fn advance(&mut self) -> Vec<Start> {
     let behind = self.latest() - self.step;
     let steps = if behind < DELAY {
       0
@@ -64,21 +64,19 @@ impl Timeline {
     } else {
       behind - DELAY
     };
-    let mut takes = Vec::new();
+    let mut started = Vec::new();
     for _ in 0..steps {
       self.step += 1;
       self.show.frame();
       for start in self.starts.remove(&self.step).unwrap_or_default() {
-        if let Start::Take(take) = start {
-          takes.push(take);
-        }
         self.show.start(&start);
+        started.push(start);
       }
     }
     while self.states.get(1).is_some_and(|next| next.state().step() <= self.step) {
       self.states.pop_front();
     }
-    takes
+    started
   }
 
   /// Each fighter but `except` at the shown step: its place between the two states about the step,

@@ -5,7 +5,8 @@
 //! plays them at once on a copy of the last state of the server, so the player feels no delay on
 //! his own moves. It shows each other fighter between the last two states, about 100 ms in the
 //! past, and plays the effects, the drops and the takes of the packs that the server started. A
-//! doom that a fighter takes says so to the player for 160 steps. No code here waits for a
+//! doom that a fighter takes says so to the player for 160 steps, and a hit that wounds the fighter
+//! of the player shows the red veil. No code here waits for a
 //! message, reads a clock or starts a thread: the frames give the time, and the transport gives
 //! what came.
 
@@ -26,13 +27,15 @@ use arena_protocol::{
   Answer, Client, Error, Hello, REPEATS, Refusal, Server, State, Steps, VERSION, Welcome,
 };
 use arena_sim::map::FIRST;
-use arena_sim::moves::{Fighter, Id, Intents, PackKind, Seeded, Take, World};
+use arena_sim::moves::{Fighter, Id, Intents, PackKind, Seeded, Start, World};
 
 #[cfg(target_arch = "wasm32")]
 pub use page::Socket;
 #[cfg(not(target_arch = "wasm32"))]
 pub use socket::Socket;
 use timeline::Timeline;
+
+use crate::veil::Veil;
 
 /// The steps of intents that wait for the server at most: a second. Past them, the client drops the
 /// oldest, which the server no longer applies.
@@ -140,6 +143,8 @@ struct Seen {
   names: BTreeMap<Id, String>,
   /// The messages of the game that show, the oldest first.
   said: VecDeque<Said>,
+  /// The veil of the hits that wounded the fighter of the player.
+  veil: Veil,
 }
 
 /// The link of the client to the server, and what it shows of the world of the server.
@@ -166,6 +171,8 @@ pub(crate) struct Scene<'a> {
   pub(crate) names: &'a BTreeMap<Id, String>,
   /// The messages of the game that show, the oldest first.
   pub(crate) said: &'a VecDeque<Said>,
+  /// The opacity of the veil of the hits that wounded the fighter of the player, from 0 to 1.
+  pub(crate) veil: f64,
 }
 
 impl<T: Transport> Session<T> {
@@ -263,7 +270,8 @@ impl<T: Transport> Session<T> {
     });
     fighters.extend(mine);
     let (state, show, names) = (seen.timeline.state(), seen.timeline.show(), &seen.names);
-    Some(Scene { me: joined.me, fighters, state, show, names, said: &seen.said })
+    let (said, veil) = (&seen.said, seen.veil.opacity());
+    Some(Scene { me: joined.me, fighters, state, show, names, said, veil })
   }
 
   fn read(&mut self, bytes: &[u8]) {
@@ -316,8 +324,11 @@ impl Joined {
     if let Some(seen) = &mut self.seen {
       seen.predicted.intend(self.me, intents);
       seen.predicted.frame();
-      let takes = seen.timeline.advance();
-      seen.say(&takes);
+      let started = seen.timeline.advance();
+      seen.say(&started);
+      let me = Some(self.me);
+      let wounded = |start: &Start| matches!(start, Start::Effect(cue) if cue.wounded == me);
+      seen.veil.step(started.iter().any(wounded));
     }
   }
 
@@ -339,18 +350,22 @@ impl Joined {
       (seen.predicted, seen.names) = (predicted, names);
       seen.timeline.take(shared);
     } else {
-      let (timeline, said) = (Timeline::new(shared), VecDeque::new());
-      self.seen = Some(Seen { predicted, timeline, names, said });
+      let (timeline, said, veil) = (Timeline::new(shared), VecDeque::new(), Veil::default());
+      self.seen = Some(Seen { predicted, timeline, names, said, veil });
     }
   }
 }
 
 impl Seen {
-  /// Says "<name> may R.I.P" for each doom of `takes`, with the name of the fighter that took it,
-  /// then ages each message by a step. A fighter that left the last state has no name, and its
-  /// doom says nothing.
-  fn say(&mut self, takes: &[Take]) {
-    for take in takes.iter().filter(|take| take.pack.kind == PackKind::Doom) {
+  /// Says "<name> may R.I.P" for each doom that `started` takes, with the name of the fighter that
+  /// took it, then ages each message by a step. A fighter that left the last state has no name, and
+  /// its doom says nothing.
+  fn say(&mut self, started: &[Start]) {
+    let dooms = started.iter().filter_map(|start| match start {
+      Start::Take(take) if take.pack.kind == PackKind::Doom => Some(take),
+      _ => None,
+    });
+    for take in dooms {
       let Some(name) = self.names.get(&take.by) else { continue };
       self.said.push_back(Said { text: format!("{name} may R.I.P"), left: SAID });
       if self.said.len() > KEPT {
