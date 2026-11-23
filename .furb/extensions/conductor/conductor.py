@@ -41,7 +41,7 @@ Put each item in queue as a dict, in the order of the work, the hard work first:
 1. staff() hires the first item of queue whose after all merged, whose model has room, and whose files that must change ALONE no live worker and no open PR of the round holds, while fewer than cap() - 1 workers live, so one slot stays for a fixer: a worker lives while its chain said a fact in the last QUIET seconds, and one that said none is one notice with its open acts; cap() is at most MOST, and limits["room"][family] for each model family.
 2. The files of an item are its areas, which you write, and a test file holds no item. An item with no areas holds no file. A conflict on a file that need not change alone gets a fixer, by E3 of #1084. Each item that waits on a PR or a file is one line of the next notice, with its cause, once.
 3. A worker runs on a chain thread/key, at model_of(item), and an edit or a fix in a workspace {repo}-wN of its own, never one whose furb-holder names the chain of a live worker, and never one that holds work off a branch: a dirty tree, or a commit that no remote holds while its branch is the head of no merged PR. The round skips such a workspace and tells you once. Each round keep_disk() keeps KEEP GB of the disk free: it deletes the target of the idle workspace whose last worker was hired first, never of one that a live worker holds, and tells you once when it cannot. Its brief starts with the asks of the owner that its item carries. Its brief sends each build of the worker through script/build-slot.sh, which holds the slots of builds that all the workers of the machine share and caps the jobs of cargo: the tool holds that rule, and the round only briefs it. Its brief also tells the worker to show no log whole, and to filter each log with grep, head or tail, so the record stays small.
-4. A worker that ends gives its report whole in the next notice. A worker that ends with no PR is a decision, and its notice wakes you. As soon as a worker ends, tend() closes its chain: it cancels each open act of the chain and pauses it, so its model reads nothing more and the record stays small. Once no live worker of the round runs on that chain, tend() also closes the chain itself, once for each chain, since it holds no open work after its report. A fixer that forks that chain still reads its record.
+4. A worker that ends gives its report whole in the next notice. A worker that ends with no PR is a decision, and its notice wakes you. As soon as a worker ends, tend() closes its chain: it cancels each open act that the chain made and that this life knows, and pauses the chain, so its model reads nothing more and the record stays small. The record of a chain can list acts of other chains, as the acts of the setup of the root, and acts of a life before a checkpoint, so tend() cancels none of them, goes on past a cancel that refuses, and never pauses or closes the root or the chain of the coordinator. Once no live worker of the round runs on that chain, tend() also closes the chain itself, once for each chain, since it holds no open work after its report. A fixer that forks that chain still reads its record.
 5. A PR of the round is an open PR whose label w:key names an item that the round holds. A red or conflicting one counts as handled only while a worker that knows of its head acts: its live maker, which the round tells at once, once for each head and problem, to fix it before any other step, else a fixer that the round sent for that head, at most 2 for a head, then a notice. A fixer runs at the model of the fixer on a fork of the chain of the worker that made the PR, when the round holds that worker and that chain holds no prompt in the short form of the journal, which a checkpoint leaves and the prompt of a fork cannot read, else on a new chain, so it starts with what that worker read and did. A head that such a worker has not moved in UNMOVED seconds is one notice, with the worker and its last act. handler() holds that rule for the sweep.
 6. While the newest run of the gates on main failed, the round sends no order and no fixer for a red PR, and tells you once. A red PR whose failed checks all fail on main too gets no fixer either, and the round says so in one line.
 7. The round merges a green PR itself, and GitHub merges none: the round turns off the auto-merge of each PR that it tends, since GitHub would merge a head that stands on an old main. The ruleset of main requires the checks GATE and the title and no up-to-date branch, so the round holds that rule in its own merge. It merges a PR only when its head holds the current tip of its base and the newest run of its gates passed on that head: in one command it reads how far the head is behind its base, and merges with gh pr merge --squash --match-head-commit only at 0, else with gh stack merge for a layer of a stack. A green PR that is behind its base is not merged: the round updates its branch with gh pr update-branch, one PR for each sweep, only while no other PR of the round stands on the current tip with its gates still running, so the gates run again on the head and the next sweep reads them. Each merge changes main, so the PRs that wait are behind it, and each one meets the same rule in its turn. With no ruleset of main that requires the check GATE, the round merges no PR and tells you once. A draft, an open box of its checklist, or the label hold, hold:owner-review or owner-merge keeps a PR from the merge, and the label paused takes it out of the round.
@@ -281,7 +281,8 @@ def owner_of(pr: dict) -> str:
 
 
 def working_at(name: str) -> str:
-  return str(get(name)[3])
+  got = get(name)
+  return str(got[3]) if got else ""
 
 
 def maker_chain(pr: dict) -> str:
@@ -292,6 +293,11 @@ def maker_chain(pr: dict) -> str:
 
 def home() -> str:
   return scope(get(acting())[2])
+
+
+def safe_chain(where: str) -> bool:
+  got = get(where) if where else None
+  return got is not None and got[0] == "chain" and where not in (ROOT, home())
 
 
 def slug(text: str) -> str:
@@ -448,13 +454,25 @@ def left(item: dict, report: str) -> None:
 
 
 def open_acts(where: str) -> list[str]:
-  return [str(x[1]) for x in transcript(where) if re.fullmatch(re.escape(str(x[0])) + r"\d+", str(x[1])) and not over(x[1])]
+  return [
+    str(x[1])
+    for x in transcript(where)
+    if re.fullmatch(re.escape(str(x[0])) + r"\d+", str(x[1]))
+    and get(str(x[1]))
+    and scope(str(x[1])) == where
+    and not over(x[1])
+  ]
 
 
 def shut(name: str) -> None:
   where = working_at(name)
+  if not safe_chain(where):
+    return
   for one in open_acts(where):
-    cancel(one, "its item ended")
+    try:
+      cancel(one, "its item ended")
+    except Refused:
+      pass
   pause(where, "its item ended")
 
 
@@ -475,7 +493,7 @@ def tend() -> None:
     left(item, report)
     shut(name)
     where = working_at(name)
-    if where not in sealed and not any(working_at(w) == where for w in living()):
+    if safe_chain(where) and where not in sealed and not any(working_at(w) == where for w in living()):
       sealed.add(where)
       close(None, where)
   for name in living():
