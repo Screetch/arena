@@ -5,9 +5,10 @@ use std::rc::Rc;
 use arena_protocol::{
   Answer, Client, Hello, Misnamed, Refusal, Server, Shared, Steps, VERSION, Welcome,
 };
+use arena_sim::clip::Effect;
 use arena_sim::map::FIRST;
 use arena_sim::moves::{
-  Fighter, Id, Intents, Key, Pack, PackKind, START, Seeded, Start, Take, World,
+  Cue, Fighter, Id, Impact, Intents, Key, Pack, PackKind, START, Seeded, Start, Take, World,
 };
 
 use super::fake::{End, Faults, Net, Script};
@@ -306,11 +307,10 @@ fn doom(id: u32, by: Id) -> Start {
   Start::Take(Take { pack: Pack { id, kind: PackKind::Doom, x: 0, y: 0 }, by })
 }
 
-/// The shown step 2 plays a doom of each named fighter, a heal and a doom of a fighter that left,
-/// and the shown step 3 four dooms more: each doom of a named fighter says its name for 160
-/// steps, and 5 messages show at most.
-#[test]
-fn each_doom_that_a_shown_step_plays_says_the_name_of_its_taker_for_160_steps() {
+/// A session of the fighter 4, `Hello`, beside the fighter 5, `Other`, that heard a state of the
+/// step 1, then a state of the step 9 whose steps from 2 to 9 started `starts`. Each step of the
+/// session then shows the next step of the server.
+fn started(starts: Vec<Vec<Start>>) -> Scripted {
   let mut session = welcomed();
   let mut world = World::new(FIRST, Seeded::new(1));
   assert!(world.add(Id(4), 1) && world.add(Id(5), 2));
@@ -324,12 +324,21 @@ fn each_doom_that_a_shown_step_plays_says_the_name_of_its_taker_for_160_steps() 
   for _ in 0..8 {
     world.frame();
   }
+  hear(&mut session, state(&world, starts));
+  session
+}
+
+/// The shown step 2 plays a doom of each named fighter, a heal and a doom of a fighter that left,
+/// and the shown step 3 four dooms more: each doom of a named fighter says its name for 160
+/// steps, and 5 messages show at most.
+#[test]
+fn each_doom_that_a_shown_step_plays_says_the_name_of_its_taker_for_160_steps() {
   let heal =
     Start::Take(Take { pack: Pack { id: 9, kind: PackKind::Heal, x: 0, y: 0 }, by: Id(4) });
   let mut starts = vec![Vec::new(); 8];
   starts[0] = vec![doom(1, Id(4)), heal, doom(2, Id(7)), doom(3, Id(5))];
   starts[1] = (4..8).map(|id| doom(id, Id(4))).collect();
-  hear(&mut session, state(&world, starts));
+  let mut session = started(starts);
   let said = |session: &Scripted| {
     let scene = session.scene().expect("the scene");
     scene.said.iter().map(|said| (said.text.clone(), said.left)).collect::<Vec<_>>()
@@ -348,4 +357,31 @@ fn each_doom_that_a_shown_step_plays_says_the_name_of_its_taker_for_160_steps() 
   assert_eq!(said(&session), vec![hello(1); 4]);
   session.step(idle());
   assert_eq!(said(&session), []);
+}
+
+/// The hit of a shot of `by` that wounds `wounded`, or the parry of a shield when it wounds none.
+fn hit(by: Id, wounded: Option<Id>) -> Start {
+  let effect = if wounded.is_some() { Effect::Impact } else { Effect::Parry };
+  let (at, impact) = ([900.0, 1700.0], wounded.map(|_| Impact::Spark));
+  Start::Effect(Cue { effect, at, rotation: 0.0, scale_y: 1.0, by, wounded, early: false, impact })
+}
+
+/// The shown step 2 plays a parry of the fighter of the player and a hit that wounds the other
+/// fighter, and the shown steps 3 and 6 each a hit that wounds the fighter of the player: the veil
+/// shows its first frame at the step 3, and again at the step 6, then fades.
+#[test]
+fn only_a_hit_that_wounds_the_fighter_of_the_player_shows_his_veil() {
+  let mut starts = vec![Vec::new(); 8];
+  starts[0] = vec![hit(Id(5), None), hit(Id(4), Some(Id(5)))];
+  starts[1] = vec![hit(Id(5), Some(Id(4)))];
+  starts[4] = vec![hit(Id(5), Some(Id(4)))];
+  let mut session = started(starts);
+  let veil: Vec<f64> = (0..15)
+    .map(|_| {
+      session.step(idle());
+      session.scene().expect("the scene").veil
+    })
+    .collect();
+  let fade = [230.0, 205.0, 179.0, 154.0, 128.0, 102.0, 77.0, 51.0, 26.0].map(|step| step / 256.0);
+  assert_eq!(veil, [&[0.0], &fade[..3], &fade[..], &[0.0, 0.0]].concat());
 }

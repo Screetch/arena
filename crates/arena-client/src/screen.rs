@@ -11,6 +11,7 @@ use crate::paint::{Painter, Plan, Tile};
 use crate::picture::Picture;
 use crate::play::{Message, Named, Shown};
 use crate::sprites::Drawn;
+use crate::veil;
 use crate::view::View;
 
 /// The sigma of the glow of a name, in pixels: half the blur of the shadow of its canvas.
@@ -32,6 +33,8 @@ pub struct Screen<G> {
   glyphs: HashMap<(u16, u16), Vec<Glyph>>,
   kept: HashMap<(u16, u16), Kept>,
   frame: u64,
+  /// The veil at full opacity, drawn for the size of the view that showed it last.
+  veil: Option<([u32; 2], Tile)>,
 }
 
 struct Kept {
@@ -42,12 +45,13 @@ struct Kept {
 impl<G: Glyphs + Writing> Screen<G> {
   /// The screen of `map`, which `painter` draws.
   pub fn new(painter: Painter<G>, map: Map) -> Self {
-    Self { painter, map, grid: None, glyphs: HashMap::new(), kept: HashMap::new(), frame: 0 }
+    let (glyphs, kept) = (HashMap::new(), HashMap::new());
+    Self { painter, map, grid: None, glyphs, kept, frame: 0, veil: None }
   }
 
   /// Draws on `target` the part of the map that `view` shows, and over it what the play shows: the
-  /// characters of its sprites in their order, the name of each fighter over them, the messages of
-  /// the game, and the pointer of the game over all.
+  /// characters of its sprites in their order, the name of each fighter over them, the veil, the
+  /// messages of the game, and the pointer of the game over all.
   pub fn draw(&mut self, view: &View, shown: &Shown, target: &wgpu::TextureView) {
     let grid = Grid::new(view.scale());
     if self.grid != Some(grid) {
@@ -70,6 +74,9 @@ impl<G: Glyphs + Writing> Screen<G> {
     let mut baked: Vec<(Tile, [i32; 2])> =
       shown.sprites.iter().flat_map(|drawn| self.sprite(drawn)).collect();
     baked.extend(shown.names.iter().map(|named| self.name(named)));
+    if shown.veil > 0.0 {
+      baked.push((self.veil(view.size()).faded(shown.veil), [0, 0]));
+    }
     baked.extend(shown.messages.iter().map(|message| self.message(message)));
     baked.extend(shown.pointer.iter().flat_map(|drawn| self.sprite(drawn)));
     let mut tiles: Vec<(&Tile, [i32; 2])> = spots
@@ -99,6 +106,16 @@ impl<G: Glyphs + Writing> Screen<G> {
     picture.marks(&marks, font);
     let tile = self.painter.picture(&picture);
     self.painter.paint(target, size, [0; 3], &[(&tile, left.map(pixel))]);
+  }
+
+  /// The texture of the veil at full opacity on a view of `size` pixels, which the screen draws
+  /// again only for a new size.
+  fn veil(&mut self, size: [u32; 2]) -> &Tile {
+    if self.veil.as_ref().is_some_and(|(drawn, _)| *drawn != size) {
+      self.veil = None;
+    }
+    let painter = &self.painter;
+    &self.veil.get_or_insert_with(|| (size, painter.picture(&veil::picture(size)))).1
   }
 
   /// The texture of the name of a fighter, white with a black glow, with the pixel of its top
@@ -229,6 +246,47 @@ mod tests {
     let pixels = gpu.painted([80, 50], |target| screen.draw(&view, &shown, target));
     let half = at(&pixels, 48, 20);
     assert!((148..=150).contains(&half[0]) && (74..=76).contains(&half[1]), "{half:?}");
+  }
+
+  /// A view of 80 by 50 with the veil, a name under it and a message over it, each near the bottom
+  /// edge, where the veil is near opaque: the veil covers the name and the back at its opacity, and
+  /// the message shows over it.
+  #[test]
+  fn the_veil_covers_the_names_at_its_opacity_and_the_messages_show_over_it() {
+    const BACK: [u8; 4] = [43, 47, 58, 255];
+    const SAID: [u8; 4] = [255, 102, 102, 255];
+    let gpu = Gpu::held();
+    let mut screen = Screen::new(gpu.painter(), Map { blocks: &[], ramps: &[], ..FIRST });
+    let view = View::new(&FIRST, [80, 50]);
+    let named = Named { name: "A".to_owned(), at: [8.0, 45.0], size: 12.0 };
+    let message = Message { text: "AB".to_owned(), at: [79.0, 45.0], size: 12.0, opacity: 1.0 };
+    let shown = |veil| Shown {
+      names: vec![named.clone()],
+      veil,
+      messages: vec![message.clone()],
+      ..Shown::default()
+    };
+    let at = |pixels: &[[u8; 4]], x: usize, y: usize| pixels[y * 80 + x];
+    let mut seen = Vec::new();
+    for veil in [1.0, 0.5] {
+      let pixels = gpu.painted([80, 50], |target| screen.draw(&view, &shown(veil), target));
+      seen.push((
+        at(&pixels, 5, 45),
+        at(&pixels, 20, 45),
+        at(&pixels, 67, 45),
+        at(&pixels, 40, 25),
+      ));
+    }
+    assert_eq!(
+      seen,
+      [
+        ([152, 21, 21, 255], [103, 20, 24, 255], SAID, BACK),
+        ([203, 138, 138, 255], [73, 33, 41, 255], SAID, BACK),
+      ]
+    );
+    let wide = View::new(&FIRST, [160, 100]);
+    let pixels = gpu.painted([160, 100], |target| screen.draw(&wide, &shown(1.0), target));
+    assert_eq!((pixels[95 * 160 + 150], pixels[50 * 160 + 80]), ([143, 1, 1, 255], BACK));
   }
 
   #[test]
