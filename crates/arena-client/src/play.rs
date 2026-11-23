@@ -30,6 +30,17 @@ const NAME: [f64; 2] = [3.625, -119.25];
 /// The size of the font of the name of a fighter, in units of the map.
 const NAME_SIZE: f64 = 12.0;
 
+/// The right edge of each message of the game from the right edge of the window, the baseline of
+/// the first under the top of the window, and the space between two baselines, in units of the
+/// interface.
+const SAID_AT: [f64; 3] = [10.0, 40.0, 16.0];
+
+/// The size of the font of a message of the game, in units of the interface.
+const SAID_SIZE: f64 = 12.0;
+
+/// The last steps of a message of the game, in which it fades.
+const SAID_FADE: f64 = 40.0;
+
 /// The name of a fighter on the window.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Named {
@@ -41,6 +52,19 @@ pub struct Named {
   pub size: f64,
 }
 
+/// A message of the game on the window, in Arial, aligned to its right.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Message {
+  /// The text.
+  pub text: String,
+  /// The pixel of the right edge of the text and of its baseline.
+  pub at: [f64; 2],
+  /// The size of its font, in pixels.
+  pub size: f64,
+  /// Its opacity, from 0 to 1.
+  pub opacity: f64,
+}
+
 /// What a frame of the play shows over the map, each part over the one before it.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Shown {
@@ -49,6 +73,8 @@ pub struct Shown {
   pub sprites: Vec<Drawn>,
   /// The name of each fighter that the server named.
   pub names: Vec<Named>,
+  /// The messages of the game, the oldest at the top.
+  pub messages: Vec<Message>,
   /// The pointer of the game, while the pointer of the window stands over the play.
   pub pointer: Option<Drawn>,
 }
@@ -137,6 +163,23 @@ impl<T: Transport> Play<T> {
       .collect()
   }
 
+  /// The messages of the game, one under the other from the top right of the window, each of
+  /// which fades in its last 40 steps.
+  fn messages(&self) -> Vec<Message> {
+    let Some(scene) = self.session.scene() else { return Vec::new() };
+    let scale = hud::scale(self.view.size());
+    let right = f64::from(self.view.size()[0]) - SAID_AT[0] * scale;
+    let lines = scene.said.iter().zip(0_u32..);
+    lines
+      .map(|(said, line)| Message {
+        text: said.text.clone(),
+        at: [right, (SAID_AT[1] + SAID_AT[2] * f64::from(line)) * scale],
+        size: SAID_SIZE * scale,
+        opacity: (f64::from(said.left) / SAID_FADE).min(1.0),
+      })
+      .collect()
+  }
+
   /// The view of the map.
   pub fn view(&self) -> &View {
     &self.view
@@ -220,8 +263,8 @@ impl<T: Transport> Play<T> {
   /// Hears what the server sent, plays the steps that the time owes at `now` seconds since the last
   /// frame, at most 5, and gives what the frame shows: the characters of the packs, of the
   /// fighters, of their shots, of their effects, of the drops and of the bar of the life of the
-  /// player, in the order that they cover each other, the names of the fighters, and the pointer
-  /// of the game. With no server, it gives the pointer alone.
+  /// player, in the order that they cover each other, the names of the fighters, the messages
+  /// of the game, and the pointer of the game. With no server, it gives the pointer alone.
   pub fn frame(&mut self, now: f64) -> Shown {
     self.session.hear(self.intents.role);
     if let Some(last) = self.last {
@@ -244,7 +287,8 @@ impl<T: Transport> Play<T> {
     } else {
       None
     };
-    Shown { sprites: self.sprites(now % 1000.0), names: self.names(), pointer }
+    let (sprites, names, messages) = (self.sprites(now % 1000.0), self.names(), self.messages());
+    Shown { sprites, names, messages, pointer }
   }
 
   /// Plays one step, in which the fighter aims at the point of the map under the pointer, the

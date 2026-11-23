@@ -146,7 +146,13 @@ impl Picture {
   /// Draws the cover of `written` in `colour`, with its origin at the nearest whole pixel to the
   /// pixel `at`.
   pub fn text(&mut self, written: &Written, at: [f64; 2], colour: [u8; 3]) {
-    let covers: Vec<f64> = written.mask.iter().map(|&cover| f64::from(cover) / 255.0).collect();
+    self.faded(written, at, colour, 1.0);
+  }
+
+  /// Draws the glyphs of `written` as [`Picture::text`] does, at the opacity `opacity`.
+  pub fn faded(&mut self, written: &Written, at: [f64; 2], colour: [u8; 3], opacity: f64) {
+    let covers: Vec<f64> =
+      written.mask.iter().map(|&cover| f64::from(cover) / 255.0 * opacity).collect();
     self.covered(written, &covers, at, colour);
   }
 
@@ -300,7 +306,13 @@ mod tests {
     fn write(&self, text: &str, family: Family, size: f64) -> Written {
       let length = u32::try_from(text.len()).expect("a short text");
       let width = self.width(text, family, size);
-      Written { size: [length, 1], mask: vec![255; text.len()], origin: [0.0, 0.0], width }
+      Written {
+        size: [length, 1],
+        mask: vec![255; text.len()],
+        origin: [0.0, 0.0],
+        width,
+        ascent: 0.0,
+      }
     }
   }
 
@@ -379,7 +391,7 @@ mod tests {
   fn a_shadow_blurs_the_cover_of_its_text_by_a_gaussian() {
     let mut mask = vec![0; 81];
     mask[40] = 255;
-    let written = Written { size: [9, 9], mask, origin: [4.0, 4.0], width: 1.0 };
+    let written = Written { size: [9, 9], mask, origin: [4.0, 4.0], width: 1.0, ascent: 0.0 };
     let mut picture = Picture::new([9, 9], 1.0, [0.0, 0.0]);
     picture.shadow(&written, [4.0, 4.0], 1.0, WHITE);
     let at = |x: usize, y: usize| picture.bytes()[y * 9 + x];
@@ -396,7 +408,13 @@ mod tests {
 
   #[test]
   fn a_text_shows_its_cover_from_its_origin_at_the_nearest_whole_pixel() {
-    let written = Written { size: [3, 1], mask: vec![255, 128, 0], origin: [1.0, 0.0], width: 2.0 };
+    let written = Written {
+      size: [3, 1],
+      mask: vec![255, 128, 0],
+      origin: [1.0, 0.0],
+      width: 2.0,
+      ascent: 0.0,
+    };
     let mut picture = Picture::new([4, 2], 1.0, [0.0, 0.0]);
     picture.text(&written, [2.2, 0.6], WHITE);
     let gray = [128, 128, 128, 128];

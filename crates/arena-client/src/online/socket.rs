@@ -147,8 +147,7 @@ mod tests {
   use arena_protocol::{Answer, Client, Hello, Refusal, Server, VERSION, Welcome};
   use arena_server::serve;
   use arena_sim::map::FIRST;
-  use arena_sim::moves::Placing;
-  use arena_sim::moves::{Id, World};
+  use arena_sim::moves::{Id, Intents, Key, PackKind, Placing, World};
   use futures_util::{SinkExt, StreamExt};
   use tokio::net::TcpListener;
   use tokio::runtime::{Builder, Runtime};
@@ -156,7 +155,7 @@ mod tests {
   use tokio_tungstenite::tungstenite::{Bytes, Message};
 
   use super::Socket;
-  use crate::online::{Heard, Session, Transport};
+  use crate::online::{Heard, Link, Session, Transport};
 
   /// The longest wait of a test for the network, which a loaded machine does not cross.
   const LIMIT: Duration = Duration::from_secs(60);
@@ -176,10 +175,11 @@ mod tests {
     (runtime, listener, url)
   }
 
-  /// A server of arena, which serves until the test drops its runtime, and its URL.
-  fn server() -> (Runtime, String) {
+  /// A server of arena whose world places packs as `placing` says, which serves until the test
+  /// drops its runtime, and its URL.
+  fn server(placing: Placing) -> (Runtime, String) {
     let (runtime, listener, url) = listening();
-    runtime.spawn(serve(listener, Placing::Spots));
+    runtime.spawn(serve(listener, placing));
     (runtime, url)
   }
 
@@ -272,7 +272,7 @@ mod tests {
 
   #[test]
   fn two_players_of_one_name_play_under_it_and_under_it_with_1_and_each_sees_the_other() {
-    let (_server, url) = server();
+    let (_server, url) = server(Placing::Spots);
     let mut sessions = [Session::new(Socket::new(&url)), Session::new(Socket::new(&url))];
     sessions[0].join("Hello");
     heeded(&mut sessions, |sessions| sessions[0].name().is_some());
@@ -283,9 +283,69 @@ mod tests {
     assert_eq!(sessions.each_ref().map(|session| session.name()), [Some("Hello"), Some("Hello_1")]);
   }
 
+  /// Says whether fewer than 3 steps of intents of `session` wait for the server, as of its last
+  /// state.
+  fn ready(session: &Session<Socket>) -> bool {
+    matches!(&session.link, Link::Joined(joined) if joined.pending.len() < 3)
+  }
+
+  /// The texts of the messages of the game that `session` shows.
+  fn said(session: &Session<Socket>) -> Vec<String> {
+    let scene = session.scene();
+    scene.map(|scene| scene.said.iter().map(|said| said.text.clone()).collect()).unwrap_or_default()
+  }
+
+  /// One player runs under the doom of the air at x 1894, stops, and jumps until he takes it: both
+  /// players see the message of the game with his name. Each session sends a step of intents
+  /// while fewer than 3 wait for the server, as the frames of a window do.
+  #[test]
+  #[expect(
+    clippy::disallowed_methods,
+    reason = "the test polls the sessions as the frames of a window do, with a pause between two"
+  )]
+  fn a_doom_that_one_player_takes_says_his_name_to_both_players() {
+    let (_server, url) = server(Placing::Air(PackKind::Doom));
+    let mut sessions = [Session::new(Socket::new(&url)), Session::new(Socket::new(&url))];
+    sessions[0].join("Runner");
+    sessions[1].join("Watcher");
+    heeded(&mut sessions, |sessions| sessions.iter().all(|session| names(session).len() == 2));
+    let end = Instant::now() + LIMIT;
+    let (mut steps, mut stopped) = (0_u32, None);
+    while !sessions.iter().all(|session| !said(session).is_empty()) {
+      assert!(Instant::now() < end, "the take comes in time");
+      for session in &mut sessions {
+        session.hear(1);
+      }
+      if ready(&sessions[0]) {
+        let x = sessions[0].me().map_or(0.0, |me| me.x);
+        if stopped.is_none() && x >= 1830.0 {
+          stopped = Some(steps);
+        }
+        let mut keys = [false; 5];
+        keys[Key::Right as usize] = stopped.is_none();
+        keys[Key::Up as usize] =
+          stopped.is_some_and(|at| steps >= at + 15 && (steps - at - 15) % 60 < 3);
+        sessions[0].step(Intents { keys, aim: [900.0, 1500.0], button: false, slot: 1, role: 1 });
+        steps += 1;
+      }
+      if ready(&sessions[1]) {
+        sessions[1].step(Intents {
+          keys: [false; 5],
+          aim: [900.0, 1500.0],
+          button: false,
+          slot: 1,
+          role: 1,
+        });
+      }
+      thread::sleep(Duration::from_millis(5));
+    }
+    let runner = vec!["Runner may R.I.P".to_owned()];
+    assert_eq!((said(&sessions[0]), said(&sessions[1])), (runner.clone(), runner));
+  }
+
   #[test]
   fn a_socket_that_closes_ends_its_connection_and_its_fighter_leaves() {
-    let (_server, url) = server();
+    let (_server, url) = server(Placing::Spots);
     let mut socket = Socket::new(&url);
     assert_eq!(join(&mut socket, Id(1), |ids| !ids.is_empty()), BTreeSet::from([Id(1)]));
     socket.close();
@@ -296,7 +356,7 @@ mod tests {
 
   #[test]
   fn a_socket_plays_on_the_server_and_a_new_connection_ends_the_one_before() {
-    let (_server, url) = server();
+    let (_server, url) = server(Placing::Spots);
     let mut socket = Socket::new(&url);
     assert_eq!(join(&mut socket, Id(1), |ids| !ids.is_empty()), BTreeSet::from([Id(1)]));
     assert_eq!(join(&mut socket, Id(2), |ids| !ids.contains(&Id(1))), BTreeSet::from([Id(2)]));
@@ -304,7 +364,7 @@ mod tests {
 
   #[test]
   fn the_server_that_refuses_a_player_ends_the_connection_and_the_socket_says_so() {
-    let (_server, url) = server();
+    let (_server, url) = server(Placing::Spots);
     let mut socket = Socket::new(&url);
     open(&mut socket, 9);
     let refused =

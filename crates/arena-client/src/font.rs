@@ -50,6 +50,8 @@ pub struct Written {
   pub origin: [f64; 2],
   /// The advance of the text, in pixels.
   pub width: f64,
+  /// The depth of the baseline of the text under the top of its em box, in pixels.
+  pub ascent: f64,
 }
 
 /// A source of the text of the screens, in the fonts of the system.
