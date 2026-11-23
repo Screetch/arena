@@ -27,6 +27,8 @@ pub enum Book {
   Effects,
   /// The interface of the player: the bar of the life of his fighter and the pointer of the game.
   Hud,
+  /// The packs on the map: a heal and a doom.
+  Pickups,
 }
 
 /// A frame of a timeline.
@@ -256,6 +258,8 @@ static EFFECT_SPRITES: LazyLock<HashMap<u16, Sprite>> =
   LazyLock::new(|| sprites(include_str!("../data/effects.txt")));
 static HUD_SPRITES: LazyLock<HashMap<u16, Sprite>> =
   LazyLock::new(|| sprites(include_str!("../data/hud.txt")));
+static PICKUP_SPRITES: LazyLock<HashMap<u16, Sprite>> =
+  LazyLock::new(|| sprites(include_str!("../data/pickups.txt")));
 
 impl Book {
   fn sprite(self, id: u16) -> Option<&'static Sprite> {
@@ -263,6 +267,7 @@ impl Book {
       Self::Figure => &FIGURE_SPRITES,
       Self::Effects => &EFFECT_SPRITES,
       Self::Hud => &HUD_SPRITES,
+      Self::Pickups => &PICKUP_SPRITES,
     };
     sprites.get(&id)
   }

@@ -4,6 +4,7 @@
 use std::f64::consts::PI;
 
 use arena_sim::clip::{Book, Clip, Effect};
+use arena_sim::moves::PackKind;
 use libm::{cos, sin};
 
 use crate::cells::{Glyph, Look, Patch};
@@ -20,6 +21,9 @@ const WEAPON: Look = Look { cell: 4.5, ..BOMB };
 const SPECIAL: Look = Look { cell: 6.0, ..Look::PLAIN };
 const IMPACT: Look =
   Look { cell: 4.5, density: 1.6, opacity: 1.5, fill: 0.6, fill_shade: 0.5, ..Look::PLAIN };
+/// The look of a pack.
+pub(crate) const PACK: Look =
+  Look { cell: 4.5, density: 1.6, fill: 0.6, fill_shade: 0.5, ..Look::PLAIN };
 const SMOKE: Look = Look {
   cell: 8.0,
   halo: 1.0,
@@ -56,7 +60,6 @@ pub fn figure(figure: &Clip, matrix: Matrix, screen: [f64; 2], time: f64) -> Opt
 /// The characters of `effect`, whose clip `clip` stands at its place on the map, whose units
 /// `matrix` takes to the pixels of a screen of `screen` pixels, at `time` seconds. A smoke bomb
 /// that burst shows its smoke, in a box about the clip on the map.
-#[expect(clippy::float_cmp, reason = "a clip with no scale holds exactly 1")]
 pub fn effect(
   effect: Effect,
   clip: &Clip,
@@ -77,6 +80,37 @@ pub fn effect(
     let bounds = [clip.x - side, clip.y - up, clip.x + side, clip.y + down];
     return drawn(clip, matrix, false, bounds, SMOKE, screen, time);
   }
+  let (bounds, look) = framing(effect);
+  inside(clip, matrix, bounds, look, screen, time)
+}
+
+/// The characters of the clip `clip` of a pack of `kind`, which stands at its place on the map,
+/// whose units `matrix` takes to the pixels of a screen of `screen` pixels, at `time` seconds.
+pub fn pack(
+  kind: PackKind,
+  clip: &Clip,
+  matrix: Matrix,
+  screen: [f64; 2],
+  time: f64,
+) -> Option<Drawn> {
+  let bounds = match kind {
+    PackKind::Heal => [-65.0, -65.0, 66.0, 65.0],
+    PackKind::Doom => [-76.0, -76.0, 77.0, 76.0],
+  };
+  inside(clip, matrix, bounds, PACK, screen, time)
+}
+
+/// The characters of `clip` in the box `bounds` about its place on the map, which its fields give,
+/// turned and scaled, in `look`.
+#[expect(clippy::float_cmp, reason = "a clip with no scale holds exactly 1")]
+fn inside(
+  clip: &Clip,
+  matrix: Matrix,
+  bounds: [f64; 4],
+  look: Look,
+  screen: [f64; 2],
+  time: f64,
+) -> Option<Drawn> {
   let mut inside = mul(matrix, [1.0, 0.0, 0.0, 1.0, clip.x, clip.y]);
   if clip.rotation != 0.0 {
     let turn = clip.rotation * PI / 180.0;
@@ -86,7 +120,6 @@ pub fn effect(
   if clip.scale_x != 1.0 || clip.scale_y != 1.0 {
     inside = mul(inside, [clip.scale_x, 0.0, 0.0, clip.scale_y, 0.0, 0.0]);
   }
-  let (bounds, look) = framing(effect);
   drawn(clip, inside, true, bounds, look, screen, time)
 }
 
@@ -132,11 +165,12 @@ pub(crate) fn drawn(
 #[cfg(test)]
 pub(crate) mod tests {
   use arena_sim::clip::{At, Clip, Effect};
+  use arena_sim::moves::{Pack, PackKind};
 
   use std::fmt::Debug;
   use std::str::FromStr;
 
-  use super::{Drawn, effect, figure};
+  use super::{Drawn, effect, figure, pack};
 
   const SCREEN: [f64; 2] = [2000.0, 2000.0];
 
@@ -280,6 +314,34 @@ pub(crate) mod tests {
         (if words[6] == "1" { -sx } else { sx }, sy, alpha);
       let drawn = effect(kind, &clip, [k, 0.0, 0.0, k, 1000.0, 1000.0], SCREEN, time);
       check(case, drawn.as_ref(), &lines);
+    }
+  }
+
+  /// Each case draws a pack at a frame of its clip, which a take plays from its frame 2, at a scale
+  /// and at a place.
+  #[test]
+  fn each_pack_shows_the_characters_of_each_frame() {
+    let files = [
+      (PackKind::Heal, include_str!("sprites/heal.txt")),
+      (PackKind::Doom, include_str!("sprites/doom.txt")),
+    ];
+    for (kind, text) in files {
+      for (case, lines) in cases(text, "pickup ") {
+        let words: Vec<&str> = case.split(' ').collect();
+        let frame: u16 = field(&words, 2);
+        let [k, x, y] = [3, 4, 5].map(|at| number(words[at]));
+        let mut clip = Pack { id: 0, kind, x: 0, y: 0 }.clip();
+        if frame > 1 {
+          clip.play_from(At::Frame(2));
+        }
+        for _ in 2..frame {
+          clip.advance();
+        }
+        assert_eq!(clip.frame(), frame, "{case}");
+        (clip.x, clip.y) = (x, y);
+        let drawn = pack(kind, &clip, [k, 0.0, 0.0, k, 1000.0, 1000.0], SCREEN, 0.0);
+        check(case, drawn.as_ref(), &lines);
+      }
     }
   }
 }

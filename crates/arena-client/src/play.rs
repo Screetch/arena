@@ -11,7 +11,7 @@ use winit::keyboard::{Key, NamedKey};
 use crate::hud::{self, Pointer, health};
 use crate::online::{Session, Transport};
 use crate::sample::mul;
-use crate::sprites::{Drawn, effect, figure};
+use crate::sprites::{Drawn, effect, figure, pack};
 use crate::view::View;
 
 /// The most steps that one frame plays. A frame that owes more forgets the rest.
@@ -218,10 +218,10 @@ impl<T: Transport> Play<T> {
   }
 
   /// Hears what the server sent, plays the steps that the time owes at `now` seconds since the last
-  /// frame, at most 5, and gives what the frame shows: the characters of the fighters, of their
-  /// shots, of their effects, of the drops and of the bar of the life of the player, in the order
-  /// that they cover each other, the names of the fighters, and the pointer of the game. With no
-  /// server, it gives the pointer alone.
+  /// frame, at most 5, and gives what the frame shows: the characters of the packs, of the
+  /// fighters, of their shots, of their effects, of the drops and of the bar of the life of the
+  /// player, in the order that they cover each other, the names of the fighters, and the pointer
+  /// of the game. With no server, it gives the pointer alone.
   pub fn frame(&mut self, now: f64) -> Shown {
     self.session.hear(self.intents.role);
     if let Some(last) = self.last {
@@ -286,6 +286,16 @@ impl<T: Transport> Play<T> {
     let stamps = scene.show.drops().stamps().iter();
     for stamp in stamps.filter(|stamp| near(stamp.clip.x, stamp.clip.y)) {
       drawn.extend(effect(stamp.effect, &stamp.clip, matrix, screen, time));
+    }
+    let takes = scene.show.takes();
+    let waiting = scene.state.packs().iter().filter(|one| {
+      near(one.x.into(), one.y.into()) && !takes.iter().any(|taking| taking.pack.id == one.id)
+    });
+    for one in waiting {
+      drawn.extend(pack(one.kind, &one.clip(), matrix, screen, time));
+    }
+    for taking in takes.iter().filter(|taking| near(taking.clip.x, taking.clip.y)) {
+      drawn.extend(pack(taking.pack.kind, &taking.clip, matrix, screen, time));
     }
     for fighter in scene.fighters.values() {
       let feet = mul(matrix, [1.0, 0.0, 0.0, 1.0, fighter.x + FEET[0], fighter.y + FEET[1]]);

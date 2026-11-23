@@ -1,7 +1,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use arena_sim::map::FIRST;
-use arena_sim::moves::{Burst, Chance, Id, Intents, Key, Seeded, Spray, Start, World};
+use arena_sim::moves::{
+  Burst, Chance, Id, Intents, Key, PackKind, Placing, Seeded, Spray, Start, World,
+};
 
 use super::{
   Answer, Client, Error, Hello, Misnamed, Refusal, STATE_EVERY, Server, Shared, State, Steps,
@@ -12,8 +14,8 @@ use super::{
 const FIGHTERS: u32 = 10;
 
 /// The most bytes of the message of a state of a brawl, which [`FIGHTERS`] fighters that each fire
-/// and each hold a name of the most characters gave.
-const MOST: usize = 19_610;
+/// and each hold a name of the most characters gave, among the most packs that the air holds.
+const MOST: usize = 19_679;
 
 /// The role of the fighter `id`.
 fn role(id: u32) -> u8 {
@@ -51,9 +53,11 @@ fn play(world: &mut World<Seeded>, step: u32) -> Vec<Start> {
   world.frame()
 }
 
-/// A world of [`FIGHTERS`] fighters after `steps` steps of a brawl, and what each step started.
+/// A world of [`FIGHTERS`] fighters after `steps` steps of a brawl, among heals in the air, and
+/// what each step started.
 fn brawl(steps: u32) -> (World<Seeded>, Vec<Vec<Start>>) {
   let mut world = World::new(FIRST, Seeded::new(11));
+  world.place(Placing::Air(PackKind::Heal));
   for id in 1..=FIGHTERS {
     assert!(world.add(Id(id), role(id)));
   }
@@ -79,6 +83,7 @@ fn messages() -> (Vec<Client>, Vec<Server>) {
   let started = starts.concat();
   assert!(started.iter().any(|start| matches!(start, Start::Effect(_))));
   assert!(started.iter().any(|start| matches!(start, Start::Burst { .. })));
+  assert!(started.iter().any(|start| matches!(start, Start::Take(_))));
   let shared = Shared { world: world.state().clone(), starts, names: names() };
   let clients = vec![
     Client::Hello(Hello { version: VERSION, role: 2, name: "Hello".to_owned() }),
@@ -162,7 +167,7 @@ fn the_state_of_10_fighters_that_each_fire_stays_under_its_bound() {
     }
   }
   assert_eq!(fired, (1..=FIGHTERS).map(Id).collect());
-  assert_eq!(world.stuck().len(), 150);
+  assert_eq!((world.stuck().len(), world.packs().len()), (150, 10));
   assert!(most <= MOST, "the largest state holds {most} bytes, over {MOST}");
 }
 

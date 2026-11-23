@@ -9,6 +9,7 @@
 //! [`FPS`]: crate::clip::FPS
 
 mod drops;
+mod packs;
 mod shot;
 mod step;
 
@@ -20,6 +21,8 @@ use serde::de::{self, Unexpected};
 use serde::{Deserialize, Deserializer, Serialize};
 
 pub use drops::{Burst, Drop, Drops, Spray};
+pub use packs::{Pack, PackKind, Placing, Take, Taking};
+use packs::{Packs, SYNC};
 pub use shot::{Impact, Shot};
 use shot::{Kind, Launch, Recoil};
 
@@ -292,14 +295,16 @@ pub enum Start {
     /// The seed that the burst drew from the chance of its world.
     seed: u32,
   },
+  /// A take of a pack, which plays its clip.
+  Take(Take),
 }
 
 /// The state that decides the next steps of a world: its fighters, its shots, its stuck shots, the
-/// bursts that its next step throws, its step and its chance. A world on the same map that a caller
-/// makes from a copy gives the same steps, and starts the same, as the world that the copy came
-/// from, when it gets the same intents. The effects and the drops only show the world, and no step
-/// reads them, so they are not part of it: a world starts them again from what each step started,
-/// as [`World::start`] says.
+/// bursts that its next step throws, its packs, its step and its chance. A world on the same map
+/// that a caller makes from a copy gives the same steps, and starts the same, as the world that the
+/// copy came from, when it gets the same intents. The effects, the drops and the takes of packs
+/// that play only show the world, and no step reads them, so they are not part of it: a world
+/// starts them again from what each step started, as [`World::start`] says.
 ///
 /// A state travels with serde, each number bit for bit. A state in which a shot in flight has no
 /// fighter, or in which a fighter holds more life than its most, does not travel.
@@ -310,17 +315,20 @@ pub struct State<C> {
   shots: Vec<Shot>,
   stuck: Vec<Shot>,
   bursts: Vec<Burst>,
+  packs: Packs,
   tick: u64,
   serial: u64,
 }
 
-/// The fighters on a map, with their shots, their effects and the drops, which the caller steps.
+/// The fighters on a map, with their shots, their effects, the drops and the packs, which the
+/// caller steps.
 #[derive(Debug)]
 pub struct World<C> {
   map: Map,
   state: State<C>,
   effects: Vec<Spawn>,
   drops: Drops,
+  takes: Vec<Taking>,
   started: Vec<Start>,
 }
 
@@ -573,8 +581,9 @@ impl<C> State<C> {
 }
 
 impl<C: Chance> World<C> {
-  /// A world on `map` with no fighter. `chance` gives the chance of the shots and the seeds of the
-  /// bursts of drops.
+  /// A world on `map` with no fighter, which places no pack until [`World::place`]. `chance`
+  /// gives the chance of the shots, the seeds of the bursts of drops and the points of the packs in
+  /// the air.
   pub fn new(map: Map, chance: C) -> Self {
     let state = State {
       fighters: BTreeMap::new(),
@@ -582,16 +591,36 @@ impl<C: Chance> World<C> {
       shots: Vec::new(),
       stuck: Vec::new(),
       bursts: Vec::new(),
+      packs: Packs::default(),
       tick: 0,
       serial: 0,
     };
     Self::from_state(map, state)
   }
 
-  /// The world on `map` of `state`, which a world on the same map gave, with no effect and no
-  /// drop: [`World::start`] starts them.
+  /// The world on `map` of `state`, which a world on the same map gave, with no effect, no drop
+  /// and no take that plays: [`World::start`] starts them.
   pub fn from_state(map: Map, state: State<C>) -> Self {
-    Self { map, state, effects: Vec::new(), drops: Drops::default(), started: Vec::new() }
+    let (effects, drops, takes, started) = (Vec::new(), Drops::default(), Vec::new(), Vec::new());
+    Self { map, state, effects, drops, takes, started }
+  }
+
+  /// Places packs as `placing` says from now on. The world syncs its packs each 4 steps and checks
+  /// them each 10 syncs, once a second: a spot that no pack holds gets a heal, and then waits 15
+  /// checks after each take, and the air gets up to 10 packs at each check while fewer than 10
+  /// stand.
+  pub fn place(&mut self, placing: Placing) {
+    self.state.packs.place(placing, &self.map);
+  }
+
+  /// The packs that stand, the oldest first.
+  pub fn packs(&self) -> &[Pack] {
+    self.state.packs.standing()
+  }
+
+  /// The packs that a fighter took and whose clips still play, the oldest first.
+  pub fn takes(&self) -> &[Taking] {
+    &self.takes
   }
 
   /// The whole state of the world, which a caller can copy and give to [`World::from_state`].
@@ -667,13 +696,15 @@ impl<C: Chance> World<C> {
         self.effects.push(spawn);
       }
       Start::Burst { burst, seed } => self.drops.burst(burst, *seed),
+      Start::Take(take) => self.takes.push(take.taking()),
     }
   }
 
   /// Plays one step: the intents of each fighter, the clips, the shots and their hits, the moves of
   /// each fighter in the order of the ids, a gain of energy and a shot each fourth step, the drops,
-  /// and the bursts that a caller or a hit asked. Gives what the step started: the effects and the
-  /// bursts of drops.
+  /// the bursts that a caller or a hit asked, a sync of the packs each fourth step, and the takes
+  /// of the packs by each fighter in the order of the ids. Gives what the step started: the
+  /// effects, the bursts of drops and the takes.
   #[expect(
     clippy::redundant_closure_for_method_calls,
     reason = "each turn borrows the world for a lifetime of its own, which a path to the method \
@@ -712,7 +743,27 @@ impl<C: Chance> World<C> {
       self.drops.burst(&burst, seed);
       self.started.push(Start::Burst { burst, seed });
     }
+    self.pick(tick);
     std::mem::take(&mut self.started)
+  }
+
+  /// Syncs the packs at each fourth step, plays the takes, and lets each fighter take the packs
+  /// near its feet, in the order of the ids.
+  fn pick(&mut self, tick: u64) {
+    let State { fighters, chance, packs, .. } = &mut self.state;
+    if tick.is_multiple_of(SYNC) {
+      packs.sync(&self.map, chance);
+    }
+    for taking in &mut self.takes {
+      taking.clip.advance();
+    }
+    self.takes.retain(|taking| !taking.clip.dead && taking.clip.frame() < taking.clip.frames());
+    for (&id, fighter) in fighters.iter_mut() {
+      for take in packs.take(id, fighter) {
+        self.takes.push(take.taking());
+        self.started.push(Start::Take(take));
+      }
+    }
   }
 
   fn each(&mut self, early: bool, mut act: impl FnMut(&mut Turn<'_, C>)) {
@@ -1040,6 +1091,7 @@ struct Held<C> {
   shots: Vec<Shot>,
   stuck: Vec<Shot>,
   bursts: Vec<Burst>,
+  packs: Packs,
   tick: u64,
   serial: u64,
 }
@@ -1047,14 +1099,14 @@ struct Held<C> {
 impl<'de, C: Deserialize<'de>> Deserialize<'de> for State<C> {
   fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
     Held::deserialize(deserializer).and_then(|held| {
-      let Held { fighters, chance, shots, stuck, bursts, tick, serial } = held;
+      let Held { fighters, chance, shots, stuck, bursts, packs, tick, serial } = held;
       if let Some(shot) = shots.iter().find(|shot| !fighters.contains_key(&shot.by)) {
         return Err(de::Error::custom(format!("a shot in flight has no fighter {:?}", shot.by)));
       }
       if let Some((id, _)) = fighters.iter().find(|(_, fighter)| fighter.life > fighter.most()) {
         return Err(de::Error::custom(format!("the fighter {id:?} holds more than its most life")));
       }
-      Ok(Self { fighters, chance, shots, stuck, bursts, tick, serial })
+      Ok(Self { fighters, chance, shots, stuck, bursts, packs, tick, serial })
     })
   }
 }
