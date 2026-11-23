@@ -276,6 +276,9 @@ pub struct Cue {
   pub scale_y: f64,
   /// The fighter that starts it.
   pub by: Id,
+  /// The fighter whose life the hit of a shot took, or none when a shield parried all of its
+  /// damage or when the effect is no hit.
+  pub wounded: Option<Id>,
   /// Says whether it started before the clips of its step played, so that its clip played one
   /// frame in that step.
   pub early: bool,
@@ -810,7 +813,7 @@ impl<C: Chance> World<C> {
           {
             continue;
           }
-          let (cue, burst) = shot.hurt(target);
+          let (cue, burst) = shot.hurt(id, target);
           self.effects.push(cue.spawn());
           self.started.push(Start::Effect(cue));
           bursts.extend(burst);
@@ -868,7 +871,16 @@ impl<C: Chance> Turn<'_, C> {
   }
 
   fn spawn(&mut self, effect: Effect, at: [f64; 2], rotation: f64, scale_y: f64) {
-    let cue = Cue { effect, at, rotation, scale_y, by: self.id, early: self.early, impact: None };
+    let cue = Cue {
+      effect,
+      at,
+      rotation,
+      scale_y,
+      by: self.id,
+      wounded: None,
+      early: self.early,
+      impact: None,
+    };
     self.effects.push(cue.spawn());
     self.started.push(Start::Effect(cue));
   }

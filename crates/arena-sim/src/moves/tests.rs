@@ -216,11 +216,15 @@ fn play(name: &str, text: &str, records: &Records) {
       let line = lines.next().expect("the scene gives the state of each step");
       let expected = parts(line, &before);
       intents.aim = numbers(&expected[0].join(","));
-      for one in std::iter::once(&mut world).chain(&mut copies) {
-        assert!(one.intend(ME, intents));
-        one.frame();
+      let was: Vec<(Id, u32)> = world.fighters().iter().map(|(&id, it)| (id, it.life)).collect();
+      assert!(world.intend(ME, intents));
+      let started = world.frame();
+      for copy in &mut copies {
+        assert!(copy.intend(ME, intents));
+        copy.frame();
       }
       frame += 1;
+      wounds(&world, &was, &started, &format!("{name}, step {frame}"));
       let state = (records.state)(&world);
       assert_eq!(state.len() + 1, expected.len(), "{name}, step {frame}: the parts of the line");
       for (at, (got, wanted)) in state.iter().zip(&expected[1..]).enumerate() {
@@ -234,6 +238,17 @@ fn play(name: &str, text: &str, records: &Records) {
     }
   }
   assert_eq!(lines.next(), None, "{name} gives more steps than it plays");
+}
+
+/// Asserts that each impact that a step `started` names the fighter whose life it took, as `lives`
+/// held each life before the step, and that each parry and each other effect names none.
+fn wounds(world: &World<Seeded>, lives: &[(Id, u32)], started: &[Start], at: &str) {
+  for start in started {
+    let Start::Effect(cue) = start else { continue };
+    let before = |id: Id| lives.iter().find(|&&(one, _)| one == id).map(|&(_, life)| life);
+    let took = cue.wounded.map(|id| before(id) > Some(world.fighters()[&id].life));
+    assert_eq!(took, (cue.effect == Effect::Impact).then_some(true), "{at}: {cue:?}");
+  }
 }
 
 /// Plays each file of a folder of records.
