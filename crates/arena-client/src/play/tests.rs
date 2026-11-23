@@ -367,11 +367,8 @@ fn hold<T: Transport>(play: &mut Play<T>, step: u32) {
   play.button(step % 25 < 4);
 }
 
-/// The player runs under the doom of the air at x 1894 and jumps into it: each frame then shows his
-/// name in the message of the game at the top right of the window for 159 steps, the last 39 of
-/// which fade it.
-#[test]
-fn a_doom_that_the_player_takes_shows_its_message_at_the_top_right_of_the_window() {
+/// A play whose fighter stands under the doom of the air at x 1894, with no key held.
+fn under_doom() -> (Play<End>, Shared<Net>) {
   let (mut play, net) = online([1600, 1000]);
   net.borrow_mut().world().place(Placing::Air(PackKind::Doom));
   play_steps(&mut play, &net, 3);
@@ -384,15 +381,54 @@ fn a_doom_that_the_player_takes_shows_its_message_at_the_top_right_of_the_window
   }
   play.key(&named(NamedKey::ArrowRight), false);
   play_steps(&mut play, &net, 15);
-  let mut shown = Vec::new();
+  (play, net)
+}
+
+/// Plays steps, with a jump each 60, until the fighter is down as `down` says.
+fn jump_until<T: Transport>(play: &mut Play<T>, net: &Shared<Net>, down: bool) {
+  let mut step = 0;
+  while fighter(play).downed() != down {
+    play.key(&named(NamedKey::ArrowUp), step % 60 < 3);
+    play_steps(play, net, 1);
+    step += 1;
+    assert!(step < 400, "the fighter takes the doom and rises");
+  }
+  play.key(&named(NamedKey::ArrowUp), false);
+}
+
+/// A player that asks the weapon 2 while his fighter is down sees it rise with its first weapon,
+/// and takes the weapon 2 with its key once more.
+#[test]
+fn a_player_takes_a_weapon_again_with_its_key_once_his_fighter_rises() {
+  let (mut play, net) = under_doom();
+  jump_until(&mut play, &net, true);
+  play.key(&letter("2"), true);
+  play_steps(&mut play, &net, 3);
+  assert_eq!((fighter(&play).slot, fighter(&play).weapon), (1, 0));
+  jump_until(&mut play, &net, false);
+  play_steps(&mut play, &net, 3);
+  assert_eq!((fighter(&play).slot, fighter(&play).weapon), (1, 1));
+  play.key(&letter("2"), true);
+  play_steps(&mut play, &net, 3);
+  assert_eq!((fighter(&play).slot, fighter(&play).weapon), (2, 2));
+}
+
+/// The player runs under the doom of the air at x 1894 and jumps into it: each frame then shows his
+/// name in the message of the game at the top right of the window for 159 steps, the last 39 of
+/// which fade it.
+#[test]
+fn a_doom_that_the_player_takes_shows_its_message_at_the_top_right_of_the_window() {
+  let (mut play, net) = under_doom();
+  let (mut shown, mut least) = (Vec::new(), u32::MAX);
   for step in 0..400 {
     play.key(&named(NamedKey::ArrowUp), step % 60 < 3);
     let messages = play.frame(play.last.unwrap_or(0.0) + 0.025).messages;
     net.borrow_mut().step();
     assert!(messages.len() <= 1);
     shown.extend(messages);
+    least = least.min(fighter(&play).life);
   }
-  assert_eq!(fighter(&play).life, 0);
+  assert_eq!(least, 0);
   assert_eq!(shown.len(), 159);
   for message in &shown {
     let place = (message.text.as_str(), message.at, message.size);

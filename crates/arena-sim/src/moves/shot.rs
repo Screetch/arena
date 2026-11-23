@@ -391,11 +391,11 @@ impl Shot {
       (cue.effect, cue.rotation) = (Effect::Parry, 180.0 + rotation);
     } else {
       (cue.impact, cue.wounded) = (Some(impact), Some(id));
-      target.life = target.life.saturating_sub(self.damage);
       if self.blow == Some(Blow::Knockout) {
         (target.stunned, target.knocked_out) = (KNOCKOUT, true);
       }
     }
+    target.hurt(self.damage, by);
     if self.blow == Some(Blow::Brake) {
       target.brake = BRAKE;
     }

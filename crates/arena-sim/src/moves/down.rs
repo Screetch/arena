@@ -1,0 +1,63 @@
+//! The death of a fighter and its return: a fighter that leaves the world dies, a fighter at 0 life
+//! goes down, and a fighter that was down for [`DOWN`] steps rises at one of the [`SPAWNS`].
+
+use super::{Chance, Turn};
+
+/// The points of the map where a fighter that was down rises, at its feet.
+pub const SPAWNS: [[f64; 2]; 9] = [
+  [200.0, 1799.0],
+  [1000.0, 1799.0],
+  [1140.0, 949.0],
+  [1800.0, 1219.0],
+  [2800.0, 1099.0],
+  [3250.0, 949.0],
+  [3650.0, 1199.0],
+  [3400.0, 1799.0],
+  [4500.0, 1619.0],
+];
+
+/// The steps that a fighter stays down.
+const DOWN: u32 = 100;
+
+/// The protection of a fighter that rises.
+const SAFE: u32 = 10;
+
+/// The energy of a fighter that rises.
+const RISEN: f64 = 99.0;
+
+impl<C: Chance> Turn<'_, C> {
+  /// Kills a fighter that left the world through its bottom or its top, with no killer, puts a
+  /// fighter at 0 life down, and makes a fighter that was down for [`DOWN`] steps rise.
+  pub(super) fn cycle(&mut self) {
+    let (height, fighter) = (f64::from(self.map.height), &mut *self.fighter);
+    if fighter.life != 0 {
+      if fighter.y > height + 200.0 || fighter.y < -1000.0 {
+        (fighter.life, fighter.last_hit) = (0, None);
+      }
+      return;
+    }
+    if fighter.down_time == 0 {
+      fighter.show_weapon(0);
+      fighter.down_time = 1;
+    }
+    if fighter.down_time < DOWN {
+      fighter.down_time += 1;
+      return;
+    }
+    let [x, y] = SPAWNS[spawn(self.chance.chance())];
+    let fighter = &mut *self.fighter;
+    (fighter.x, fighter.y, fighter.life, fighter.energy) = (x, y, fighter.most(), RISEN);
+    (fighter.down_time, fighter.safe, fighter.last_hit, fighter.slot) = (0, SAFE, None, 1);
+    fighter.show_weapon(1 + (fighter.role - 1) * 3);
+  }
+}
+
+/// The place in [`SPAWNS`] that a chance from 0 to 1, which it never gives, chooses.
+#[expect(
+  clippy::cast_possible_truncation,
+  clippy::cast_sign_loss,
+  reason = "a chance from 0 to 1, which it never gives, times 9 truncates to a place from 0 to 8"
+)]
+fn spawn(chance: f64) -> usize {
+  (chance * 9.0) as usize
+}
