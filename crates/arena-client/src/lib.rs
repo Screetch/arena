@@ -5,6 +5,7 @@
 //! its colour and its opacity.
 
 pub mod cells;
+mod down;
 pub mod font;
 #[cfg(test)]
 mod gpu;

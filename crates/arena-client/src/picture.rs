@@ -99,7 +99,7 @@ impl Picture {
   /// Draws `line` with its font at the scale of the picture, so that its glyphs stay sharp.
   fn line(&mut self, line: &Line, writing: &impl Writing) {
     let size = line.size * self.scale;
-    let written = writing.write(&line.text, line.family, size);
+    let written = writing.write(&line.text, line.family, [size; 2]);
     let at = self.pixel(line.at);
     let at = if line.centred { [at[0] - written.width / 2.0, at[1] - size / 2.0] } else { at };
     self.text(&written, at, line.colour);
@@ -168,12 +168,12 @@ impl Picture {
 
   /// Draws the cover of `written` blurred by a Gaussian of `sigma` pixels in `colour`, with its
   /// origin at the nearest whole pixel to the pixel `at`, as a canvas draws the shadow of a text.
-  /// The pad of `written` holds the blur of a sigma up to a third of it.
   pub fn shadow(&mut self, written: &Written, at: [f64; 2], sigma: f64, colour: [u8; 3]) {
+    let written = padded(written, steps(3.0 * sigma).unsigned_abs().into());
     let size = written.size.map(|side| side as usize);
     let covers: Vec<f64> = written.mask.iter().map(|&cover| f64::from(cover) / 255.0).collect();
     let blurred = blur(&blur(&covers, size, sigma, [1, 0]), size, sigma, [0, 1]);
-    self.covered(written, &blurred, at, colour);
+    self.covered(&written, &blurred, at, colour);
   }
 
   fn covered(&mut self, written: &Written, covers: &[f64], at: [f64; 2], colour: [u8; 3]) {
@@ -225,6 +225,19 @@ impl Picture {
       }
     }
   }
+}
+
+/// `written` with `pad` more pixels of no cover on each side, which hold the reach of a blur.
+fn padded(written: &Written, pad: u32) -> Written {
+  let [width, height] = written.size;
+  let wide = width + 2 * pad;
+  let mut mask = vec![0; (wide * (height + 2 * pad)) as usize];
+  for (row, line) in (pad..).zip(written.mask.chunks(width.max(1) as usize)) {
+    let start = (row * wide + pad) as usize;
+    mask[start..start + line.len()].copy_from_slice(line);
+  }
+  let origin = written.origin.map(|at| at + f64::from(pad));
+  Written { size: [wide, height + 2 * pad], mask, origin, ..*written }
 }
 
 /// The covers of a drawing of `size` pixels, blurred along `along` by a Gaussian of `sigma`
@@ -313,9 +326,9 @@ mod tests {
       f64::from(u8::try_from(text.len()).expect("a short text"))
     }
 
-    fn write(&self, text: &str, family: Family, size: f64) -> Written {
+    fn write(&self, text: &str, family: Family, size: [f64; 2]) -> Written {
       let length = u32::try_from(text.len()).expect("a short text");
-      let width = self.width(text, family, size);
+      let width = self.width(text, family, size[0]);
       Written {
         size: [length, 1],
         mask: vec![255; text.len()],

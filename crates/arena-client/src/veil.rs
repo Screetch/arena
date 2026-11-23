@@ -8,7 +8,7 @@
 use crate::picture::{POINTS, Picture};
 
 /// The width and the height of the stage of the veil, in its units.
-const STAGE: [f64; 2] = [700.0, 500.0];
+pub(crate) const STAGE: [f64; 2] = [700.0, 500.0];
 
 /// The radius of each corner of the stage, in its units.
 const CORNER: f64 = 3.0;

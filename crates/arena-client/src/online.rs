@@ -5,10 +5,10 @@
 //! plays them at once on a copy of the last state of the server, so the player feels no delay on
 //! his own moves. It shows each other fighter between the last two states, about 100 ms in the
 //! past, and plays the effects, the drops and the takes of the packs that the server started. A
-//! doom that a fighter takes says so to the player for 160 steps, and a hit that wounds the fighter
-//! of the player shows the red veil. No code here waits for a
-//! message, reads a clock or starts a thread: the frames give the time, and the transport gives
-//! what came.
+//! doom that a fighter takes says so to the player for 160 steps, a hit that wounds the fighter
+//! of the player shows the red veil, and the death of that fighter keeps the name of its killer.
+//! No code here waits for a message, reads a clock or starts a thread: the frames give the time,
+//! and the transport gives what came.
 
 #[cfg(test)]
 pub(crate) mod fake;
@@ -145,6 +145,18 @@ struct Seen {
   said: VecDeque<Said>,
   /// The veil of the hits that wounded the fighter of the player.
   veil: Veil,
+  /// The death of the fighter of the player, while the shown step holds it down.
+  death: Option<Death>,
+}
+
+/// The death of the fighter of the player, from the first shown step that holds it down to its
+/// rise.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Death {
+  /// The fighter that killed it, with the name that the killer had at the first shown step of the
+  /// death, which stays when the killer leaves. It is none when the fighter killed itself or left
+  /// the world, and when its killer left the game before the state that showed the death.
+  pub(crate) killer: Option<(Id, String)>,
 }
 
 /// The link of the client to the server, and what it shows of the world of the server.
@@ -173,6 +185,8 @@ pub(crate) struct Scene<'a> {
   pub(crate) said: &'a VecDeque<Said>,
   /// The opacity of the veil of the hits that wounded the fighter of the player, from 0 to 1.
   pub(crate) veil: f64,
+  /// The death of the fighter of the player, while the shown step holds it down.
+  pub(crate) death: Option<&'a Death>,
 }
 
 impl<T: Transport> Session<T> {
@@ -265,13 +279,13 @@ impl<T: Transport> Session<T> {
     let shown = seen.timeline.state().fighters().get(&joined.me);
     let mine = seen.predicted.fighters().get(&joined.me).zip(shown).map(|(mine, shown)| {
       let mut mine = mine.clone();
-      mine.life = shown.life;
+      (mine.life, mine.down_time) = (shown.life, shown.down_time);
       (joined.me, mine)
     });
     fighters.extend(mine);
     let (state, show, names) = (seen.timeline.state(), seen.timeline.show(), &seen.names);
-    let (said, veil) = (&seen.said, seen.veil.opacity());
-    Some(Scene { me: joined.me, fighters, state, show, names, said, veil })
+    let (said, veil, death) = (&seen.said, seen.veil.opacity(), seen.death.as_ref());
+    Some(Scene { me: joined.me, fighters, state, show, names, said, veil, death })
   }
 
   fn read(&mut self, bytes: &[u8]) {
@@ -329,6 +343,7 @@ impl Joined {
       let me = Some(self.me);
       let wounded = |start: &Start| matches!(start, Start::Effect(cue) if cue.wounded == me);
       seen.veil.step(started.iter().any(wounded));
+      seen.mourn(self.me);
     }
   }
 
@@ -351,12 +366,24 @@ impl Joined {
       seen.timeline.take(shared);
     } else {
       let (timeline, said, veil) = (Timeline::new(shared), VecDeque::new(), Veil::default());
-      self.seen = Some(Seen { predicted, timeline, names, said, veil });
+      self.seen = Some(Seen { predicted, timeline, names, said, veil, death: None });
     }
   }
 }
 
 impl Seen {
+  /// Holds the death of the fighter `me` while the shown step holds it down, with its killer and
+  /// the name of the killer at the first shown step of the death.
+  fn mourn(&mut self, me: Id) {
+    let Self { timeline, names, death, .. } = self;
+    let kept = death.take();
+    let down = timeline.state().fighters().get(&me).filter(|fighter| fighter.downed());
+    *death = down.map(|fighter| {
+      let named = |id: Id| Some((id, names.get(&id)?.clone()));
+      kept.unwrap_or_else(|| Death { killer: fighter.last_hit.and_then(named) })
+    });
+  }
+
   /// Says "<name> may R.I.P" for each doom that `started` takes, with the name of the fighter that
   /// took it, then ages each message by a step. A fighter that left the last state has no name, and
   /// its doom says nothing.

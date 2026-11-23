@@ -80,6 +80,19 @@ impl Net {
     &mut self.world
   }
 
+  /// Gives the name `name` to the fighter `id` of no client, as a hello names the fighter of a
+  /// client.
+  pub(crate) fn name(&mut self, id: Id, name: &str) {
+    self.names.insert(id, name.to_owned());
+  }
+
+  /// Takes the fighter `id` of no client and its name out of the game, as the server takes out a
+  /// client that leaves.
+  pub(crate) fn leave(&mut self, id: Id) {
+    self.world.remove(id);
+    self.names.remove(&id);
+  }
+
   /// Plays one step: the server hears each message that is due, applies the next step of intents
   /// of each player, and sends the state after each [`STATE_EVERY`] steps.
   pub(crate) fn step(&mut self) {

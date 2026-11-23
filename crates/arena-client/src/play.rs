@@ -50,6 +50,16 @@ pub struct Named {
   pub at: [f64; 2],
   /// The size of its font, in pixels.
   pub size: f64,
+  /// Its opacity, from 0 to 1: the opacity of its fighter.
+  pub opacity: f64,
+}
+
+/// The screen of a player whose fighter is down, over the whole view.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Down {
+  /// The name of the fighter that killed his fighter, as it was at the death, or none when his
+  /// fighter killed itself or left the world.
+  pub killer: Option<String>,
 }
 
 /// A message of the game on the window, in Arial, aligned to its right.
@@ -69,13 +79,15 @@ pub struct Message {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Shown {
   /// The characters of the world and of the bar of the life of the player, in the order that they
-  /// cover each other.
+  /// cover each other, each fighter and the bar at the opacity of its fighter.
   pub sprites: Vec<Drawn>,
   /// The name of each fighter that the server named.
   pub names: Vec<Named>,
   /// The opacity of the red veil over the whole view, from 0 to 1, which a hit that wounds the
   /// fighter of the player shows. It covers the names and lies under the messages.
   pub veil: f64,
+  /// The screen of the death of the fighter of the player, over the veil and under the messages.
+  pub down: Option<Down>,
   /// The messages of the game, the oldest at the top.
   pub messages: Vec<Message>,
   /// The pointer of the game, while the pointer of the window stands over the play.
@@ -166,7 +178,8 @@ impl<T: Transport> Play<T> {
       .map(|(name, fighter)| {
         let [x, y] = [fighter.x + NAME[0], fighter.y + NAME[1]];
         let at = [matrix[0] * x + matrix[4], matrix[3] * y + matrix[5]];
-        Named { name: name.clone(), at, size: NAME_SIZE * self.view.scale() }
+        let (size, opacity) = (NAME_SIZE * self.view.scale(), fighter.opacity());
+        Named { name: name.clone(), at, size, opacity }
       })
       .collect()
   }
@@ -297,13 +310,17 @@ impl<T: Transport> Play<T> {
       None
     };
     let (sprites, names, messages) = (self.sprites(now % 1000.0), self.names(), self.messages());
-    let veil = self.session.scene().map_or(0.0, |scene| scene.veil);
-    Shown { sprites, names, veil, messages, pointer }
+    let scene = self.session.scene();
+    let veil = scene.as_ref().map_or(0.0, |scene| scene.veil);
+    let death = scene.as_ref().and_then(|scene| scene.death);
+    let down =
+      death.map(|death| Down { killer: death.killer.as_ref().map(|(_, name)| name.clone()) });
+    Shown { sprites, names, veil, down, messages, pointer }
   }
 
   /// Plays one step, in which the fighter aims at the point of the map under the pointer, the
   /// pointer of the game plays the step of the fighter, and the camera moves a quarter of the way
-  /// to the fighter.
+  /// to the fighter, or to its killer while it is down and its killer plays.
   fn step(&mut self) {
     let scale = self.view.scale();
     self.intents.aim = [0, 1].map(|axis| self.camera[axis] + self.pixel[axis] / scale);
@@ -314,15 +331,25 @@ impl<T: Transport> Play<T> {
       self.intents.slot = fighter.slot;
     }
     self.down = fighter.downed();
+    let [x, y] = self.watched().unwrap_or([fighter.x, fighter.y]);
     self.pointer.choose(fighter.slot, fighter.role);
     let charging = fighter.pressed && fighter.charge > 0;
     let charge = charging.then(|| u16::try_from(fighter.charge).unwrap_or(u16::MAX));
     self.pointer.step(charge, energy.unwrap_or(fighter.energy));
     let [width, height] = self.view.shown();
-    let target = framed(fighter.x - width / 2.0, width, f64::from(FIRST.width));
+    let target = framed(x - width / 2.0, width, f64::from(FIRST.width));
     self.camera[0] += (target - self.camera[0]) * 0.25;
-    let target = framed(fighter.y - height * 0.6, height, f64::from(FIRST.height));
+    let target = framed(y - height * 0.6, height, f64::from(FIRST.height));
     self.camera[1] += (target - self.camera[1]) * 0.25;
+  }
+
+  /// The feet of the killer of the fighter of the player, while the fighter is down and its killer
+  /// plays.
+  fn watched(&self) -> Option<[f64; 2]> {
+    self.session.scene().and_then(|scene| {
+      let (killer, _) = scene.death?.killer.as_ref()?;
+      scene.fighters.get(killer).map(|fighter| [fighter.x, fighter.y])
+    })
   }
 
   fn sprites(&self, time: f64) -> Vec<Drawn> {
@@ -357,7 +384,8 @@ impl<T: Transport> Play<T> {
     }
     for fighter in scene.fighters.values() {
       let feet = mul(matrix, [1.0, 0.0, 0.0, 1.0, fighter.x + FEET[0], fighter.y + FEET[1]]);
-      drawn.extend(figure(fighter.figure(), feet, screen, time));
+      let shown = figure(fighter.figure(), feet, screen, time);
+      drawn.extend(shown.map(|shown| shown.faded(fighter.opacity())));
     }
     for shot in scene.state.shots() {
       drawn.extend(effect(shot.effect(), &shot.clip, matrix, screen, time));
@@ -370,9 +398,11 @@ impl<T: Transport> Play<T> {
       drawn.extend(effect(drop.effect, &drop.clip, matrix, screen, time));
     }
     let mine = scene.fighters.get(&scene.me);
-    drawn.extend(
-      mine.and_then(|mine| health(mine.life, mine.most(), [mine.x, mine.y], matrix, screen)),
-    );
+    let bar = mine.and_then(|mine| {
+      let bar = health(mine.life, mine.most(), [mine.x, mine.y], matrix, screen);
+      bar.map(|bar| bar.faded(mine.opacity()))
+    });
+    drawn.extend(bar);
     drawn
   }
 }

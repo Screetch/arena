@@ -3,8 +3,9 @@
 arena is a multiplayer game of arenas in 2D, in Rust, at its start. The workspace of cargo, `Cargo.toml`, keeps each
 crate in `crates/`, and the crates of the game come one by one, each in a pull request. Today the workspace holds four
 crates: `crates/arena-sim`, the shared simulation, which holds the map of the world, the clips of the figure, of its
-effects, of the interface of the player and of the packs, the moves of the fighters and the hits of their shots, and
-the packs of life and of death that the world places and that a fighter takes when he passes over one;
+effects, of the interface of the player and of the packs, the moves of the fighters and the hits of their shots, the
+death of a fighter at 0 life and its return after 100 steps at a point of the map, and the packs of life and of death
+that the world places and that a fighter takes when he passes over one;
 `crates/arena-protocol`, the messages between a client and the server and their codec; `crates/arena-server`, the
 server, which runs one game on the first map for each player that connects, with its packs, with no rooms and no modes
 yet; and
@@ -12,7 +13,9 @@ yet; and
 with the keys and the mouse, and draws the world of the server as characters, with the name of each fighter over its
 figure, the bar of the life of the player over his own fighter, a message with the name of each fighter that takes a
 pack of death, a red veil over the whole view that fades in a quarter of a second each time a shot wounds his own
-fighter, and a pointer of the game in place of the pointer of the system. Claude Code reads this file through
+fighter, each fighter that is down at half opacity, and, while his own fighter is down, a screen with the name of
+his killer over the full veil, with the view on that killer, and a pointer of the game in place of the pointer of the
+system. Claude Code reads this file through
 `CLAUDE.md`, which holds only `@AGENTS.md`.
 
 The shape of the game is fixed, and each crate serves it:
