@@ -95,6 +95,10 @@ pub struct Play<T> {
   camera: [f64; 2],
   owed: f64,
   last: Option<f64>,
+  /// Says whether the fighter was down at the last step. A fighter drops each weapon that it asks
+  /// while it is down, so the player asks the weapon that it holds once it rises, and a key then
+  /// takes its weapon again.
+  down: bool,
 }
 
 impl<T: Transport> Play<T> {
@@ -112,6 +116,7 @@ impl<T: Transport> Play<T> {
       camera: [0.0, 700.0],
       owed: 0.0,
       last: None,
+      down: false,
     }
   }
 
@@ -305,6 +310,10 @@ impl<T: Transport> Play<T> {
     let energy = self.session.me().map(|fighter| fighter.energy);
     self.session.step(self.intents);
     let Some(fighter) = self.session.me() else { return };
+    if self.down && !fighter.downed() {
+      self.intents.slot = fighter.slot;
+    }
+    self.down = fighter.downed();
     self.pointer.choose(fighter.slot, fighter.role);
     let charging = fighter.pressed && fighter.charge > 0;
     let charge = charging.then(|| u16::try_from(fighter.charge).unwrap_or(u16::MAX));

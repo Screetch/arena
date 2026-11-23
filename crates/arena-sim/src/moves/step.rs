@@ -20,7 +20,7 @@ struct Sides {
 impl<C: Chance> Turn<'_, C> {
   pub(super) fn step(&mut self) {
     self.start();
-    if self.fighter.stunned == 0 {
+    if self.fighter.stunned == 0 && self.fighter.life != 0 {
       self.steer();
     }
     self.coast();
@@ -168,18 +168,27 @@ impl<C: Chance> Turn<'_, C> {
     }
   }
 
-  /// The fade of a run, the pose and the tilt in the air, the brake of the fall, and the angle of
-  /// the ground under the feet.
+  /// The fall of a fighter with no life, the fade of a run, the pose and the tilt in the air, the
+  /// brake of the fall, and the angle of the ground under the feet.
   fn coast(&mut self) {
     let (map, flip) = (self.map, body(&self.fighter.figure).scale_x);
     let still = !self.held(Key::Right) && !self.held(Key::Left);
     let fighter = &mut *self.fighter;
+    let dead = fighter.life == 0;
+    if dead {
+      fighter.wall = 0;
+      fighter.speed_x = (fighter.speed_x * 0.9).trunc();
+    }
     if still {
       fighter.speed_x = (fighter.speed_x * 0.9).trunc();
     }
     if fighter.grounded {
       fighter.air_time = 0;
-    } else {
+    }
+    if dead {
+      let pose = if fighter.grounded { Pose::Dead } else { Pose::Die };
+      (fighter.pose, fighter.forced) = (pose, Some(pose));
+    } else if !fighter.grounded {
       fighter.air_time += 1;
       if fighter.air_time > 5 {
         let speed = fighter.fall + fighter.drift_y;
@@ -270,7 +279,8 @@ impl<C: Chance> Turn<'_, C> {
   /// The hold of a wall or of a ledge that the top probes touch, and its end.
   fn cling(&mut self, sides: &Sides) {
     self.fighter.on_ledge = false;
-    if self.fighter.stunned == 0 && !self.fighter.grounded && sides.row < 1 {
+    let stands = self.fighter.life != 0;
+    if stands && self.fighter.stunned == 0 && !self.fighter.grounded && sides.row < 1 {
       for (side, touches, key) in [(-1, sides.left, Key::Left), (1, sides.right, Key::Right)] {
         if touches {
           self.hold(side, key);
@@ -291,7 +301,7 @@ impl<C: Chance> Turn<'_, C> {
       fighter.wall = 0;
       fighter.forced = fighter.forced.filter(|&pose| pose == Pose::Idle);
     }
-    if fighter.stunned != 0 {
+    if stands && fighter.stunned != 0 {
       fighter.forced = fighter.knocked_out.then_some(Pose::Knockout);
     }
   }

@@ -1,5 +1,5 @@
-//! The moves of the fighters on a map, with their shots, the hits of their shots, their effects and
-//! the drops, at [`FPS`] steps a second.
+//! The moves of the fighters on a map, with their shots, the hits of their shots, their deaths and
+//! their rises, their effects and the drops, at [`FPS`] steps a second.
 //!
 //! The rules probe points of the map, as [`Map::hit`] says, and truncate each number where they
 //! truncate it. Each sine, cosine and arc tangent comes from `libm`, and not from the system, so
@@ -8,6 +8,7 @@
 //!
 //! [`FPS`]: crate::clip::FPS
 
+mod down;
 mod drops;
 mod packs;
 mod shot;
@@ -15,11 +16,13 @@ mod step;
 
 use std::collections::BTreeMap;
 use std::f64::consts::PI;
+use std::ops::RangeInclusive;
 
 use libm::{atan2, cos, sin};
 use serde::de::{self, Unexpected};
 use serde::{Deserialize, Deserializer, Serialize};
 
+pub use down::SPAWNS;
 pub use drops::{Burst, Drop, Drops, Spray};
 pub use packs::{Pack, PackKind, Placing, Take, Taking};
 use packs::{Packs, SYNC};
@@ -130,6 +133,10 @@ pub enum Pose {
   WallRun,
   /// Lies knocked out, after the blow of a bomb.
   Knockout,
+  /// Falls with no life.
+  Die,
+  /// Lies on the ground with no life.
+  Dead,
 }
 
 impl Pose {
@@ -146,6 +153,8 @@ impl Pose {
       Self::Ledge => "hang2",
       Self::WallRun => "wallrun",
       Self::Knockout => "knockout",
+      Self::Die => "die",
+      Self::Dead => "die2",
     }
   }
 }
@@ -202,8 +211,20 @@ pub struct Fighter {
   /// Says whether the blow of a bomb knocked it out once: each stun since then shows
   /// [`Pose::Knockout`].
   pub knocked_out: bool,
-  /// Its life, from 0 to [`Fighter::most`]. A fighter at 0 takes no more hits, and still moves.
+  /// Its life, from 0 to [`Fighter::most`]. A fighter at 0 life falls with no key, no click, no
+  /// shot, no change of weapon or of role, no special and no pack, and no shot touches it.
   pub life: u32,
+  /// The steps since it went down, from 2 to 100 while it is down, else 0. The first step at 0
+  /// life puts its weapon away and puts it down, and the step after its 100th step down makes it
+  /// rise at one of the [`SPAWNS`], which the chance of its world chooses, with its full life, 99
+  /// of energy, the first weapon of its role, no last hitter and a protection of 10.
+  pub down_time: u32,
+  /// Its protection: while it is not 0, no shot touches the fighter. It falls by 1 at each fourth
+  /// step.
+  pub safe: u32,
+  /// The fighter whose shot last touched it since it last rose. No shot touches a fighter that is
+  /// down, so its last hitter is its killer, or none when it killed itself or left the world.
+  pub last_hit: Option<Id>,
   /// The steps until it can jump in the air again.
   pub air_jump_wait: u32,
   /// Its energy, from 0 to 100.
@@ -217,7 +238,7 @@ pub struct Fighter {
   /// Its role, from 1 to 3.
   #[serde(deserialize_with = "role")]
   pub role: u8,
-  /// Its weapon, from 1 to 9.
+  /// Its weapon, from 1 to 9, or 0 for none while it is down.
   #[serde(deserialize_with = "weapon")]
   pub weapon: u8,
   /// The key of its weapon, from 1 to 3.
@@ -246,6 +267,9 @@ pub struct Fighter {
   intents: Intents,
   held: [bool; 5],
   thrust: bool,
+  /// The key of a weapon that it asked while it was down, which it does not take until it asks
+  /// another.
+  dropped: Option<u8>,
 }
 
 /// An effect that plays where a fighter started it, until its script removes it.
@@ -349,25 +373,26 @@ struct Turn<'a, C> {
 }
 
 struct Weapon {
-  shot: Kind,
+  shot: Option<Kind>,
   delay: u32,
   energy: f64,
   pressure: bool,
   guard: bool,
 }
 
-/// The weapons, from 1 to 9: their shot, the steps between two shots, the energy of a shot,
+/// The weapons, from 0, none, to 9: their shot, the steps between two shots, the energy of a shot,
 /// whether a held button charges the shot, and whether it parries as a shield.
-const WEAPONS: [Weapon; 9] = [
-  Weapon { shot: Kind::Arrow, delay: 5, energy: 15.0, pressure: true, guard: false },
-  Weapon { shot: Kind::Slash, delay: 15, energy: 20.0, pressure: false, guard: false },
-  Weapon { shot: Kind::SmokeBomb, delay: 60, energy: 40.0, pressure: true, guard: false },
-  Weapon { shot: Kind::Sweep, delay: 5, energy: 17.0, pressure: false, guard: false },
-  Weapon { shot: Kind::Spear, delay: 15, energy: 15.0, pressure: true, guard: false },
-  Weapon { shot: Kind::ShieldBash, delay: 27, energy: 20.0, pressure: false, guard: true },
-  Weapon { shot: Kind::Fireball, delay: 5, energy: 15.0, pressure: true, guard: false },
-  Weapon { shot: Kind::Lightning, delay: 1, energy: 10.0, pressure: false, guard: false },
-  Weapon { shot: Kind::Shockwave, delay: 8, energy: 15.0, pressure: false, guard: false },
+const WEAPONS: [Weapon; 10] = [
+  Weapon { shot: None, delay: 10, energy: 0.0, pressure: false, guard: false },
+  Weapon { shot: Some(Kind::Arrow), delay: 5, energy: 15.0, pressure: true, guard: false },
+  Weapon { shot: Some(Kind::Slash), delay: 15, energy: 20.0, pressure: false, guard: false },
+  Weapon { shot: Some(Kind::SmokeBomb), delay: 60, energy: 40.0, pressure: true, guard: false },
+  Weapon { shot: Some(Kind::Sweep), delay: 5, energy: 17.0, pressure: false, guard: false },
+  Weapon { shot: Some(Kind::Spear), delay: 15, energy: 15.0, pressure: true, guard: false },
+  Weapon { shot: Some(Kind::ShieldBash), delay: 27, energy: 20.0, pressure: false, guard: true },
+  Weapon { shot: Some(Kind::Fireball), delay: 5, energy: 15.0, pressure: true, guard: false },
+  Weapon { shot: Some(Kind::Lightning), delay: 1, energy: 10.0, pressure: false, guard: false },
+  Weapon { shot: Some(Kind::Shockwave), delay: 8, energy: 15.0, pressure: false, guard: false },
 ];
 
 impl Fighter {
@@ -399,6 +424,9 @@ impl Fighter {
       stunned: 0,
       knocked_out: false,
       life: 0,
+      down_time: 0,
+      safe: 0,
+      last_hit: None,
       air_jump_wait: 0,
       energy: 100.0,
       thrusted: false,
@@ -420,6 +448,7 @@ impl Fighter {
       intents,
       held: [false; 5],
       thrust: false,
+      dropped: None,
     };
     fighter.choose(role);
     fighter
@@ -438,6 +467,22 @@ impl Fighter {
   /// The most life of the fighter, which its role gives: 150 in the role 2, else 100.
   pub fn most(&self) -> u32 {
     if self.role == 2 { 150 } else { 100 }
+  }
+
+  /// Says whether the fighter is down, from its first step at 0 life to its rise.
+  pub fn downed(&self) -> bool {
+    self.down_time != 0
+  }
+
+  /// The opacity of the fighter: 0.5 while it is down, else 1.
+  pub fn opacity(&self) -> f64 {
+    if self.downed() { 0.5 } else { 1.0 }
+  }
+
+  /// Takes `damage` from a shot of `by`, which becomes its last hitter, even with no damage.
+  fn hurt(&mut self, damage: u32, by: Id) {
+    self.life = self.life.saturating_sub(damage);
+    self.last_hit = Some(by);
   }
 
   /// Says whether `(x, y)` lies near enough for a shot to look for the fighter there.
@@ -515,6 +560,9 @@ impl Fighter {
   }
 
   fn press(&mut self) {
+    if self.life == 0 {
+      return;
+    }
     self.pressed = true;
     self.charge = 1;
     if !weapon_of(self.weapon).pressure {
@@ -704,7 +752,9 @@ impl<C: Chance> World<C> {
   }
 
   /// Plays one step: the intents of each fighter, the clips, the shots and their hits, the moves of
-  /// each fighter in the order of the ids, a gain of energy and a shot each fourth step, the drops,
+  /// each fighter in the order of the ids, then its death, its fall or its rise, as
+  /// [`Fighter::down_time`] says, then each fourth step a fall of each protection, and a gain of
+  /// energy and a shot for each fighter, the drops,
   /// the bursts that a caller or a hit asked, a sync of the packs each fourth step, and the takes
   /// of the packs by each fighter in the order of the ids. Gives what the step started: the
   /// effects, the bursts of drops and the takes.
@@ -739,7 +789,14 @@ impl<C: Chance> World<C> {
       fighter.reload += 1;
     }
     self.fly();
-    self.each(false, |turn| turn.act(tick));
+    self.each(false, |turn| turn.act());
+    self.each(false, |turn| turn.cycle());
+    if tick.is_multiple_of(4) {
+      for fighter in self.state.fighters.values_mut() {
+        fighter.safe = fighter.safe.saturating_sub(1);
+      }
+      self.each(false, |turn| turn.sync());
+    }
     self.drops.tick(&self.map);
     for burst in std::mem::take(&mut self.state.bursts) {
       let seed = seed_of(self.state.chance.chance());
@@ -787,7 +844,7 @@ impl<C: Chance> World<C> {
   }
 
   /// Moves each shot, the newest first, and hurts each fighter but its thrower that it touches, in
-  /// the order of the ids, unless the fighter has no life left.
+  /// the order of the ids, unless the fighter has no life left or a protection.
   #[expect(clippy::expect_used, reason = "a fighter that leaves takes its shots in flight")]
   fn fly(&mut self) {
     let State { fighters, shots, stuck, bursts, .. } = &mut self.state;
@@ -809,8 +866,8 @@ impl<C: Chance> World<C> {
         }
         for (&id, target) in &mut *fighters {
           let (x, y) = (shot.clip.x, shot.clip.y);
-          if id == shot.by || target.life == 0 || !target.near(x, y) || !shot.hits(id, target, hand)
-          {
+          let shielded = target.life == 0 || target.safe != 0;
+          if id == shot.by || shielded || !target.near(x, y) || !shot.hits(id, target, hand) {
             continue;
           }
           let (cue, burst) = shot.hurt(id, target);
@@ -834,14 +891,21 @@ impl<C: Chance> World<C> {
 }
 
 impl<C: Chance> Turn<'_, C> {
-  /// Takes the intents of the fighter: its role, its weapon, its aim, its keys and its button.
+  /// Takes the intents of the fighter: its role, its weapon, its aim, its keys and its button. A
+  /// fighter that is down takes no role and no weapon, and drops the weapon that it asks then.
   fn heed(&mut self) {
-    let intents = self.fighter.intents;
-    if (1..=3).contains(&intents.role) && intents.role != self.fighter.role {
-      self.fighter.choose(intents.role);
+    let (intents, fighter) = (self.fighter.intents, &mut *self.fighter);
+    let stands = fighter.life != 0;
+    if stands && (1..=3).contains(&intents.role) && intents.role != fighter.role {
+      fighter.choose(intents.role);
     }
-    if (1..=3).contains(&intents.slot) && intents.slot != self.fighter.slot {
-      self.fighter.change_weapon(intents.slot);
+    if !stands {
+      fighter.dropped = Some(intents.slot);
+    } else if fighter.dropped != Some(intents.slot) {
+      fighter.dropped = None;
+      if (1..=3).contains(&intents.slot) && intents.slot != fighter.slot {
+        fighter.change_weapon(intents.slot);
+      }
     }
     [self.fighter.aim_x, self.fighter.aim_y] = intents.aim;
     let special = Key::Special as usize;
@@ -860,14 +924,16 @@ impl<C: Chance> Turn<'_, C> {
     }
   }
 
-  /// The charge, the moves, and a gain of energy and a shot each fourth step.
-  fn act(&mut self, tick: u64) {
+  /// The charge and the moves.
+  fn act(&mut self) {
     self.fighter.charge();
     self.step();
-    if tick.is_multiple_of(4) {
-      self.fighter.gain();
-      self.fire();
-    }
+  }
+
+  /// The gain of energy and the shot of each fourth step.
+  fn sync(&mut self) {
+    self.fighter.gain();
+    self.fire();
   }
 
   fn spawn(&mut self, effect: Effect, at: [f64; 2], rotation: f64, scale_y: f64) {
@@ -887,7 +953,7 @@ impl<C: Chance> Turn<'_, C> {
 
   fn special(&mut self) {
     let fighter = &mut *self.fighter;
-    if fighter.stunned != 0 {
+    if fighter.stunned != 0 || fighter.life == 0 {
       return;
     }
     match fighter.role {
@@ -951,7 +1017,8 @@ impl<C: Chance> Turn<'_, C> {
   fn shoot(&mut self, attack: u32) {
     let fighter = &mut *self.fighter;
     let weapon = weapon_of(fighter.weapon);
-    if fighter.stunned != 0 {
+    let Some(kind) = weapon.shot else { return };
+    if fighter.stunned != 0 || fighter.life == 0 {
       return;
     }
     let extra = if weapon.pressure { f64::from(attack) } else { 0.0 };
@@ -973,7 +1040,7 @@ impl<C: Chance> Turn<'_, C> {
     let rotation = fighter.figure.rotation + arm(&fighter.figure).rotation;
     let (hand, serial, by) = (fighter.hand(), *self.serial, self.id);
     let launch = Launch { x, y, rotation, attack, hand, serial, by };
-    let (shot, recoil) = Shot::new(weapon.shot, &launch, &mut *self.chance);
+    let (shot, recoil) = Shot::new(kind, &launch, &mut *self.chance);
     match recoil {
       Some(Recoil::Brake) => self.fighter.brake = 10,
       Some(Recoil::Stun) => self.fighter.stunned = 30,
@@ -984,7 +1051,7 @@ impl<C: Chance> Turn<'_, C> {
 }
 
 fn weapon_of(weapon: u8) -> &'static Weapon {
-  &WEAPONS[usize::from(weapon - 1)]
+  &WEAPONS[usize::from(weapon)]
 }
 
 /// Says whether `point` lies inside the quadrilateral of `corners`, whose sides all turn the same
@@ -1054,24 +1121,24 @@ fn sitting(figure: &Clip) -> bool {
 
 /// Reads a role, which lies from 1 to 3.
 fn role<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u8, D::Error> {
-  u8::deserialize(deserializer).and_then(|value| ranged(value, 3))
+  u8::deserialize(deserializer).and_then(|value| ranged(value, 1..=3))
 }
 
-/// Reads a weapon, which lies from 1 to 9.
+/// Reads a weapon, which lies from 0 to 9.
 fn weapon<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u8, D::Error> {
-  u8::deserialize(deserializer).and_then(|value| ranged(value, 9))
+  u8::deserialize(deserializer).and_then(|value| ranged(value, 0..=9))
 }
 
 /// Reads the key of a weapon, which lies from 1 to 3.
 fn slot<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u8, D::Error> {
-  u8::deserialize(deserializer).and_then(|value| ranged(value, 3))
+  u8::deserialize(deserializer).and_then(|value| ranged(value, 1..=3))
 }
 
-fn ranged<E: de::Error>(value: u8, most: u8) -> Result<u8, E> {
-  if (1..=most).contains(&value) {
+fn ranged<E: de::Error>(value: u8, range: RangeInclusive<u8>) -> Result<u8, E> {
+  if range.contains(&value) {
     return Ok(value);
   }
-  Err(E::invalid_value(Unexpected::Unsigned(value.into()), &"a number from 1 to its most"))
+  Err(E::invalid_value(Unexpected::Unsigned(value.into()), &"a number in its range"))
 }
 
 /// Reads the figure of a fighter, which only the clip of the figure can be.

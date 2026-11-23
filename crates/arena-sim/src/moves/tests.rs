@@ -1,14 +1,17 @@
-//! The scenes of the moves and the fights: each file of `scenes/` or of `fights/` gives a role, a
-//! start, a seed and steps on its first line, then a line for each step that it plays: the point
-//! that the fighter aims at in the step, then the state of the world after it. A fight adds three
-//! targets, which its steps can arm and aim before they play.
+//! The scenes of the moves, the fights and the deaths: each file of `scenes/`, of `fights/` or of
+//! `deaths/` gives a role, a start, a seed and steps on its first line, then a line for each step
+//! that it plays: the point that the fighter aims at in the step, then the state of the world after
+//! it. A fight and a death add three targets, which the steps of a fight can arm and aim before
+//! they play.
 //!
 //! A step is a number of steps to play, a key held or let go (`+up`, `-special`), a weapon (`w2`),
 //! the button of the shots (`+mouse`, `-mouse`), or drops thrown from a point
-//! (`splash:900,1700,90,5`). A line of a scene holds the aim, the fighter, the shots in flight, the
+//! (`splash:900,1700,90,5`). The steps of a death also change the world, as [`alter`] says. A line
+//! of a scene holds the aim, the fighter, the shots in flight, the
 //! stuck shots, the effects, the drops and the stains, and a line of a fight the aim, each fighter,
-//! the hits of the shots in flight and the effects, parted by `|`, each item parted by `,`. A part
-//! `=` is the same as on the line before.
+//! the hits of the shots in flight and the effects, and a line of a death the aim and each fighter
+//! with its death, parted by `|`, each item parted by `,`. A part `=` is the same as on the line
+//! before.
 
 use super::shot::{Kind, Launch};
 use super::{
@@ -202,6 +205,12 @@ fn play(name: &str, text: &str, records: &Records) {
   let mut frame = 0;
   for step in &head[start..] {
     let Ok(count) = step.parse::<u32>() else {
+      if alter(&mut world, step) {
+        for copy in &mut copies {
+          alter(copy, step);
+        }
+        continue;
+      }
       if let Some(burst) = act(&mut intents, step) {
         for one in std::iter::once(&mut world).chain(&mut copies) {
           one.burst(burst);
@@ -238,6 +247,32 @@ fn play(name: &str, text: &str, records: &Records) {
     }
   }
   assert_eq!(lines.next(), None, "{name} gives more steps than it plays");
+}
+
+/// Plays a step that changes the world as a hand would: `hit:<a>,<b>,<damage>` hurts the fighter
+/// `b` with a shot of the fighter `a`, `place:<n>,<x>,<y>` puts the feet of the fighter `n` at
+/// `(x, y)`, and `life:<n>,<life>` gives it `life`, where the fighter `n` has the id `n + 1`. Says
+/// whether the step was one of these.
+fn alter(world: &mut World<Seeded>, step: &str) -> bool {
+  let Some((verb, at)) = step.split_once(':') else { return false };
+  let id = |n: f64| Id(whole(n) + 1);
+  match verb {
+    "hit" => {
+      let [by, n, damage] = numbers(at);
+      target(world, id(n)).hurt(whole(damage), id(by));
+    }
+    "place" => {
+      let [n, x, y] = numbers(at);
+      let fighter = target(world, id(n));
+      (fighter.x, fighter.y) = (x, y);
+    }
+    "life" => {
+      let [n, life] = numbers(at);
+      target(world, id(n)).life = whole(life);
+    }
+    _ => return false,
+  }
+  true
 }
 
 /// Asserts that each impact that a step `started` names the fighter whose life it took, as `lives`
@@ -342,6 +377,38 @@ fn each_fight_plays_to_the_state_that_it_records_at_each_step() {
   each(&Records { folder: "fights", count: 13, setup: arena, state: fight });
 }
 
+/// The state of a death as its files give it: each fighter, with its place, its pose, its life, its
+/// opacity, its time down, its protection, its last hitter, its energy, its weapon and what it
+/// sees: `none`, `suicide`, or the id of its killer.
+fn death(world: &World<Seeded>) -> Vec<Vec<Value>> {
+  let fighter = |fighter: &Fighter| {
+    let label = named(fighter.figure(), "spr").label().unwrap_or("null").to_owned();
+    let id = |id: Id| number(f64::from(id.0));
+    let hitter = fighter.last_hit.map_or_else(|| Value::Word("-".to_owned()), id);
+    let screen = match (fighter.downed(), fighter.last_hit) {
+      (false, _) => Value::Word("none".to_owned()),
+      (true, None) => Value::Word("suicide".to_owned()),
+      (true, Some(killer)) => id(killer),
+    };
+    let counts = [fighter.life].map(f64::from).map(number);
+    let down = [fighter.down_time, fighter.safe].map(f64::from).map(number);
+    let weapon = [fighter.slot, fighter.weapon].map(f64::from).map(number);
+    let mut row = vec![number(fighter.x), number(fighter.y), Value::Word(label)];
+    row.extend(counts.into_iter().chain([number(fighter.opacity())]).chain(down));
+    row.extend([hitter, number(fighter.energy)].into_iter().chain(weapon).chain([screen]));
+    row
+  };
+  vec![joined(world.fighters().values().map(fighter))]
+}
+
+/// Each death plays with its fighter and its three targets, which fall, lie and rise at each step
+/// as the rules give, and each world that a copy of its state rebuilds every 50 steps gives the
+/// same state at each later step.
+#[test]
+fn each_death_plays_to_the_state_that_it_records_at_each_step() {
+  each(&Records { folder: "deaths", count: 5, setup: arena, state: death });
+}
+
 /// The world of a fight in which the fighter of the role 3 strikes the target 2 with lightnings for
 /// 60 steps, with that target at `life`, and what each step started.
 fn struck(life: u32) -> (World<Seeded>, Vec<Start>) {
@@ -356,11 +423,9 @@ fn struck(life: u32) -> (World<Seeded>, Vec<Start>) {
   (world, started)
 }
 
-/// A fighter at 0 life takes no hit, no impact and no parry, and still moves. A fighter that
-/// changes its role takes the full life of its new role.
+/// A fighter at 0 life takes no hit, no impact and no parry.
 #[test]
-#[expect(clippy::float_cmp, reason = "a run on flat ground moves by whole units")]
-fn a_fighter_with_no_life_takes_no_hit_and_a_new_role_gives_it_full_life() {
+fn a_fighter_with_no_life_takes_no_hit() {
   let hits = |started: &[Start]| {
     let hit = |start: &&Start| matches!(start, Start::Effect(cue) if matches!(cue.effect, Effect::Impact | Effect::Parry));
     started.iter().filter(hit).count()
@@ -369,18 +434,35 @@ fn a_fighter_with_no_life_takes_no_hit_and_a_new_role_gives_it_full_life() {
   assert_eq!((target(&mut world, Id(2)).life, hits(&started)), (0, 10));
   let (mut world, started) = struck(0);
   assert_eq!((target(&mut world, Id(2)).life, hits(&started)), (0, 0));
-  let x = target(&mut world, Id(2)).x;
-  let mut intents = target(&mut world, Id(2)).intents;
-  intents.keys[Key::Right as usize] = true;
-  for _ in 0..10 {
-    assert!(world.intend(Id(2), intents));
+}
+
+/// A fighter that goes down with the button held throws no shot, takes no role and no weapon
+/// while it is down, and takes the role that it asks once it rises, with the full life of that
+/// role and its first weapon.
+#[test]
+fn a_fighter_that_is_down_throws_no_shot_and_takes_its_role_once_it_rises() {
+  let mut world = World::new(FIRST, Seeded::new(1));
+  assert!(world.add(ME, 3));
+  let intents = Intents { button: true, slot: 2, ..me(&world).intents };
+  assert!(world.intend(ME, intents));
+  for _ in 0..8 {
     world.frame();
   }
-  assert_eq!(target(&mut world, Id(2)).x - x, 102.0);
-  assert!(world.intend(Id(2), Intents { role: 2, ..intents }));
+  assert!(!world.shots().is_empty());
+  fighter(&mut world.state).life = 0;
+  assert!(world.intend(ME, Intents { role: 2, slot: 3, ..intents }));
+  for _ in 0..99 {
+    world.frame();
+  }
+  let fighter = me(&world);
+  assert!(world.shots().is_empty());
+  assert_eq!((fighter.role, fighter.life, fighter.weapon, fighter.down_time), (3, 0, 0, 100));
   world.frame();
-  let target = target(&mut world, Id(2));
-  assert_eq!((target.life, target.most()), (150, 150));
+  let fighter = me(&world);
+  assert_eq!((fighter.role, fighter.life, fighter.weapon, fighter.down_time), (3, 100, 7, 0));
+  world.frame();
+  let fighter = me(&world);
+  assert_eq!((fighter.role, fighter.life, fighter.slot, fighter.weapon), (2, 150, 1, 4));
 }
 
 /// The intents of the fighter `id` at `step` of a brawl: it runs, jumps, plays its special,
@@ -515,7 +597,7 @@ fn a_state_travels_whole_and_not_with_a_fighter_or_a_shot_out_of_its_range() {
   let broken: [fn(&mut State<Seeded>); 8] = [
     |state| fighter(state).life = 151,
     |state| fighter(state).role = 4,
-    |state| fighter(state).weapon = 0,
+    |state| fighter(state).weapon = 10,
     |state| fighter(state).slot = 4,
     |state| fighter(state).figure = Effect::Arrow.clip(),
     |state| fighter(state).intents.aim = [f64::NAN, 0.0],
