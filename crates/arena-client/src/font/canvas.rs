@@ -99,8 +99,11 @@ impl Writing for CanvasFont {
   fn write(&self, text: &str, family: Family, size: f64) -> Written {
     let font = format!("{size}px {}", css(family));
     self.context.set_font(&font);
+    self.context.set_text_baseline("alphabetic");
+    let alphabetic = self.context.measure_text(text).expect("the canvas measures text");
     self.context.set_text_baseline("top");
     let metrics = self.context.measure_text(text).expect("the canvas measures text");
+    let ascent = alphabetic.font_bounding_box_ascent() - metrics.font_bounding_box_ascent();
     let low = [
       (-metrics.actual_bounding_box_left()).min(0.0).floor(),
       (-metrics.actual_bounding_box_ascent()).min(0.0).floor(),
@@ -115,7 +118,7 @@ impl Writing for CanvasFont {
     self.context.set_text_baseline("top");
     self.context.set_text_align("left");
     self.context.fill_text(text, origin[0], origin[1]).expect("the canvas draws text");
-    Written { size, mask: self.mask(size), origin, width: metrics.width() }
+    Written { size, mask: self.mask(size), origin, width: metrics.width(), ascent }
   }
 }
 

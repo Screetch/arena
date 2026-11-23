@@ -9,12 +9,15 @@ use crate::font::{Family, Glyphs, Writing};
 use crate::login::{Login, SIZE, placed};
 use crate::paint::{Painter, Plan, Tile};
 use crate::picture::Picture;
-use crate::play::{Named, Shown};
+use crate::play::{Message, Named, Shown};
 use crate::sprites::Drawn;
 use crate::view::View;
 
 /// The sigma of the glow of a name, in pixels: half the blur of the shadow of its canvas.
 const GLOW: f64 = 1.0;
+
+/// The colour of a message of the game.
+const SAID: [u8; 3] = [0xff, 0x66, 0x66];
 
 /// The tiles of a map that the painter drew at the scale of the last view.
 ///
@@ -43,8 +46,8 @@ impl<G: Glyphs + Writing> Screen<G> {
   }
 
   /// Draws on `target` the part of the map that `view` shows, and over it what the play shows: the
-  /// characters of its sprites in their order, the name of each fighter over them, and the pointer
-  /// of the game over all.
+  /// characters of its sprites in their order, the name of each fighter over them, the messages of
+  /// the game, and the pointer of the game over all.
   pub fn draw(&mut self, view: &View, shown: &Shown, target: &wgpu::TextureView) {
     let grid = Grid::new(view.scale());
     if self.grid != Some(grid) {
@@ -67,6 +70,7 @@ impl<G: Glyphs + Writing> Screen<G> {
     let mut baked: Vec<(Tile, [i32; 2])> =
       shown.sprites.iter().flat_map(|drawn| self.sprite(drawn)).collect();
     baked.extend(shown.names.iter().map(|named| self.name(named)));
+    baked.extend(shown.messages.iter().map(|message| self.message(message)));
     baked.extend(shown.pointer.iter().flat_map(|drawn| self.sprite(drawn)));
     let mut tiles: Vec<(&Tile, [i32; 2])> = spots
       .iter()
@@ -106,6 +110,16 @@ impl<G: Glyphs + Writing> Screen<G> {
     picture.text(&written, written.origin, [255; 3]);
     let [x, y] = named.at;
     let corner = [x - written.width / 2.0 - written.origin[0], y - written.origin[1]];
+    (self.painter.picture(&picture), corner.map(|at| pixel(at.round())))
+  }
+
+  /// The texture of a message of the game, with the pixel of its top left corner.
+  fn message(&self, message: &Message) -> (Tile, [i32; 2]) {
+    let written = self.painter.font().write(&message.text, Family::Arial, message.size);
+    let mut picture = Picture::new(written.size, 1.0, [0.0, 0.0]);
+    picture.faded(&written, written.origin, SAID, message.opacity);
+    let [x, y] = message.at;
+    let corner = [x - written.width - written.origin[0], y - written.ascent - written.origin[1]];
     (self.painter.picture(&picture), corner.map(|at| pixel(at.round())))
   }
 
@@ -154,7 +168,7 @@ mod tests {
   use crate::cells::{Glyph, Look, Patch};
   use crate::gpu::Gpu;
   use crate::login::Login;
-  use crate::play::{Named, Shown};
+  use crate::play::{Message, Named, Shown};
   use crate::sprites::Drawn;
   use crate::view::View;
 
@@ -197,6 +211,24 @@ mod tests {
     shown.pointer = Some(Drawn { patch, glyphs: vec![glyph], look: Look::PLAIN });
     let pixels = gpu.painted([80, 50], |target| screen.draw(&view, &shown, target));
     assert_eq!(at(&pixels, 37, 20), [255, 0, 0, 255]);
+  }
+
+  #[test]
+  fn a_message_of_the_game_shows_in_its_colour_and_its_opacity_with_its_right_edge_at_its_place() {
+    const BACK: [u8; 4] = [43, 47, 58, 255];
+    let gpu = Gpu::held();
+    let mut screen = Screen::new(gpu.painter(), Map { blocks: &[], ramps: &[], ..FIRST });
+    let view = View::new(&FIRST, [80, 50]);
+    let message =
+      |opacity| Message { text: "AB".to_owned(), at: [60.0, 20.0], size: 12.0, opacity };
+    let shown = Shown { messages: vec![message(1.0)], ..Shown::default() };
+    let pixels = gpu.painted([80, 50], |target| screen.draw(&view, &shown, target));
+    let at = |pixels: &[[u8; 4]], x: usize, y: usize| pixels[y * 80 + x];
+    assert_eq!((at(&pixels, 48, 20), at(&pixels, 49, 20)), ([255, 102, 102, 255], BACK));
+    let shown = Shown { messages: vec![message(0.5)], ..Shown::default() };
+    let pixels = gpu.painted([80, 50], |target| screen.draw(&view, &shown, target));
+    let half = at(&pixels, 48, 20);
+    assert!((148..=150).contains(&half[0]) && (74..=76).contains(&half[1]), "{half:?}");
   }
 
   #[test]

@@ -6,7 +6,9 @@ use arena_protocol::{
   Answer, Client, Hello, Misnamed, Refusal, Server, Shared, Steps, VERSION, Welcome,
 };
 use arena_sim::map::FIRST;
-use arena_sim::moves::{Fighter, Id, Intents, Key, START, Seeded, World};
+use arena_sim::moves::{
+  Fighter, Id, Intents, Key, Pack, PackKind, START, Seeded, Start, Take, World,
+};
 
 use super::fake::{End, Faults, Net, Script};
 use super::{Heard, Session};
@@ -298,4 +300,52 @@ fn a_session_that_leaves_the_server_takes_its_fighter_out_of_the_world() {
   assert!(net.borrow_mut().world().fighters().is_empty());
   play(&mut session, &net, idle());
   assert!(!session.open() && session.me().is_none());
+}
+
+fn doom(id: u32, by: Id) -> Start {
+  Start::Take(Take { pack: Pack { id, kind: PackKind::Doom, x: 0, y: 0 }, by })
+}
+
+/// The shown step 2 plays a doom of each named fighter, a heal and a doom of a fighter that left,
+/// and the shown step 3 four dooms more: each doom of a named fighter says its name for 160
+/// steps, and 5 messages show at most.
+#[test]
+fn each_doom_that_a_shown_step_plays_says_the_name_of_its_taker_for_160_steps() {
+  let mut session = welcomed();
+  let mut world = World::new(FIRST, Seeded::new(1));
+  assert!(world.add(Id(4), 1) && world.add(Id(5), 2));
+  let names = BTreeMap::from([(Id(4), "Hello".to_owned()), (Id(5), "Other".to_owned())]);
+  let state = |world: &World<Seeded>, starts| {
+    let shared = Shared { world: world.state().clone(), starts, names: names.clone() };
+    Heard::Message(shared.encode().state(0))
+  };
+  world.frame();
+  hear(&mut session, state(&world, Vec::new()));
+  for _ in 0..8 {
+    world.frame();
+  }
+  let heal =
+    Start::Take(Take { pack: Pack { id: 9, kind: PackKind::Heal, x: 0, y: 0 }, by: Id(4) });
+  let mut starts = vec![Vec::new(); 8];
+  starts[0] = vec![doom(1, Id(4)), heal, doom(2, Id(7)), doom(3, Id(5))];
+  starts[1] = (4..8).map(|id| doom(id, Id(4))).collect();
+  hear(&mut session, state(&world, starts));
+  let said = |session: &Scripted| {
+    let scene = session.scene().expect("the scene");
+    scene.said.iter().map(|said| (said.text.clone(), said.left)).collect::<Vec<_>>()
+  };
+  let (hello, other) =
+    (|left| ("Hello may R.I.P".to_owned(), left), |left| ("Other may R.I.P".to_owned(), left));
+  session.step(idle());
+  assert_eq!(said(&session), [hello(159), other(159)]);
+  session.step(idle());
+  assert_eq!(said(&session), [other(158), hello(159), hello(159), hello(159), hello(159)]);
+  for _ in 0..157 {
+    session.step(idle());
+  }
+  assert_eq!(said(&session), [other(1), hello(2), hello(2), hello(2), hello(2)]);
+  session.step(idle());
+  assert_eq!(said(&session), vec![hello(1); 4]);
+  session.step(idle());
+  assert_eq!(said(&session), []);
 }

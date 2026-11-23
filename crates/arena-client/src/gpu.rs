@@ -16,8 +16,8 @@ impl Glyphs for Halves {
   }
 }
 
-/// Writes each text as one full pixel in its pad, with an advance of half its size for each
-/// character.
+/// Writes each text as one full pixel in its pad, on its baseline at the top of its em box, with an
+/// advance of half its size for each character.
 impl Writing for Halves {
   fn width(&self, text: &str, _: Family, size: f64) -> f64 {
     size / 2.0 * f64::from(u8::try_from(text.len()).unwrap_or(u8::MAX))
@@ -28,7 +28,7 @@ impl Writing for Halves {
     let across = 2 * PAD + 1;
     let mut mask = vec![0; (across * across) as usize];
     mask[(PAD * across + PAD) as usize] = 255;
-    Written { size: [across; 2], mask, origin: [f64::from(PAD); 2], width }
+    Written { size: [across; 2], mask, origin: [f64::from(PAD); 2], width, ascent: 0.0 }
   }
 }
 

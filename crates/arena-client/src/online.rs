@@ -4,7 +4,8 @@
 //! The server is the one authority. The client sends the intents of each step of its player, and
 //! plays them at once on a copy of the last state of the server, so the player feels no delay on
 //! his own moves. It shows each other fighter between the last two states, about 100 ms in the
-//! past, and plays the effects and the drops that the server started. No code here waits for a
+//! past, and plays the effects, the drops and the takes of the packs that the server started. A
+//! doom that a fighter takes says so to the player for 160 steps. No code here waits for a
 //! message, reads a clock or starts a thread: the frames give the time, and the transport gives
 //! what came.
 
@@ -25,7 +26,7 @@ use arena_protocol::{
   Answer, Client, Error, Hello, REPEATS, Refusal, Server, State, Steps, VERSION, Welcome,
 };
 use arena_sim::map::FIRST;
-use arena_sim::moves::{Fighter, Id, Intents, Seeded, World};
+use arena_sim::moves::{Fighter, Id, Intents, PackKind, Seeded, Take, World};
 
 #[cfg(target_arch = "wasm32")]
 pub use page::Socket;
@@ -36,6 +37,19 @@ use timeline::Timeline;
 /// The steps of intents that wait for the server at most: a second. Past them, the client drops the
 /// oldest, which the server no longer applies.
 const PENDING: usize = 40;
+
+/// The steps that a message of the game shows.
+const SAID: u32 = 160;
+
+/// The messages of the game that show at most. A new one takes the place of the oldest.
+const KEPT: usize = 5;
+
+/// A message of the game to the player, and the steps that it still shows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Said {
+  pub(crate) text: String,
+  pub(crate) left: u32,
+}
 
 /// What carries the messages between the client and the server, as a WebSocket of the system or of
 /// the browser.
@@ -124,6 +138,8 @@ struct Seen {
   timeline: Timeline,
   /// The name of each fighter of the last state.
   names: BTreeMap<Id, String>,
+  /// The messages of the game that show, the oldest first.
+  said: VecDeque<Said>,
 }
 
 /// The link of the client to the server, and what it shows of the world of the server.
@@ -148,6 +164,8 @@ pub(crate) struct Scene<'a> {
   pub(crate) show: &'a World<Seeded>,
   /// The name of each fighter of the last state.
   pub(crate) names: &'a BTreeMap<Id, String>,
+  /// The messages of the game that show, the oldest first.
+  pub(crate) said: &'a VecDeque<Said>,
 }
 
 impl<T: Transport> Session<T> {
@@ -245,7 +263,7 @@ impl<T: Transport> Session<T> {
     });
     fighters.extend(mine);
     let (state, show, names) = (seen.timeline.state(), seen.timeline.show(), &seen.names);
-    Some(Scene { me: joined.me, fighters, state, show, names })
+    Some(Scene { me: joined.me, fighters, state, show, names, said: &seen.said })
   }
 
   fn read(&mut self, bytes: &[u8]) {
@@ -298,7 +316,8 @@ impl Joined {
     if let Some(seen) = &mut self.seen {
       seen.predicted.intend(self.me, intents);
       seen.predicted.frame();
-      seen.timeline.advance();
+      let takes = seen.timeline.advance();
+      seen.say(&takes);
     }
   }
 
@@ -316,12 +335,31 @@ impl Joined {
       predicted.intend(self.me, intents);
       predicted.frame();
     }
-    match &mut self.seen {
-      Some(seen) => {
-        (seen.predicted, seen.names) = (predicted, names);
-        seen.timeline.take(shared);
-      }
-      None => self.seen = Some(Seen { predicted, timeline: Timeline::new(shared), names }),
+    if let Some(seen) = &mut self.seen {
+      (seen.predicted, seen.names) = (predicted, names);
+      seen.timeline.take(shared);
+    } else {
+      let (timeline, said) = (Timeline::new(shared), VecDeque::new());
+      self.seen = Some(Seen { predicted, timeline, names, said });
     }
+  }
+}
+
+impl Seen {
+  /// Says "<name> may R.I.P" for each doom of `takes`, with the name of the fighter that took it,
+  /// then ages each message by a step. A fighter that left the last state has no name, and its
+  /// doom says nothing.
+  fn say(&mut self, takes: &[Take]) {
+    for take in takes.iter().filter(|take| take.pack.kind == PackKind::Doom) {
+      let Some(name) = self.names.get(&take.by) else { continue };
+      self.said.push_back(Said { text: format!("{name} may R.I.P"), left: SAID });
+      if self.said.len() > KEPT {
+        self.said.pop_front();
+      }
+    }
+    for said in &mut self.said {
+      said.left -= 1;
+    }
+    self.said.retain(|said| said.left > 0);
   }
 }

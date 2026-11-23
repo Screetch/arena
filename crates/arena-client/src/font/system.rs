@@ -30,6 +30,8 @@ struct Laid<'a> {
   font: PxScaleFont<&'a FontVec>,
   glyphs: Vec<ab_glyph::Glyph>,
   width: f32,
+  /// The depth of the baseline under the top of the em box.
+  top: f32,
 }
 
 /// Why no font of the system can draw the glyphs.
@@ -101,7 +103,7 @@ impl SystemFont {
       pen += scaled.h_advance(id);
       last = Some(id);
     }
-    Laid { font: scaled, glyphs, width: pen }
+    Laid { font: scaled, glyphs, width: pen, top }
   }
 }
 
@@ -171,7 +173,7 @@ impl Writing for SystemFont {
   }
 
   fn write(&self, text: &str, family: Family, size: f64) -> Written {
-    let Laid { font, glyphs, width } = self.laid(text, family, size);
+    let Laid { font, glyphs, width, top } = self.laid(text, family, size);
     let outlines: Vec<_> =
       glyphs.into_iter().filter_map(|glyph| font.outline_glyph(glyph)).collect();
     let (mut low, mut high) = ([0.0_f32; 2], [0.0_f32; 2]);
@@ -192,7 +194,8 @@ impl Writing for SystemFont {
         *pixel = byte(held + coverage * (1.0 - held));
       });
     }
-    Written { size, mask, origin: shift.map(f64::from), width: f64::from(width) }
+    let (origin, width, ascent) = (shift.map(f64::from), f64::from(width), f64::from(top));
+    Written { size, mask, origin, width, ascent }
   }
 }
 

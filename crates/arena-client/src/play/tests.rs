@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use arena_protocol::{Answer, Client, Server, VERSION, Welcome};
 use arena_sim::clip::Clip;
-use arena_sim::moves::{Burst, Fighter, Id, Intents, Key as Move, Placing, START, Spray};
+use arena_sim::moves::{Burst, Fighter, Id, Intents, Key as Move, PackKind, Placing, START, Spray};
 use winit::keyboard::{Key, NamedKey};
 
 use super::Play;
@@ -365,4 +365,40 @@ fn two_clients_that_get_the_same_messages_show_the_same_cells() {
 fn hold<T: Transport>(play: &mut Play<T>, step: u32) {
   play.key(&named(NamedKey::ArrowRight), step % 60 < 30);
   play.button(step % 25 < 4);
+}
+
+/// The player runs under the doom of the air at x 1894 and jumps into it: each frame then shows his
+/// name in the message of the game at the top right of the window for 159 steps, the last 39 of
+/// which fade it.
+#[test]
+fn a_doom_that_the_player_takes_shows_its_message_at_the_top_right_of_the_window() {
+  let (mut play, net) = online([1600, 1000]);
+  net.borrow_mut().world().place(Placing::Air(PackKind::Doom));
+  play_steps(&mut play, &net, 3);
+  play.key(&named(NamedKey::ArrowRight), true);
+  let mut ran = 0;
+  while fighter(&play).x < 1830.0 {
+    play_steps(&mut play, &net, 1);
+    ran += 1;
+    assert!(ran < 200, "the fighter runs to the doom");
+  }
+  play.key(&named(NamedKey::ArrowRight), false);
+  play_steps(&mut play, &net, 15);
+  let mut shown = Vec::new();
+  for step in 0..400 {
+    play.key(&named(NamedKey::ArrowUp), step % 60 < 3);
+    let messages = play.frame(play.last.unwrap_or(0.0) + 0.025).messages;
+    net.borrow_mut().step();
+    assert!(messages.len() <= 1);
+    shown.extend(messages);
+  }
+  assert_eq!(fighter(&play).life, 0);
+  assert_eq!(shown.len(), 159);
+  for message in &shown {
+    let place = (message.text.as_str(), message.at, message.size);
+    assert_eq!(place, ("Player may R.I.P", [1600.0 - 10.0 * 1.2, 40.0 * 1.2], 12.0 * 1.2));
+  }
+  let fading: Vec<f64> =
+    shown.iter().map(|message| message.opacity).filter(|&opacity| opacity < 1.0).collect();
+  assert_eq!(fading, (1..40).rev().map(|left| f64::from(left) / 40.0).collect::<Vec<_>>());
 }
