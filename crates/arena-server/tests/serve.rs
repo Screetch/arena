@@ -21,7 +21,9 @@ use arena_protocol::{
 };
 use arena_server::{Error, run, serve};
 use arena_sim::map::FIRST;
-use arena_sim::moves::{Fighter, Id, Impact, Intents, Key, START, Spray, Start, World};
+use arena_sim::moves::{
+  Fighter, Id, Impact, Intents, Key, Pack, PackKind, Placing, START, Spray, Start, Take, World,
+};
 use futures_util::{SinkExt, StreamExt};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -40,7 +42,7 @@ type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 async fn started() -> SocketAddr {
   let listener = TcpListener::bind("127.0.0.1:0").await.expect("a free port binds");
   let address = listener.local_addr().expect("a bound port has an address");
-  tokio::spawn(serve(listener));
+  tokio::spawn(serve(listener, Placing::Spots));
   address
 }
 
@@ -183,6 +185,59 @@ async fn one_fires_at_the_other_and_both_see_the_same_hit() {
   assert_eq!((started().filter(spark).count(), started().filter(embers).count()), (1, 1));
 }
 
+/// The intents of the step `sequence` of a player of the role 1 that walks from the start onto the
+/// platform over the spot at x 700: it runs to the right from its step 2 to its step 48, and holds
+/// the jump from its step 29 to its step 38.
+fn walking(sequence: u32) -> Intents {
+  let mut keys = [false; 5];
+  keys[Key::Right as usize] = (2..=48).contains(&sequence);
+  keys[Key::Up as usize] = (29..=38).contains(&sequence);
+  Intents { keys, aim: [START[0] + 100.0, START[1] - 60.0], button: false, slot: 1, role: 1 }
+}
+
+/// One walks onto the heal of the spot at x 700, which it takes: both see the same take, and the
+/// same life of the walker. The walk sends each step of intents before the server needs it, so
+/// that the server plays each step of the walk in its turn.
+#[tokio::test]
+async fn one_walks_over_a_heal_and_both_see_the_same_take() {
+  let address = started().await;
+  let (mut one, mut two) = (connected(address).await, connected(address).await);
+  let walker = joined(&mut one, 1).await;
+  joined(&mut two, 1).await;
+  let pack = Pack { id: 0, kind: PackKind::Heal, x: 700, y: 1615 };
+  let took = move |state: &State| {
+    state
+      .shared
+      .starts
+      .iter()
+      .flatten()
+      .any(|start| *start == Start::Take(Take { pack, by: walker }))
+  };
+  let walk = async {
+    let (mut sent, mut applied): (u32, u32) = (0, 0);
+    loop {
+      while sent < applied + 4 {
+        sent += 1;
+        let intents = [2, 1, 0].map(|back: u32| walking(sent.saturating_sub(back).max(1)));
+        send(&mut one, &Client::Intents(Steps { sequence: sent, intents })).await;
+      }
+      let state = state(&mut one).await;
+      if took(&state) {
+        return state;
+      }
+      applied = state.applied;
+    }
+  };
+  let (first, second) = tokio::join!(
+    async { timeout(LIMIT, walk).await.expect("the take comes in time") },
+    until(&mut two, took)
+  );
+  assert_eq!(first.shared, second.shared);
+  assert_eq!(fighters(&first.shared)[&walker].life, 100);
+  let world = World::from_state(FIRST, first.shared.world);
+  assert!(world.packs().iter().all(|standing| standing.id != 0));
+}
+
 #[tokio::test]
 async fn one_leaves_and_its_fighter_leaves_the_state_of_the_other() {
   let address = started().await;
@@ -295,7 +350,8 @@ fn the_binary_refuses_another_command_line_and_says_its_shape() {
   assert_eq!(output.status.code(), Some(1));
   assert_eq!(
     String::from_utf8_lossy(&output.stderr),
-    "the command line is not arena-server [--listen <address>], as arena-server --listen 127.0.0.1:7800\n"
+    "the command line is not arena-server [--listen <address>] [--pickups spots|air|doom], as \
+     arena-server --listen 127.0.0.1:7800 --pickups spots\n"
   );
   assert!(output.stdout.is_empty());
 }

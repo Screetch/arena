@@ -10,7 +10,7 @@ use arena_protocol::{
   named,
 };
 use arena_sim::map::FIRST;
-use arena_sim::moves::{Id, Intents, Seeded, Start, World};
+use arena_sim::moves::{Id, Intents, Placing, Seeded, Start, World};
 
 /// The seed of the chance of the world.
 const SEED: u32 = 1;
@@ -49,7 +49,8 @@ struct Queue {
   waiting: VecDeque<(u32, Intents)>,
 }
 
-/// The one game of the server: one world on the first map, and the link of each client.
+/// The one game of the server: one world on the first map, with its packs, and the link of each
+/// client.
 pub(crate) struct Game {
   world: World<Seeded>,
   links: BTreeMap<Id, Link>,
@@ -62,14 +63,11 @@ pub(crate) struct Game {
 }
 
 impl Game {
-  pub(crate) fn new() -> Self {
-    Self {
-      world: World::new(FIRST, Seeded::new(SEED)),
-      links: BTreeMap::new(),
-      next: 1,
-      starts: Vec::new(),
-      names: BTreeMap::new(),
-    }
+  /// The game whose world places its packs as `placing` says.
+  pub(crate) fn new(placing: Placing) -> Self {
+    let mut world = World::new(FIRST, Seeded::new(SEED));
+    world.place(placing);
+    Self { world, links: BTreeMap::new(), next: 1, starts: Vec::new(), names: BTreeMap::new() }
   }
 
   /// Opens the link of a client that connects, and gives its id, which the fighter of its player

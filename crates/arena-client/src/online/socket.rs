@@ -147,6 +147,7 @@ mod tests {
   use arena_protocol::{Answer, Client, Hello, Refusal, Server, VERSION, Welcome};
   use arena_server::serve;
   use arena_sim::map::FIRST;
+  use arena_sim::moves::Placing;
   use arena_sim::moves::{Id, World};
   use futures_util::{SinkExt, StreamExt};
   use tokio::net::TcpListener;
@@ -178,7 +179,7 @@ mod tests {
   /// A server of arena, which serves until the test drops its runtime, and its URL.
   fn server() -> (Runtime, String) {
     let (runtime, listener, url) = listening();
-    runtime.spawn(serve(listener));
+    runtime.spawn(serve(listener, Placing::Spots));
     (runtime, url)
   }
 

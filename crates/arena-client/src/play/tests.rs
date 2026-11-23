@@ -4,14 +4,14 @@ use std::rc::Rc;
 
 use arena_protocol::{Answer, Client, Server, VERSION, Welcome};
 use arena_sim::clip::Clip;
-use arena_sim::moves::{Burst, Fighter, Id, Intents, Key as Move, START, Spray};
+use arena_sim::moves::{Burst, Fighter, Id, Intents, Key as Move, Placing, START, Spray};
 use winit::keyboard::{Key, NamedKey};
 
 use super::Play;
 use crate::hud::{HEALTH_LOOK, health};
 use crate::online::fake::{End, Faults, Net, Script};
 use crate::online::{Heard, Transport};
-use crate::sprites::FIGURE;
+use crate::sprites::{FIGURE, PACK};
 
 type Shared<T> = Rc<RefCell<T>>;
 
@@ -243,6 +243,35 @@ fn a_frame_measures_the_stuck_shots_the_stains_the_figure_the_shots_the_effects_
   assert_eq!((counts, scene.show.drops().live().len()), ([1, 1, 3], 6));
   assert_eq!(figure, 2, "the stuck arrow and the stain lie under the figure");
   assert_eq!(drawn.len(), figure + 2 + 3 + 2, "4 drops lie out of the view and show nothing");
+}
+
+/// The player walks onto the heal of the spot at x 700 of the server: the frame shows the packs of
+/// the server near the camera, and then the take of that heal in place of the heal.
+#[test]
+fn a_frame_shows_the_packs_near_the_camera_and_the_take_of_a_heal() {
+  let (mut play, net) = online([1600, 1000]);
+  net.borrow_mut().world().place(Placing::Spots);
+  play_steps(&mut play, &net, 3);
+  let shown = |play: &mut Play<End>| {
+    let drawn = play.frame(play.last.unwrap_or(0.0) + 0.025).sprites;
+    let scene = play.session.scene().expect("the scene");
+    let packs = drawn.iter().filter(|drawn| drawn.look == PACK).count();
+    (scene.state.packs().len(), scene.show.takes().len(), packs)
+  };
+  play.key(&named(NamedKey::ArrowRight), true);
+  play_steps(&mut play, &net, 27);
+  play.key(&named(NamedKey::ArrowUp), true);
+  play_steps(&mut play, &net, 10);
+  play.key(&named(NamedKey::ArrowUp), false);
+  play_steps(&mut play, &net, 10);
+  play.key(&named(NamedKey::ArrowRight), false);
+  let mut seen = vec![shown(&mut play)];
+  for _ in 0..20 {
+    play_steps(&mut play, &net, 1);
+    seen.push(shown(&mut play));
+  }
+  seen.dedup();
+  assert_eq!(seen, [(5, 0, 2), (5, 1, 2), (4, 1, 2)], "the heal at x 1500 shows too");
 }
 
 /// A fighter of the server strikes the fighter of the player with lightnings: the frame shows the

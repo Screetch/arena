@@ -3,9 +3,11 @@
 arena is a multiplayer game of arenas in 2D, in Rust, at its start. The workspace of cargo, `Cargo.toml`, keeps each
 crate in `crates/`, and the crates of the game come one by one, each in a pull request. Today the workspace holds four
 crates: `crates/arena-sim`, the shared simulation, which holds the map of the world, the clips of the figure, of its
-effects and of the interface of the player, and the moves of the fighters and the hits of their shots;
+effects, of the interface of the player and of the packs, the moves of the fighters and the hits of their shots, and
+the packs of life and of death that the world places and that a fighter takes when he passes over one;
 `crates/arena-protocol`, the messages between a client and the server and their codec; `crates/arena-server`, the
-server, which runs one game on the first map for each player that connects, with no rooms and no modes yet; and
+server, which runs one game on the first map for each player that connects, with its packs, with no rooms and no modes
+yet; and
 `crates/arena-client`, the client, which plays a fighter on that server under the name with which its player signs in,
 with the keys and the mouse, and draws the world of the server as characters, with the name of each fighter over its
 figure, the bar of the life of the player over his own fighter, and a pointer of the game in place of the pointer of
@@ -225,11 +227,13 @@ fix what your change broke, and report what was broken before.
 - `python3 script/title.py "<title>"`: check the title of a pull request, as the check `the title` does.
 - `sh script/build-slot.sh cargo build -p arena-server`, then `target/debug/arena-server`: start the server locally. It
   listens for WebSockets on `127.0.0.1:7800`, the port `PORT` of `crates/arena-protocol`, or on the address that
-  `--listen <address>` gives. It prints one line when it starts, and one with the name of the player when a player
+  `--listen <address>` gives. It puts a pack of life on each spot of the map, or, with `--pickups air`, packs of life
+  at random points of the air, or, with `--pickups doom`, packs of death there, so that a person can see each kind. It prints one line when it starts, and one with the name of the player when a player
   joins or leaves, and it runs until you stop it: `kill <pid>` sends SIGTERM, and the server prints one line and exits
   with 0. Do not start it with `cargo run` through `script/build-slot.sh`: the slot would stay held for as long as the
   server runs, and the builds of the other worktrees would wait for it.
-- To play locally with several players, a person starts the server as the line above says, then builds the client with
+- To play locally with several players, a person starts the server as the line above says, with `--pickups air` or
+  `--pickups doom` to see the packs in the air, then builds the client with
   `sh script/build-slot.sh cargo build -p arena-client` and starts `target/debug/arena-client` once for each player,
   each in a terminal of its own. Each client opens a window on its sign-in screen: the player types his name, from 1 to
   12 letters from A to Z or digits, and sends it with Enter or the button LOGIN !. The client then plays on the server

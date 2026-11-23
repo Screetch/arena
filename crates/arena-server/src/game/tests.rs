@@ -2,7 +2,7 @@ use arena_protocol::{
   Answer, Client, Hello, Misnamed, Refusal, Server, Shared, State, Steps, VERSION, Welcome,
 };
 use arena_sim::map::FIRST;
-use arena_sim::moves::{Id, Intents, START, Seeded, World};
+use arena_sim::moves::{Id, Intents, Placing, START, Seeded, World};
 
 use std::collections::BTreeMap;
 
@@ -59,7 +59,7 @@ fn intents(game: &Game, id: Id) -> Intents {
 
 #[test]
 fn a_hello_gives_a_welcome_and_a_fighter_of_its_role_at_the_start() {
-  let mut game = Game::new();
+  let mut game = Game::new(Placing::Spots);
   let id = game.open();
   assert_eq!(id, Id(1));
   let joined = Answer::Joined { fighter: id, step: 0, name: "Hello".to_owned() };
@@ -72,10 +72,11 @@ fn a_hello_gives_a_welcome_and_a_fighter_of_its_role_at_the_start() {
 
 #[test]
 fn each_player_gets_the_state_after_each_state_every_steps_and_a_link_with_no_hello_none() {
-  let mut game = Game::new();
+  let mut game = Game::new(Placing::Spots);
   let (one, two) = (joined(&mut game, 1), joined(&mut game, 3));
   game.open();
   let mut world = World::new(FIRST, Seeded::new(SEED));
+  world.place(Placing::Spots);
   assert!(world.add(one, 1) && world.add(two, 3));
   assert_eq!(game.tick(1), []);
   let first = world.frame();
@@ -95,7 +96,7 @@ fn each_player_gets_the_state_after_each_state_every_steps_and_a_link_with_no_he
 
 #[test]
 fn the_world_applies_one_step_of_intents_of_a_player_at_each_step_in_the_order_of_sequences() {
-  let mut game = Game::new();
+  let mut game = Game::new(Placing::Spots);
   let id = joined(&mut game, 1);
   let step = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0].map(aiming);
   let of = |sequence: u32| step[sequence as usize - 1];
@@ -127,7 +128,7 @@ fn a_hello_of_another_version_or_role_gets_a_refusal_and_its_link_ends() {
     (hello(VERSION, 1, "Hello_1"), Refusal::Name(Misnamed::Character)),
     (hello(VERSION, 1, "ABCDEFGHIJKLM"), Refusal::Name(Misnamed::Long)),
   ] {
-    let mut game = Game::new();
+    let mut game = Game::new(Placing::Spots);
     let id = game.open();
     assert_eq!(
       game.hear(id, &bytes),
@@ -140,7 +141,7 @@ fn a_hello_of_another_version_or_role_gets_a_refusal_and_its_link_ends() {
 
 #[test]
 fn a_message_out_of_its_turn_ends_its_link() {
-  let mut game = Game::new();
+  let mut game = Game::new(Placing::Spots);
   for bytes in [steps(1, [aiming(0.0); 3]), vec![7, 7, 7]] {
     let id = game.open();
     assert_eq!(game.hear(id, &bytes), [Do::End(id)]);
@@ -153,7 +154,7 @@ fn a_message_out_of_its_turn_ends_its_link() {
 
 #[test]
 fn a_link_that_closes_takes_its_fighter_out_of_the_world_once() {
-  let mut game = Game::new();
+  let mut game = Game::new(Placing::Spots);
   let (one, two) = (joined(&mut game, 1), joined(&mut game, 2));
   let waiting = game.open();
   assert_eq!(game.close(one), [Do::End(one), Do::Say("player 1 Player1 leaves".to_owned())]);
@@ -164,7 +165,7 @@ fn a_link_that_closes_takes_its_fighter_out_of_the_world_once() {
 
 #[test]
 fn the_ids_skip_the_ids_that_a_link_holds_when_they_wrap() {
-  let mut game = Game::new();
+  let mut game = Game::new(Placing::Spots);
   assert_eq!([game.open(), game.open()], [Id(1), Id(2)]);
   game.next = u32::MAX;
   assert_eq!([game.open(), game.open(), game.open()], [Id(u32::MAX), Id(0), Id(3)]);
@@ -172,7 +173,7 @@ fn the_ids_skip_the_ids_that_a_link_holds_when_they_wrap() {
 
 #[test]
 fn a_late_timer_plays_at_most_5_steps_and_says_how_many_it_drops() {
-  let mut game = Game::new();
+  let mut game = Game::new(Placing::Spots);
   let id = joined(&mut game, 1);
   let done = game.tick(8);
   assert_eq!(done.first(), Some(&Do::Say("the timer drops 3 steps".to_owned())));
@@ -182,7 +183,7 @@ fn a_late_timer_plays_at_most_5_steps_and_says_how_many_it_drops() {
 
 #[test]
 fn a_name_that_a_fighter_holds_with_any_case_takes_the_first_free_number_until_it_leaves() {
-  let mut game = Game::new();
+  let mut game = Game::new(Placing::Spots);
   let (first, name) = named(&mut game, "Hello");
   assert_eq!(name, "Hello");
   assert_eq!(named(&mut game, "hello").1, "Hello_1");

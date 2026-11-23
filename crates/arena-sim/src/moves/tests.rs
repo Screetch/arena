@@ -12,8 +12,8 @@
 
 use super::shot::{Kind, Launch};
 use super::{
-  Burst, Drop, Drops, Fighter, Id, Intents, Key, START, Seeded, Shot, Spawn, Spray, Start, State,
-  World,
+  Burst, Drop, Drops, Fighter, Id, Intents, Key, Placing, START, Seeded, Shot, Spawn, Spray, Start,
+  State, World,
 };
 use crate::clip::{Clip, Effect};
 use crate::map::{Block, FIRST, Map};
@@ -453,12 +453,13 @@ fn the_order_of_the_ids_rules_each_step_and_not_the_order_of_adding() {
 }
 
 /// A world with no fighter that starts what each step of another world lists, after the same step,
-/// holds the same effects and the same drops.
+/// holds the same effects, the same drops and the same takes of packs.
 #[test]
-fn a_world_that_starts_what_a_step_lists_holds_the_same_effects_and_drops() {
+fn a_world_that_starts_what_a_step_lists_holds_the_same_effects_drops_and_takes() {
   let (mut source, mut shown) =
     (World::new(FIRST, Seeded::new(5)), World::new(FIRST, Seeded::new(9)));
-  let mut kinds = [0; 3];
+  source.place(Placing::Spots);
+  let mut kinds = [0; 4];
   for step in 0..300 {
     let started = brawl_step(&mut source, step);
     shown.frame();
@@ -468,15 +469,17 @@ fn a_world_that_starts_what_a_step_lists_holds_the_same_effects_and_drops() {
         Start::Effect(cue) if cue.early => 0,
         Start::Effect(_) => 1,
         Start::Burst { .. } => 2,
+        Start::Take(_) => 3,
       }] += 1;
     }
     assert_eq!(shown.effects(), source.effects(), "step {step}");
+    assert_eq!(shown.takes(), source.takes(), "step {step}");
     assert_eq!(shown.drops(), source.drops(), "step {step}");
   }
   assert!(kinds.iter().all(|&count| count > 0), "{kinds:?}");
 }
 
-fn fighter(state: &mut State<Seeded>) -> &mut Fighter {
+pub(super) fn fighter(state: &mut State<Seeded>) -> &mut Fighter {
   state.fighters.get_mut(&ME).expect("the fighter 1 stands")
 }
 
@@ -487,11 +490,12 @@ fn a_state_travels_whole_and_not_with_a_fighter_or_a_shot_out_of_its_range() {
     postcard::from_bytes::<State<Seeded>>(&postcard::to_allocvec(state).expect("a state encodes"))
   };
   let mut world = World::new(FIRST, Seeded::new(5));
+  world.place(Placing::Spots);
   for step in 0..60 {
     brawl_step(&mut world, step);
   }
   let state = world.state().clone();
-  assert!(!state.shots.is_empty());
+  assert!(!state.shots.is_empty() && !world.packs().is_empty());
   assert_eq!(decoded(&state), Ok(state.clone()));
   let broken: [fn(&mut State<Seeded>); 8] = [
     |state| fighter(state).life = 151,
