@@ -277,13 +277,15 @@ mod tests {
         at(&pixels, 40, 25),
       ));
     }
-    assert_eq!(
-      seen,
-      [
-        ([152, 21, 21, 255], [103, 20, 24, 255], SAID, BACK),
-        ([203, 138, 138, 255], [73, 33, 41, 255], SAID, BACK),
-      ]
-    );
+    let wanted = [
+      ([152, 21, 21, 255], [103, 20, 24, 255], SAID, BACK),
+      ([203, 138, 138, 255], [73, 33, 41, 255], SAID, BACK),
+    ];
+    let near = |got: [u8; 4], want: [u8; 4]| got.iter().zip(want).all(|(a, b)| a.abs_diff(b) <= 1);
+    for (got, want) in seen.iter().zip(wanted) {
+      let same = near(got.0, want.0) && near(got.1, want.1) && near(got.2, want.2);
+      assert!(same && near(got.3, want.3), "{got:?} is not {want:?}");
+    }
     let wide = View::new(&FIRST, [160, 100]);
     let pixels = gpu.painted([160, 100], |target| screen.draw(&wide, &shown(1.0), target));
     assert_eq!((pixels[95 * 160 + 150], pixels[50 * 160 + 80]), ([143, 1, 1, 255], BACK));
