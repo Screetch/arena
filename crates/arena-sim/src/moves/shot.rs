@@ -371,17 +371,26 @@ impl Shot {
     true
   }
 
-  /// Hurts `target`, which the shot touched: its damage, its blow and its push. Gives the effect
-  /// that the hit starts, an impact or the spark of a parry, and the drops that an impact throws.
-  pub(super) fn hurt(&mut self, target: &mut Fighter) -> (Cue, Option<Burst>) {
+  /// Hurts `target`, the fighter `id`, which the shot touched: its damage, its blow and its push.
+  /// Gives the effect that the hit starts, an impact or the spark of a parry, and the drops that
+  /// an impact throws.
+  pub(super) fn hurt(&mut self, id: Id, target: &mut Fighter) -> (Cue, Option<Burst>) {
     let (rotation, at, by) = (self.clip.rotation, self.hit, self.by);
     let impact = self.kind.impact();
-    let mut cue =
-      Cue { effect: Effect::Impact, at, rotation, scale_y: 1.0, by, early: false, impact: None };
+    let mut cue = Cue {
+      effect: Effect::Impact,
+      at,
+      rotation,
+      scale_y: 1.0,
+      by,
+      wounded: None,
+      early: false,
+      impact: None,
+    };
     if self.damage == 0 {
       (cue.effect, cue.rotation) = (Effect::Parry, 180.0 + rotation);
     } else {
-      cue.impact = Some(impact);
+      (cue.impact, cue.wounded) = (Some(impact), Some(id));
       target.life = target.life.saturating_sub(self.damage);
       if self.blow == Some(Blow::Knockout) {
         (target.stunned, target.knocked_out) = (KNOCKOUT, true);
