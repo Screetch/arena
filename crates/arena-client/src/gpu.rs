@@ -23,8 +23,8 @@ impl Writing for Halves {
     size / 2.0 * f64::from(u8::try_from(text.len()).unwrap_or(u8::MAX))
   }
 
-  fn write(&self, text: &str, family: Family, size: f64) -> Written {
-    let width = self.width(text, family, size);
+  fn write(&self, text: &str, family: Family, size: [f64; 2]) -> Written {
+    let width = self.width(text, family, size[0]);
     let across = 2 * PAD + 1;
     let mut mask = vec![0; (across * across) as usize];
     mask[(PAD * across + PAD) as usize] = 255;

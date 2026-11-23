@@ -4,6 +4,7 @@ use std::rc::Rc;
 
 use arena_protocol::{Answer, Client, Server, VERSION, Welcome};
 use arena_sim::clip::Clip;
+use arena_sim::map::FIRST;
 use arena_sim::moves::{Burst, Fighter, Id, Intents, Key as Move, PackKind, Placing, START, Spray};
 use winit::keyboard::{Key, NamedKey};
 
@@ -359,6 +360,82 @@ fn two_clients_that_get_the_same_messages_show_the_same_cells() {
   }
   assert_eq!(figures, 2);
   assert!(effects > 0);
+}
+
+/// The fighter of no client that kills the fighter of the player in [`killed`].
+const OTHER: Id = Id(9);
+
+/// A play whose fighter a fighter of the server of the role 3, under `name` if any, killed with
+/// lightnings at the last frame, and the intents of the killer.
+fn killed(name: Option<&str>) -> (Play<End>, Shared<Net>, Intents) {
+  let (mut play, net) = joined([1600, 1000]);
+  assert!(net.borrow_mut().world().add(OTHER, 3));
+  if let Some(name) = name {
+    net.borrow_mut().name(OTHER, name);
+  }
+  let aim = [START[0] + 100.0, START[1] - 60.0];
+  let firing = Intents { keys: [false; 5], aim, button: true, slot: 2, role: 3 };
+  assert!(net.borrow_mut().world().intend(OTHER, firing));
+  let mut steps = 0;
+  while play.frame(play.last.unwrap_or(0.0)).down.is_none() {
+    play_steps(&mut play, &net, 1);
+    steps += 1;
+    assert!(steps < 100, "the fighter of the player dies");
+  }
+  (play, net, firing)
+}
+
+/// A killer that no name names shows the death of the fighter of the player as one with no killer,
+/// and the camera stays on the fighter of the player.
+#[test]
+fn a_killer_with_no_name_shows_the_death_as_one_with_no_killer() {
+  let (mut play, net, _) = killed(None);
+  play_steps(&mut play, &net, 40);
+  assert_eq!(play.frame(play.last.unwrap_or(0.0) + 0.025).down, Some(super::Down { killer: None }));
+  let (width, mine) = (play.view().shown()[0], fighter(&play).x);
+  let followed = super::framed(mine - width / 2.0, width, f64::from(FIRST.width));
+  assert!((play.camera[0] - followed).abs() < 1.0);
+}
+
+/// A named fighter of the server kills the fighter of the player with lightnings. While the shown
+/// step holds his fighter down, the frame shows the death screen with the name of the killer, his
+/// fighter, its name and his bar at half opacity, and the camera follows the killer. The killer
+/// then leaves: the screen keeps its name, and the camera comes back to the fighter of the player,
+/// which rises after 100 steps down with no screen.
+#[test]
+fn the_player_whose_fighter_is_killed_sees_his_killer_until_his_fighter_rises() {
+  let (mut play, net, firing) = killed(Some("Killer"));
+  let mut walk = Intents { button: false, ..firing };
+  walk.keys[Move::Right as usize] = true;
+  assert!(net.borrow_mut().world().intend(OTHER, walk));
+  play_steps(&mut play, &net, 20);
+  assert!(net.borrow_mut().world().intend(OTHER, Intents { keys: [false; 5], ..walk }));
+  play_steps(&mut play, &net, 30);
+  let shown = play.frame(play.last.unwrap_or(0.0) + 0.025);
+  let killer = Some(super::Down { killer: Some("Killer".to_owned()) });
+  assert_eq!(shown.down, killer);
+  let scene = play.session.scene().expect("the scene");
+  let (mine, other) = (&scene.fighters[&Id(1)], &scene.fighters[&OTHER]);
+  assert_eq!((mine.life, mine.opacity(), other.opacity()), (0, 0.5, 1.0));
+  let opacities: Vec<f64> = shown.names.iter().map(|named| named.opacity).collect();
+  assert_eq!(opacities, [0.5, 1.0]);
+  let matrix = play.view().matrix();
+  let bar = health(mine.life, mine.most(), [mine.x, mine.y], matrix, [1600.0, 1000.0]);
+  let bars: Vec<_> = shown.sprites.iter().filter(|drawn| drawn.look == HEALTH_LOOK).collect();
+  assert_eq!(bars, [&bar.expect("the bar shows").faded(0.5)]);
+  let width = play.view().shown()[0];
+  let watched = super::framed(other.x - width / 2.0, width, f64::from(FIRST.width));
+  assert!(other.x - mine.x > 200.0 && (play.camera[0] - watched).abs() < 1.0, "{other:?}");
+  net.borrow_mut().leave(OTHER);
+  play_steps(&mut play, &net, 25);
+  assert_eq!(play.frame(play.last.unwrap_or(0.0) + 0.025).down, killer);
+  let mine = fighter(&play).x;
+  let followed = super::framed(mine - width / 2.0, width, f64::from(FIRST.width));
+  assert!((play.camera[0] - followed).abs() < 1.0);
+  play_steps(&mut play, &net, 40);
+  let shown = play.frame(play.last.unwrap_or(0.0) + 0.025);
+  let mine = &play.session.scene().expect("the scene").fighters[&Id(1)];
+  assert_eq!((shown.down, mine.life, mine.opacity()), (None, 100, 1.0));
 }
 
 /// Holds the keys of the step `step` of a player that runs and shoots.

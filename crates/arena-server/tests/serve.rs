@@ -22,7 +22,8 @@ use arena_protocol::{
 use arena_server::{Error, run, serve};
 use arena_sim::map::FIRST;
 use arena_sim::moves::{
-  Fighter, Id, Impact, Intents, Key, Pack, PackKind, Placing, START, Spray, Start, Take, World,
+  Fighter, Id, Impact, Intents, Key, Pack, PackKind, Placing, SPAWNS, START, Spray, Start, Take,
+  World,
 };
 use futures_util::{SinkExt, StreamExt};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -183,6 +184,64 @@ async fn one_fires_at_the_other_and_both_see_the_same_hit() {
   let spark = |start: &&Start| matches!(start, Start::Effect(cue) if cue.impact == Some(Impact::Spark) && cue.by == shooter);
   let embers = |start: &&Start| matches!(start, Start::Burst { burst, .. } if (burst.spray, burst.count) == (Spray::Embers, 1));
   assert_eq!((started().filter(spark).count(), started().filter(embers).count()), (1, 1));
+}
+
+/// The states that `socket` receives, by their steps, while its player sends `intents` once for
+/// each state, until the fighter `target` rises after its death. Each state that it receives also
+/// keeps the player in the game.
+async fn mourned(socket: &mut Socket, intents: Intents, target: Id) -> BTreeMap<u64, Shared> {
+  let (mut seen, mut fell) = (BTreeMap::new(), false);
+  let waited = async {
+    for sequence in 1.. {
+      send(socket, &Client::Intents(Steps { sequence, intents: [intents; REPEATS] })).await;
+      let shared = state(socket).await.shared;
+      let down = fighters(&shared)[&target].downed();
+      fell |= down;
+      seen.insert(shared.world.step(), shared);
+      if fell && !down {
+        return;
+      }
+    }
+  };
+  timeout(LIMIT, waited).await.expect("the target dies and rises in time");
+  seen
+}
+
+/// One kills the other with lightnings: both see the same states, in which the dead one lies at
+/// half opacity with its killer and the name of its killer, and rises at one of the points of
+/// [`SPAWNS`] at the 100th step after its death, with its full life, its first weapon and its
+/// protection.
+#[tokio::test]
+#[expect(clippy::float_cmp, reason = "a point of the spawns and a step of fall are whole units")]
+async fn one_kills_the_other_which_rises_100_steps_later_and_both_see_the_same_states() {
+  let address = started().await;
+  let (mut one, mut two) = (connected(address).await, connected(address).await);
+  let shooter = joined(&mut one, 3).await;
+  let target = joined(&mut two, 1).await;
+  let aim = [START[0] + 100.0, START[1] - 60.0];
+  let firing = Intents { keys: [false; 5], aim, button: true, slot: 2, role: 3 };
+  let still = Intents { button: false, slot: 1, role: 1, ..firing };
+  let (shot, dead) =
+    tokio::join!(mourned(&mut one, firing, target), mourned(&mut two, still, target));
+  let common: Vec<u64> = shot.keys().filter(|step| dead.contains_key(step)).copied().collect();
+  assert!(common.len() > 40);
+  assert!(common.iter().all(|step| shot[step] == dead[step]));
+  let lying: Vec<(u64, Fighter)> = dead
+    .iter()
+    .map(|(&step, shared)| (step, fighters(shared)[&target].clone()))
+    .filter(|(_, fighter)| fighter.downed())
+    .collect();
+  let (first, last) = (&lying[0], &lying[lying.len() - 1]);
+  assert_eq!((first.1.life, first.1.opacity(), first.1.last_hit), (0, 0.5, Some(shooter)));
+  assert_eq!(dead[&first.0].names[&shooter], "Player");
+  let (&step, risen) = dead.last_key_value().expect("the state of the rise");
+  let risen = fighters(risen)[&target].clone();
+  assert_eq!(u64::from(last.1.down_time) + step - last.0, 101);
+  let spawned = SPAWNS.iter().any(|&[x, y]| risen.x == x && (risen.y == y || risen.y == y + 1.0));
+  assert!(spawned, "{risen:?}");
+  let state = (risen.life, risen.weapon, risen.last_hit, risen.opacity());
+  assert_eq!(state, (100, 1, None, 1.0));
+  assert!((9..=10).contains(&risen.safe), "{risen:?}");
 }
 
 /// The intents of the step `sequence` of a player of the role 1 that walks from the start onto the

@@ -39,7 +39,8 @@ impl CanvasFont {
     Ok(Self { canvas, context })
   }
 
-  /// Sizes the canvas to `size` pixels, which clears it, and sets the font of its text.
+  /// Sizes the canvas to `size` pixels, which clears it and its stretch, and sets the font of its
+  /// text.
   fn ready(&self, size: [u32; 2], font: &str) {
     self.canvas.set_width(size[0]);
     self.canvas.set_height(size[1]);
@@ -96,7 +97,9 @@ impl Writing for CanvasFont {
     clippy::expect_used,
     reason = "a canvas that holds only the text of the client measures text and draws it"
   )]
-  fn write(&self, text: &str, family: Family, size: f64) -> Written {
+  fn write(&self, text: &str, family: Family, size: [f64; 2]) -> Written {
+    let [across, size] = size;
+    let stretch = across / size;
     let font = format!("{size}px {}", css(family));
     self.context.set_font(&font);
     self.context.set_text_baseline("alphabetic");
@@ -105,11 +108,11 @@ impl Writing for CanvasFont {
     let metrics = self.context.measure_text(text).expect("the canvas measures text");
     let ascent = alphabetic.font_bounding_box_ascent() - metrics.font_bounding_box_ascent();
     let low = [
-      (-metrics.actual_bounding_box_left()).min(0.0).floor(),
+      (-metrics.actual_bounding_box_left() * stretch).min(0.0).floor(),
       (-metrics.actual_bounding_box_ascent()).min(0.0).floor(),
     ];
     let high = [
-      metrics.actual_bounding_box_right().max(0.0).ceil(),
+      (metrics.actual_bounding_box_right() * stretch).max(0.0).ceil(),
       metrics.actual_bounding_box_descent().max(0.0).ceil(),
     ];
     let origin = low.map(|at| f64::from(PAD) - at);
@@ -117,8 +120,11 @@ impl Writing for CanvasFont {
     self.ready(size, &font);
     self.context.set_text_baseline("top");
     self.context.set_text_align("left");
-    self.context.fill_text(text, origin[0], origin[1]).expect("the canvas draws text");
-    Written { size, mask: self.mask(size), origin, width: metrics.width(), ascent }
+    self.context.scale(stretch, 1.0).expect("the canvas stretches its text");
+    let start = origin[0] / stretch;
+    self.context.fill_text(text, start, origin[1]).expect("the canvas draws text");
+    let width = metrics.width() * stretch;
+    Written { size, mask: self.mask(size), origin, width, ascent }
   }
 }
 
@@ -126,6 +132,7 @@ impl Writing for CanvasFont {
 fn css(family: Family) -> &'static str {
   match family {
     Family::Arial => "Arial, Helvetica, sans-serif",
+    Family::Verdana => "Verdana, sans-serif",
     Family::SansSerif => "sans-serif",
   }
 }

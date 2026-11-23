@@ -50,6 +50,18 @@ pub struct Drawn {
   pub look: Look,
 }
 
+impl Drawn {
+  /// The same characters at `opacity` times their opacity and the opacity of their fills, as a
+  /// canvas draws them at a global opacity.
+  #[must_use]
+  pub(crate) fn faded(mut self, opacity: f64) -> Self {
+    for glyph in &mut self.glyphs {
+      (glyph.opacity, glyph.fill_opacity) = (glyph.opacity * opacity, glyph.fill_opacity * opacity);
+    }
+    self
+  }
+}
+
 /// The characters of `figure`, whose units `matrix` takes to the pixels of a screen of `screen`
 /// pixels, at `time` seconds.
 pub fn figure(figure: &Clip, matrix: Matrix, screen: [f64; 2], time: f64) -> Option<Drawn> {

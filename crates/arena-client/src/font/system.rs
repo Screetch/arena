@@ -16,6 +16,7 @@ use super::{Family, Glyphs, NAMED, PAD, Writing, Written, em};
 pub struct SystemFont {
   mono: Face,
   arial: Face,
+  verdana: Face,
   sans: Face,
 }
 
@@ -77,22 +78,26 @@ impl SystemFont {
     let arial = [Named::Name("Arial"), Named::Name("Helvetica"), Named::SansSerif];
     let arial = chosen(fonts, &arial, Weight::NORMAL, false)?;
     let sans = chosen(fonts, &[Named::SansSerif], Weight::NORMAL, false)?;
-    Ok(Self { mono, arial, sans })
+    let verdana = [Named::Name("Verdana"), Named::SansSerif];
+    let verdana = chosen(fonts, &verdana, Weight::NORMAL, false)?;
+    Ok(Self { mono, arial, verdana, sans })
   }
 
   fn face(&self, family: Family) -> &Face {
     match family {
       Family::Arial => &self.arial,
+      Family::Verdana => &self.verdana,
       Family::SansSerif => &self.sans,
     }
   }
 
-  fn laid(&self, text: &str, family: Family, size: f64) -> Laid<'_> {
+  /// The line of `text` in the font `family` whose em is `size` pixels, its width and its height.
+  fn laid(&self, text: &str, family: Family, size: [f64; 2]) -> Laid<'_> {
     let font = &self.face(family).font;
-    let em = single(size);
+    let em = size.map(single);
     let scaled = scaled(font, em);
     let (ascent, descent) = (font.ascent_unscaled(), font.descent_unscaled());
-    let top = em * ascent / (ascent - descent);
+    let top = em[1] * ascent / (ascent - descent);
     let (mut glyphs, mut pen, mut last) = (Vec::new(), 0.0, None::<GlyphId>);
     for character in text.chars() {
       let id = scaled.glyph_id(character);
@@ -138,16 +143,17 @@ fn chosen(
   }
 }
 
-/// `font` at an em of `em` pixels.
-fn scaled(font: &FontVec, em: f32) -> PxScaleFont<&FontVec> {
+/// `font` at an em of `em` pixels, its width and its height.
+fn scaled(font: &FontVec, em: [f32; 2]) -> PxScaleFont<&FontVec> {
   let units = font.units_per_em().unwrap_or(1.0);
-  font.as_scaled(PxScale::from(em * font.height_unscaled() / units))
+  let [x, y] = em.map(|side| side * font.height_unscaled() / units);
+  font.as_scaled(PxScale { x, y })
 }
 
 impl Glyphs for SystemFont {
   fn draw(&self, character: char, size: [u32; 2]) -> Vec<u8> {
     let [width, height] = size.map(float);
-    let font = scaled(&self.mono.font, em(size));
+    let font = scaled(&self.mono.font, [em(size); 2]);
     let mut glyph = font.scaled_glyph(character);
     glyph.position = point(
       width / 2.0 - font.h_advance(glyph.id) / 2.0,
@@ -169,10 +175,10 @@ impl Glyphs for SystemFont {
 
 impl Writing for SystemFont {
   fn width(&self, text: &str, family: Family, size: f64) -> f64 {
-    f64::from(self.laid(text, family, size).width)
+    f64::from(self.laid(text, family, [size; 2]).width)
   }
 
-  fn write(&self, text: &str, family: Family, size: f64) -> Written {
+  fn write(&self, text: &str, family: Family, size: [f64; 2]) -> Written {
     let Laid { font, glyphs, width, top } = self.laid(text, family, size);
     let outlines: Vec<_> =
       glyphs.into_iter().filter_map(|glyph| font.outline_glyph(glyph)).collect();
@@ -295,9 +301,12 @@ mod tests {
   #[test]
   fn the_text_of_a_screen_draws_its_ink_about_its_origin_with_its_advance() {
     let font = SystemFont::find().expect("the system holds its fonts");
-    for family in [Family::Arial, Family::SansSerif] {
+    for family in [Family::Arial, Family::Verdana, Family::SansSerif] {
       assert!(!font.text(family).is_empty());
-      let written = font.write("Hello", family, 15.0);
+      let written = font.write("Hello", family, [15.0; 2]);
+      let wide = font.write("Hello", family, [30.0, 15.0]);
+      assert!((wide.width - 2.0 * written.width).abs() < 1e-4);
+      assert!((wide.ascent - written.ascent).abs() < 1e-9 && wide.size[0] > written.size[0]);
       let [width, height] = written.size;
       assert_eq!(written.mask.len(), (width * height) as usize);
       assert!(written.mask.iter().any(|&coverage| coverage > 0));
@@ -305,7 +314,7 @@ mod tests {
       assert!(written.width > font.width("Hell", family, 15.0));
       assert!(written.origin.iter().all(|&at| at >= f64::from(PAD)));
     }
-    let empty = font.write("", Family::Arial, 12.0);
+    let empty = font.write("", Family::Arial, [12.0; 2]);
     assert_eq!((empty.size, empty.origin, empty.width), ([8, 8], [4.0, 4.0], 0.0));
     assert_eq!(empty.mask, vec![0; 64]);
   }
@@ -334,6 +343,16 @@ mod tests {
     fonts.push_face_info(face("Plain Sans", false, text()));
     fonts.set_sans_serif_family("Plain Sans");
     assert_eq!(fault(&fonts).as_deref(), Some("the font PlainSans-Bold is not valid"));
+  }
+
+  #[test]
+  fn a_verdana_that_is_not_valid_gives_its_name_in_the_error() {
+    let mut fonts = monospace();
+    let source = fonts.faces().next().expect("a monospace face").source.clone();
+    fonts.push_face_info(face("Arial", false, source));
+    fonts.set_sans_serif_family("Arial");
+    fonts.push_face_info(face("Verdana", false, text()));
+    assert_eq!(fault(&fonts).as_deref(), Some("the font Verdana-Bold is not valid"));
   }
 
   #[test]
