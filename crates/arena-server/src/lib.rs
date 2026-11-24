@@ -4,9 +4,15 @@
 //! steps a second, for each player that connects, and places packs on the spots of the map or in
 //! its air. A client speaks to it with the messages of
 //! `arena_protocol`, each in a binary message of a WebSocket. A client that sends a hello of the
-//! version of the server gets a welcome and a fighter; a client that sends no message for 5 seconds
-//! leaves. The server applies one step of intents of each player at each step of the world, and
-//! sends each player the state of the world after each `STATE_EVERY` steps.
+//! version of the server gets a welcome and a fighter. The server applies one step of intents of
+//! each player at each step of the world, and sends each player the state of the world after each
+//! `STATE_EVERY` steps.
+//!
+//! The life of a connection stands apart from the intents of its player. The server sends each
+//! client a ping of WebSocket each second, and counts each frame of the client as a sign of life,
+//! a pong too, since a browser answers a ping even for a tab that draws no frame. So a player that
+//! sends no intents, as one whose window does not show, stays in the game for as long as his
+//! connection answers, and the link of a connection that sends nothing for 5 seconds ends.
 //!
 //! [`FPS`]: arena_sim::clip::FPS
 
@@ -26,14 +32,19 @@ use futures_util::stream::SplitSink;
 use futures_util::{SinkExt, StreamExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::mpsc;
-use tokio::time::{Instant, sleep_until, timeout};
+use tokio::time::{Instant, Interval, MissedTickBehavior, interval_at, sleep_until, timeout};
 use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::{Bytes, Message};
 
 use game::{Do, Game};
 
-/// The time after which a client that sends no message leaves.
+/// The time after which the link of a client whose connection sends nothing, not even a pong,
+/// ends.
 const SILENCE: Duration = Duration::from_secs(5);
+
+/// The time between two pings of the server to a client, far under [`SILENCE`], so that a
+/// connection that lives answers several before its link ends.
+const PULSE: Duration = Duration::from_secs(1);
 
 /// The messages of the connections that wait for the game.
 const EVENTS: usize = 1024;
@@ -193,8 +204,8 @@ impl Hub {
 }
 
 /// Plays the connection of the link `id`: the messages of the client go to the game until the
-/// client closes, fails or stays silent for [`SILENCE`], and the letters of the game go to the
-/// client until the game ends the link.
+/// client closes, fails or sends nothing for [`SILENCE`], and the letters of the game and a ping
+/// at each [`PULSE`] go to the client until the game ends the link.
 async fn connect(
   stream: TcpStream,
   id: Id,
@@ -206,7 +217,10 @@ async fn connect(
     let (sink, mut messages) = socket.split();
     tokio::spawn(write(sink, letters));
     while let Ok(Some(Ok(message))) = timeout(SILENCE, messages.next()).await {
-      tell(&events, Event::Heard(id, message.into_data())).await;
+      // A pong, or a ping, only says that the connection lives, and the game never hears it.
+      if !matches!(message, Message::Ping(_) | Message::Pong(_)) {
+        tell(&events, Event::Heard(id, message.into_data())).await;
+      }
     }
   }
   tell(&events, Event::Left(id)).await;
@@ -218,16 +232,28 @@ async fn tell(events: &mpsc::Sender<Event>, event: Event) {
   events.send(event).await.unwrap_or_default();
 }
 
-/// Writes the letters of the game to a client until the game ends its link or the client fails.
+/// Writes the letters of the game to a client, and a ping at each [`PULSE`], until the game ends
+/// its link or the client fails.
 async fn write(
   mut sink: SplitSink<WebSocketStream<TcpStream>, Message>,
   mut letters: mpsc::Receiver<Vec<u8>>,
 ) {
-  while let Some(bytes) = letters.recv().await
-    && sink.send(Message::binary(bytes)).await.is_ok()
+  let mut pulse = interval_at(Instant::now() + PULSE, PULSE);
+  pulse.set_missed_tick_behavior(MissedTickBehavior::Delay);
+  while let Some(message) = next(&mut letters, &mut pulse).await
+    && sink.send(message).await.is_ok()
   {}
   // The close fails only when the client is gone already.
   sink.close().await.unwrap_or_default();
+}
+
+/// The next letter of the game, or a ping at the next tick of `pulse`. It gives none once the game
+/// ends the link.
+async fn next(letters: &mut mpsc::Receiver<Vec<u8>>, pulse: &mut Interval) -> Option<Message> {
+  tokio::select! {
+    letter = letters.recv() => letter.map(Message::binary),
+    _ = pulse.tick() => Some(Message::Ping(Bytes::new())),
+  }
 }
 
 #[cfg(test)]

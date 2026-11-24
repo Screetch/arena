@@ -35,7 +35,8 @@ use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async};
 /// The longest wait of a test for the server, which a loaded machine does not cross.
 const LIMIT: Duration = Duration::from_secs(60);
 
-/// The time after which the server takes out a client that sends nothing.
+/// The time after which the server takes out a client whose connection sends nothing, not even the
+/// pong of a ping.
 const SILENCE: Duration = Duration::from_secs(5);
 
 type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
@@ -58,9 +59,17 @@ async fn send(socket: &mut Socket, message: &Client) {
   socket.send(Message::binary(message.encode())).await.expect("the server reads");
 }
 
+/// The next message of the server. The socket answers each ping of the server as it reads it.
 async fn received(socket: &mut Socket) -> Server {
-  let message = timeout(LIMIT, socket.next()).await.expect("in time").expect("open").expect("read");
-  Server::decode(&message.into_data()).expect("a message of the protocol")
+  let binary = async {
+    loop {
+      if let Message::Binary(bytes) = socket.next().await.expect("open").expect("read") {
+        return bytes;
+      }
+    }
+  };
+  let bytes = timeout(LIMIT, binary).await.expect("in time");
+  Server::decode(&bytes).expect("a message of the protocol")
 }
 
 /// The answer of the server to a hello of `version` and `role`, whose name is `Player`.
@@ -308,8 +317,9 @@ async fn one_leaves_and_its_fighter_leaves_the_state_of_the_other() {
   until(&mut two, |state| ids(state) == BTreeSet::from([stays])).await;
 }
 
+/// The first client reads nothing after its welcome, so it answers no ping of the server.
 #[tokio::test]
-async fn a_client_that_sends_nothing_for_5_seconds_leaves() {
+async fn a_client_whose_connection_answers_nothing_for_5_seconds_leaves() {
   let address = started().await;
   let (mut one, mut two) = (connected(address).await, connected(address).await);
   let start = Instant::now();
@@ -327,6 +337,21 @@ async fn a_client_that_sends_nothing_for_5_seconds_leaves() {
   };
   let gone = timeout(LIMIT, waited).await.expect("the silent client leaves in time");
   assert!(gone >= SILENCE, "{gone:?}");
+}
+
+/// A client sends no intents for twice [`SILENCE`], but reads each state, and so answers each ping
+/// of the server: it stays in the game, and its fighter stands in each state.
+#[tokio::test]
+async fn a_client_that_sends_no_intents_but_answers_the_pings_stays_in_the_game() {
+  let address = started().await;
+  let mut socket = connected(address).await;
+  let start = Instant::now();
+  let fighter = joined(&mut socket, 1).await;
+  until(&mut socket, |state| {
+    assert_eq!(ids(state), BTreeSet::from([fighter]), "{:?}", start.elapsed());
+    start.elapsed() >= SILENCE * 2
+  })
+  .await;
 }
 
 #[tokio::test]

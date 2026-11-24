@@ -54,8 +54,8 @@ impl Timeline {
 
   /// Moves the shown step at a step of the client: one step while it stays from [`DELAY`] to twice
   /// [`DELAY`] behind the last state, none nearer, and to [`DELAY`] behind at once farther. Gives
-  /// what the steps that it showed started, in their order.
-  pub(super) fn advance(&mut self) -> Vec<Start> {
+  /// what each step that it showed started, one list for each step, in their order.
+  pub(super) fn advance(&mut self) -> Vec<Vec<Start>> {
     let behind = self.latest() - self.step;
     let steps = if behind < DELAY {
       0
@@ -64,19 +64,20 @@ impl Timeline {
     } else {
       behind - DELAY
     };
-    let mut started = Vec::new();
+    let mut shown = Vec::new();
     for _ in 0..steps {
       self.step += 1;
       self.show.frame();
-      for start in self.starts.remove(&self.step).unwrap_or_default() {
-        self.show.start(&start);
-        started.push(start);
+      let started = self.starts.remove(&self.step).unwrap_or_default();
+      for start in &started {
+        self.show.start(start);
       }
+      shown.push(started);
     }
     while self.states.get(1).is_some_and(|next| next.state().step() <= self.step) {
       self.states.pop_front();
     }
-    started
+    shown
   }
 
   /// Each fighter but `except` at the shown step: its place between the two states about the step,

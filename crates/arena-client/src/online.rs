@@ -338,11 +338,19 @@ impl Joined {
     if let Some(seen) = &mut self.seen {
       seen.predicted.intend(self.me, intents);
       seen.predicted.frame();
-      let started = seen.timeline.advance();
-      seen.say(&started);
       let me = Some(self.me);
       let wounded = |start: &Start| matches!(start, Start::Effect(cue) if cue.wounded == me);
-      seen.veil.step(started.iter().any(wounded));
+      let mut shown = seen.timeline.advance();
+      // A step of the client that shows no step of the server still ages the messages and the
+      // veil by a step, and one that catches up after a gap ages them by each step that it shows,
+      // so the time that the window did not show plays no old message and no old veil.
+      if shown.is_empty() {
+        shown.push(Vec::new());
+      }
+      for started in &shown {
+        seen.say(started);
+        seen.veil.step(started.iter().any(wounded));
+      }
       seen.mourn(self.me);
     }
   }

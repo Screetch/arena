@@ -8,8 +8,13 @@
 //! window is a canvas that the page sizes, wgpu draws with WebGPU, else with WebGL2, the client
 //! plays on the server that the page names, signs in at once under the parameter `name` of the
 //! page when it is given, and the text of the page says the state of the connection.
+//!
+//! When the window loses the focus or stops to show, the play lets go each key and the button of
+//! the player. A window that does not show draws no frame, so the client wakes each second to play
+//! a frame that it does not draw: the play hears the server, and keeps only its last states.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use arena_client::font;
 use arena_client::online::Socket;
@@ -20,8 +25,13 @@ use arena_sim::map::FIRST;
 use winit::application::ApplicationHandler;
 use winit::dpi::PhysicalSize;
 use winit::event::{ElementState, Modifiers, MouseButton, MouseScrollDelta, WindowEvent};
-use winit::event_loop::{ActiveEventLoop, EventLoop, EventLoopProxy, OwnedDisplayHandle};
+use winit::event_loop::{
+  ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy, OwnedDisplayHandle,
+};
 use winit::window::{Window, WindowAttributes, WindowId};
+
+/// The longest time between two frames of the play, while the window draws none.
+const WAKE: Duration = Duration::from_secs(1);
 
 #[cfg(not(target_arch = "wasm32"))]
 type Font = font::SystemFont;
@@ -84,6 +94,8 @@ struct Open {
   system_pointer: bool,
   title: String,
   clock: Clock,
+  /// The time of the last frame of the play, in the seconds of the clock.
+  played: f64,
 }
 
 /// The command line of the client of a system.
@@ -198,6 +210,7 @@ impl ApplicationHandler<Opened> for Client {
     match event {
       WindowEvent::CloseRequested => events.exit(),
       WindowEvent::Resized(size) => open.resize(size),
+      WindowEvent::Focused(false) | WindowEvent::Occluded(true) => open.stage.away(),
       WindowEvent::ModifiersChanged(modifiers) => open.plain = plain(modifiers),
       WindowEvent::KeyboardInput { event, .. } => {
         let pressed = event.state == ElementState::Pressed;
@@ -231,6 +244,13 @@ impl ApplicationHandler<Opened> for Client {
         open.window.request_redraw();
       }
       _ => {}
+    }
+  }
+
+  fn about_to_wait(&mut self, events: &ActiveEventLoop) {
+    if let Some(open) = self.open.as_mut() {
+      open.wake();
+      events.set_control_flow(ControlFlow::wait_duration(WAKE));
     }
   }
 
@@ -329,6 +349,7 @@ impl Open {
       Screen::new(Painter::new(device.clone(), queue.clone(), config.format, font), FIRST);
     let stage = Stage::new([config.width, config.height], link, name.as_deref());
     let (title, plain, system_pointer, clock) = (String::new(), true, true, Clock::new());
+    let played = clock.seconds();
     window.focus_window();
     Ok(Self {
       window,
@@ -342,7 +363,17 @@ impl Open {
       system_pointer,
       title,
       clock,
+      played,
     })
+  }
+
+  /// Plays a frame that the window does not draw when the play played none for [`WAKE`].
+  fn wake(&mut self) {
+    let now = self.clock.seconds();
+    if now - self.played >= WAKE.as_secs_f64() {
+      self.stage.frame(now);
+      self.played = now;
+    }
   }
 
   fn resize(&mut self, size: PhysicalSize<u32>) {
@@ -368,7 +399,8 @@ impl Open {
       }
     };
     let target = frame.texture.create_view(&wgpu::TextureViewDescriptor::default());
-    let shown = self.stage.frame(self.clock.seconds());
+    self.played = self.clock.seconds();
+    let shown = self.stage.frame(self.played);
     let signing = self.stage.signing();
     if signing.is_some() != self.system_pointer {
       self.system_pointer = signing.is_some();
