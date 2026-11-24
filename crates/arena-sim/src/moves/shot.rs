@@ -10,8 +10,12 @@ use super::{Burst, Chance, Cue, Fighter, Id, RAD, Spray, round};
 use crate::clip::{At, Clip, Effect};
 use crate::map::Map;
 
-/// The steps of the knockout that the blow of a bomb gives.
+/// The steps of the knockout that the blow of a bomb gives, and of the hold of the shots of its
+/// target.
 const KNOCKOUT: u32 = 50;
+
+/// The steps of the hold of the shots of a fighter whose sweep strikes twice.
+pub(super) const HOLD: u32 = 30;
 
 /// The steps of the brake on the fall that the blow of a sweep gives.
 const BRAKE: u32 = 10;
@@ -86,8 +90,8 @@ pub(super) struct Launch {
 pub(super) enum Recoil {
   /// It brakes the fall of the fighter for 10 steps.
   Brake,
-  /// It stuns the fighter for 30 steps.
-  Stun,
+  /// It holds the shots of the fighter for the steps of [`HOLD`].
+  Hold,
 }
 
 /// What a shot does to a fighter that it hurts, past its damage and its push.
@@ -95,7 +99,7 @@ pub(super) enum Recoil {
 enum Blow {
   /// It brakes the fall of the fighter, also through a shield.
   Brake,
-  /// It knocks the fighter out, for the steps of [`KNOCKOUT`].
+  /// It knocks the fighter out, as [`Fighter::knock_out`] says.
   Knockout,
 }
 
@@ -215,12 +219,12 @@ impl Kind {
   }
 
   /// What the shot of `launch` does to its thrower: a full arrow brakes its fall, a double strike
-  /// of the sweep stuns it, and a single strike of the sweep up or down brakes its fall.
+  /// of the sweep holds its shots, and a single strike of the sweep up or down brakes its fall.
   fn recoil(self, launch: &Launch) -> Option<Recoil> {
     let r = launch.rotation;
     match self {
       Self::Arrow if launch.attack == 35 => Some(Recoil::Brake),
-      Self::Sweep if launch.attack == 2 => Some(Recoil::Stun),
+      Self::Sweep if launch.attack == 2 => Some(Recoil::Hold),
       Self::Sweep if within(r, 60.0, 115.0) || within(r, -115.0, -60.0) => Some(Recoil::Brake),
       _ => None,
     }
@@ -392,7 +396,7 @@ impl Shot {
     } else {
       (cue.impact, cue.wounded) = (Some(impact), Some(id));
       if self.blow == Some(Blow::Knockout) {
-        (target.stunned, target.knocked_out) = (KNOCKOUT, true);
+        target.knock_out();
       }
     }
     target.hurt(self.damage, by);
@@ -565,4 +569,12 @@ fn outside(clip: &Clip) -> bool {
 )]
 fn frame_of(value: f64) -> u16 {
   value as u16
+}
+
+impl Fighter {
+  /// Knocks the fighter out, as the blow of a bomb does: it stuns the fighter and holds its shots,
+  /// each for the steps of [`KNOCKOUT`].
+  pub(super) fn knock_out(&mut self) {
+    (self.stunned, self.hold) = (KNOCKOUT, KNOCKOUT);
+  }
 }

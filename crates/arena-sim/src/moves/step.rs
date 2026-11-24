@@ -302,7 +302,7 @@ impl<C: Chance> Turn<'_, C> {
       fighter.forced = fighter.forced.filter(|&pose| pose == Pose::Idle);
     }
     if stands && fighter.stunned != 0 {
-      fighter.forced = fighter.knocked_out.then_some(Pose::Knockout);
+      fighter.forced = Some(Pose::Knockout);
     }
   }
 

@@ -23,7 +23,7 @@ use serde::{Deserialize, Serialize};
 
 /// The version of the protocol. It comes first in a hello and in a welcome, and a side that
 /// decodes one of another version gives [`Error::Version`].
-pub const VERSION: u16 = 6;
+pub const VERSION: u16 = 7;
 
 /// The most characters of a name.
 pub const NAME_MOST: usize = 12;

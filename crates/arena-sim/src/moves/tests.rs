@@ -84,6 +84,7 @@ fn state(world: &World<Seeded>) -> Vec<Vec<Value>> {
     number(fighter.slope),
     number(fighter.energy),
     number(f64::from(fighter.stunned)),
+    number(f64::from(fighter.hold)),
     number(f64::from(fighter.brake)),
     number(f64::from(fighter.jump_wait)),
     number(f64::from(fighter.charge)),
@@ -251,8 +252,8 @@ fn play(name: &str, text: &str, records: &Records) {
 
 /// Plays a step that changes the world as a hand would: `hit:<a>,<b>,<damage>` hurts the fighter
 /// `b` with a shot of the fighter `a`, `place:<n>,<x>,<y>` puts the feet of the fighter `n` at
-/// `(x, y)`, and `life:<n>,<life>` gives it `life`, where the fighter `n` has the id `n + 1`. Says
-/// whether the step was one of these.
+/// `(x, y)`, `life:<n>,<life>` gives it `life`, and `stun:<n>` knocks it out as the blow of a bomb
+/// does, where the fighter `n` has the id `n + 1`. Says whether the step was one of these.
 fn alter(world: &mut World<Seeded>, step: &str) -> bool {
   let Some((verb, at)) = step.split_once(':') else { return false };
   let id = |n: f64| Id(whole(n) + 1);
@@ -269,6 +270,10 @@ fn alter(world: &mut World<Seeded>, step: &str) -> bool {
     "life" => {
       let [n, life] = numbers(at);
       target(world, id(n)).life = whole(life);
+    }
+    "stun" => {
+      let [n] = numbers(at);
+      target(world, id(n)).knock_out();
     }
     _ => return false,
   }
@@ -305,7 +310,7 @@ fn each(records: &Records) {
 /// steps gives the same state at each later step.
 #[test]
 fn each_scene_plays_to_the_state_that_it_records_at_each_step() {
-  each(&Records { folder: "scenes", count: 42, setup: scene, state });
+  each(&Records { folder: "scenes", count: 46, setup: scene, state });
 }
 
 /// The role and the feet of each target of a fight, one of each role, which take the ids from 2.
@@ -344,7 +349,9 @@ fn fight(world: &World<Seeded>) -> Vec<Vec<Value>> {
   let fighter = |fighter: &Fighter| {
     let label = named(fighter.figure(), "spr").label().unwrap_or("null").to_owned();
     let numbers = [fighter.x, fighter.y].into_iter().chain(
-      [fighter.life, fighter.most(), fighter.stunned, fighter.brake, u32::from(fighter.weapon)]
+      [fighter.life, fighter.most(), fighter.stunned, fighter.hold, fighter.brake]
+        .into_iter()
+        .chain([u32::from(fighter.weapon)])
         .map(f64::from),
     );
     numbers.map(number).chain([Value::Word(label)]).collect()
