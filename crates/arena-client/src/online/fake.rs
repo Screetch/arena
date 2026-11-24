@@ -10,7 +10,7 @@ use std::rc::Rc;
 
 use arena_protocol::{Answer, Client, STATE_EVERY, Server, Shared, Steps, VERSION, Welcome};
 use arena_sim::map::FIRST;
-use arena_sim::moves::{Chance, Id, Intents, Seeded, Start, World};
+use arena_sim::moves::{Chance, Id, Intents, Seeded, Start, State, World};
 
 use super::{Heard, Transport};
 
@@ -38,6 +38,19 @@ pub(crate) struct Net {
   pub(crate) deaf: bool,
   /// The name of the fighter of each client, as its hello asked it.
   names: BTreeMap<Id, String>,
+  /// What each step played, from the step 1.
+  pub(crate) played: Vec<Played>,
+}
+
+/// What a step of a [`Net`] played.
+pub(crate) struct Played {
+  /// The sequence of the step of intents of each client that the step applied, for each client
+  /// that had one.
+  pub(crate) applied: BTreeMap<Id, u32>,
+  /// The state of the world after the step.
+  pub(crate) state: State<Seeded>,
+  /// What the step started.
+  pub(crate) started: Vec<Start>,
 }
 
 #[derive(Default)]
@@ -66,6 +79,7 @@ impl Net {
       chance: Seeded::new(7),
       deaf: false,
       names: BTreeMap::new(),
+      played: Vec::new(),
     }))
   }
 
@@ -97,6 +111,7 @@ impl Net {
   /// of each player, and sends the state after each [`STATE_EVERY`] steps.
   pub(crate) fn step(&mut self) {
     let tick = self.world.state().step() + 1;
+    let mut applied = BTreeMap::new();
     for (&id, link) in &mut self.links {
       for bytes in due(&mut link.up, tick) {
         match Client::decode(&bytes) {
@@ -115,10 +130,14 @@ impl Net {
       }
       if let Some((sequence, intents)) = link.waiting.pop_front() {
         link.applied = sequence;
+        applied.insert(id, sequence);
         self.world.intend(id, intents);
       }
     }
-    self.starts.push(self.world.frame());
+    let started = self.world.frame();
+    let state = self.world.state().clone();
+    self.played.push(Played { applied, state, started: started.clone() });
+    self.starts.push(started);
     if tick.is_multiple_of(u64::from(STATE_EVERY)) {
       let starts = mem::take(&mut self.starts);
       let (world, names) = (self.world.state().clone(), self.names.clone());

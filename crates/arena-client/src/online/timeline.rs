@@ -1,12 +1,16 @@
 //! The world of the server that the client shows, about 100 ms in the past: each other fighter
-//! between the two states about the shown step, the shots of the last state, and the effects and
-//! the drops that the server started, which a world with no fighter plays.
+//! between the two states about the shown step, the shots of the last state, and the effects, the
+//! drops and the takes that the server started and that the client did not predict, which a world
+//! with no fighter plays.
 
 use std::collections::{BTreeMap, VecDeque};
 
 use arena_protocol::Shared;
+use arena_sim::clip::Effect;
 use arena_sim::map::FIRST;
 use arena_sim::moves::{Fighter, Id, Seeded, Start, World};
+
+use super::forecast::Forecast;
 
 /// The steps by which the shown step stays behind the last state, at least: about 100 ms. Past
 /// twice as many, the shown step catches up at once.
@@ -18,6 +22,9 @@ pub(super) struct Timeline {
   states: VecDeque<World<Seeded>>,
   /// What each step after the shown step started.
   starts: BTreeMap<u64, Vec<Start>>,
+  /// The step of the last warp of each fighter of the last state, which the simulation makes in one
+  /// step.
+  jumped: BTreeMap<Id, u64>,
   /// A world with no fighter, which plays the effects and the drops of each shown step. Its
   /// chance never draws, since it throws no shot and asks no burst.
   show: World<Seeded>,
@@ -31,7 +38,8 @@ impl Timeline {
   pub(super) fn new(shared: Shared) -> Self {
     let step = shared.world.step();
     let show = World::new(FIRST, Seeded::new(0));
-    let mut timeline = Self { states: VecDeque::new(), starts: BTreeMap::new(), show, step };
+    let (states, starts, jumped) = (VecDeque::new(), BTreeMap::new(), BTreeMap::new());
+    let mut timeline = Self { states, starts, jumped, show, step };
     timeline.take(shared);
     timeline
   }
@@ -45,17 +53,29 @@ impl Timeline {
   pub(super) fn take(&mut self, shared: Shared) {
     let last = shared.world.step();
     for (step, started) in (0..=last).rev().zip(shared.starts.into_iter().rev()) {
+      for start in &started {
+        if let Start::Effect(cue) = start
+          && cue.effect == Effect::WarpTrail
+        {
+          let at = self.jumped.entry(cue.by).or_insert(step);
+          *at = (*at).max(step);
+        }
+      }
       if step > self.step {
         self.starts.insert(step, started);
       }
     }
-    self.states.push_back(World::from_state(FIRST, shared.world));
+    let world = World::from_state(FIRST, shared.world);
+    self.jumped.retain(|id, _| world.fighters().contains_key(id));
+    self.states.push_back(world);
   }
 
   /// Moves the shown step at a step of the client: one step while it stays from [`DELAY`] to twice
-  /// [`DELAY`] behind the last state, none nearer, and to [`DELAY`] behind at once farther. Gives
-  /// what each step that it showed started, one list for each step, in their order.
-  pub(super) fn advance(&mut self) -> Vec<Vec<Start>> {
+  /// [`DELAY`] behind the last state, none nearer, and to [`DELAY`] behind at once farther. The
+  /// server decides each start of `forecast` at its step, and the shown world plays what the client
+  /// did not predict. Gives what each step that it showed started, one list for each step, in their
+  /// order.
+  pub(super) fn advance(&mut self, forecast: &mut Forecast) -> Vec<Vec<Start>> {
     let behind = self.latest() - self.step;
     let steps = if behind < DELAY {
       0
@@ -68,11 +88,11 @@ impl Timeline {
     for _ in 0..steps {
       self.step += 1;
       self.show.frame();
-      let started = self.starts.remove(&self.step).unwrap_or_default();
-      for start in &started {
-        self.show.start(start);
+      let started = self.starts.remove(&self.step);
+      for start in forecast.decide(self.step, started.as_deref()) {
+        self.show.start(&start);
       }
-      shown.push(started);
+      shown.push(started.unwrap_or_default());
     }
     while self.states.get(1).is_some_and(|next| next.state().step() <= self.step) {
       self.states.pop_front();
@@ -81,16 +101,25 @@ impl Timeline {
   }
 
   /// Each fighter but `except` at the shown step: its place between the two states about the step,
-  /// and the rest from the state before it. A fighter that only the later state holds does not show
-  /// yet.
+  /// and the rest from the state before it. A fighter that warped between the two states shows
+  /// whole at the state before its warp until the shown step reaches that step, and whole at the
+  /// state after it from that step, so that it jumps at the step of its warp, with its pose and its
+  /// effects. A fighter that only the later state holds does not show yet.
   pub(super) fn fighters(&self, except: Id) -> BTreeMap<Id, Fighter> {
     let (before, after) = (self.state(), self.states.get(1));
     let at = before.state().step();
     let part = after.map_or(0.0, |after| part(self.step - at, after.state().step() - at));
     let mut fighters = BTreeMap::new();
     for (&id, fighter) in before.fighters().iter().filter(|&(&id, _)| id != except) {
-      let mut shown = fighter.clone();
-      if let Some(next) = after.and_then(|after| after.fighters().get(&id)) {
+      let next = after.and_then(|after| after.fighters().get(&id));
+      let between =
+        |jump: u64| jump > at && after.is_some_and(|after| jump <= after.state().step());
+      let warped = self.jumped.get(&id).copied().filter(|&jump| between(jump));
+      let mut shown = match (warped, next) {
+        (Some(jump), Some(next)) if jump <= self.step => next.clone(),
+        _ => fighter.clone(),
+      };
+      if let (None, Some(next)) = (warped, next) {
         shown.x += (next.x - fighter.x) * part;
         shown.y += (next.y - fighter.y) * part;
       }
@@ -104,7 +133,8 @@ impl Timeline {
     &self.states[0]
   }
 
-  /// The world that plays the effects and the drops of the shown steps.
+  /// The world that plays the effects, the drops and the takes of the shown steps that the client
+  /// did not predict.
   pub(super) fn show(&self) -> &World<Seeded> {
     &self.show
   }

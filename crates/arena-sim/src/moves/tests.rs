@@ -434,7 +434,7 @@ fn struck(life: u32) -> (World<Seeded>, Vec<Start>) {
 #[test]
 fn a_fighter_with_no_life_takes_no_hit() {
   let hits = |started: &[Start]| {
-    let hit = |start: &&Start| matches!(start, Start::Effect(cue) if matches!(cue.effect, Effect::Impact | Effect::Parry));
+    let hit = |start: &&Start| matches!(start, Start::Effect(cue) if cue.hit());
     started.iter().filter(hit).count()
   };
   let (mut world, started) = struck(100);

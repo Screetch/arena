@@ -19,7 +19,11 @@ fighter, each fighter that is down at half opacity, and, while his own fighter i
 his killer over the full veil, with the view on that killer, and a pointer of the game in place of the pointer of the
 system. When its window or its tab loses the focus or stops to show, the client lets go each key and the button of its
 player and sends these intents at once, plays on each second with no drawing while it shows no frame, and shows the last
-state of the server at once when it shows again. Claude Code reads this file through
+state of the server at once when it shows again. The client predicts the fighter of its player: it shows at once the
+moves of that fighter and what it starts, its shots, its effects, the effects of its specials and the packs that it
+takes, and it ends each of these starts that the server did not make. It shows the rest about 100 ms in the past, as
+the server decided it: each other fighter, with a warp at the step of the warp, what each other fighter starts, the
+hits of each shot, the life of the player, his veil and his death. Claude Code reads this file through
 `CLAUDE.md`, which holds only `@AGENTS.md`.
 
 The shape of the game is fixed, and each crate serves it:
