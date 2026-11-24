@@ -9,8 +9,8 @@ use arena_protocol::{
 use arena_sim::clip::Effect;
 use arena_sim::map::FIRST;
 use arena_sim::moves::{
-  Cue, Fighter, Id, Impact, Intents, Key, Pack, PackKind, Placing, START, Seeded, Shot, Spawn,
-  Start, Take, Taking, World,
+  Cue, Fighter, Id, Impact, Intents, Key, Line, Pack, PackKind, Placing, START, Seeded, Shot,
+  Spawn, Start, Take, Taking, World,
 };
 
 use super::fake::{End, Faults, Net, Script};
@@ -334,55 +334,91 @@ fn doom(id: u32, by: Id) -> Start {
 }
 
 /// A session of the fighter 4, `Hello`, beside the fighter 5, `Other`, that heard a state of the
-/// step 1, then a state of the step 9 whose steps from 2 to 9 started `starts`. Each step of the
-/// session then shows the next step of the server.
-fn started(starts: Vec<Vec<Start>>) -> Scripted {
+/// step 1, then a state of the step 9 whose steps from 2 to 9 started `starts`, which names the
+/// fighters of `kept` alone. Each step of the session then shows the next step of the server.
+fn started(starts: Vec<Vec<Start>>, kept: &[u32]) -> Scripted {
   let mut session = welcomed();
   let mut world = World::new(FIRST, Seeded::new(1));
   assert!(world.add(Id(4), 1) && world.add(Id(5), 2));
   let names = BTreeMap::from([(Id(4), "Hello".to_owned()), (Id(5), "Other".to_owned())]);
-  let state = |world: &World<Seeded>, starts| {
-    let shared = Shared { world: world.state().clone(), starts, names: names.clone() };
+  let state = |world: &World<Seeded>, starts, names: BTreeMap<Id, String>| {
+    let shared = Shared { world: world.state().clone(), starts, names };
     Heard::Message(shared.encode().state(0))
   };
   world.frame();
-  hear(&mut session, state(&world, Vec::new()));
+  hear(&mut session, state(&world, Vec::new(), names.clone()));
   for _ in 0..8 {
     world.frame();
   }
-  hear(&mut session, state(&world, starts));
+  let kept = names.into_iter().filter(|(id, _)| kept.contains(&id.0)).collect();
+  hear(&mut session, state(&world, starts, kept));
   session
 }
 
-/// The shown step 2 plays a doom of each named fighter, a heal and a doom of a fighter that left,
-/// and the shown step 3 four dooms more: each doom of a named fighter says its name for 160
-/// steps, and 5 messages show at most.
-#[test]
-fn each_doom_that_a_shown_step_plays_says_the_name_of_its_taker_for_160_steps() {
-  let heal =
-    Start::Take(Take { pack: Pack { id: 9, kind: PackKind::Heal, x: 0, y: 0 }, by: Id(4) });
-  let mut starts = vec![Vec::new(); 8];
-  starts[0] = vec![doom(1, Id(4)), heal, doom(2, Id(7)), doom(3, Id(5))];
-  starts[1] = (4..8).map(|id| doom(id, Id(4))).collect();
-  let mut session = started(starts);
-  let said = |session: &Scripted| {
-    let scene = session.scene().expect("the scene");
-    scene.said.iter().map(|said| (said.text.clone(), said.left)).collect::<Vec<_>>()
+/// The log of the session, each line with its names, its verb and its colour, and the message of
+/// a kill with its age.
+type Logs = (Vec<(String, &'static str, Option<String>, [u8; 3])>, Option<(String, u32)>);
+
+fn logs(session: &Scripted) -> Logs {
+  let feed = session.scene().expect("the scene").feed;
+  let line = |line: &crate::feed::Logged| {
+    (line.subject.clone(), line.verb, line.object.clone(), line.colour)
   };
-  let (hello, other) =
-    (|left| ("Hello may R.I.P".to_owned(), left), |left| ("Other may R.I.P".to_owned(), left));
+  let said = feed.said().map(|said| (said.name.clone(), said.age));
+  (feed.lines().iter().map(line).collect(), said)
+}
+
+const MINE: [u8; 3] = [0xfb, 0xf0, 0x9d];
+const HURT: [u8; 3] = [0xff, 0x81, 0x81];
+const OTHER: [u8; 3] = [0xcc; 3];
+
+fn logged(
+  subject: &str,
+  verb: &'static str,
+  object: Option<&str>,
+  colour: [u8; 3],
+) -> (String, &'static str, Option<String>, [u8; 3]) {
+  (subject.to_owned(), verb, object.map(str::to_owned), colour)
+}
+
+/// The shown step 2 plays a doom of the player, his kill of the other fighter and the doom of a
+/// fighter that no state named, and the shown step 3 a kill of the player and a fall of the other
+/// fighter: each line enters the log in the colour that it has for the player, the log keeps the
+/// last 4, and the kill of the player says the name of the fighter that he killed.
+#[test]
+fn each_line_that_a_shown_step_plays_enters_the_log_in_its_colour_for_the_player() {
+  let mut starts = vec![Vec::new(); 8];
+  let killed = |by, of| Start::Line(Line::Killed { by: Id(by), of: Id(of) });
+  starts[0] = vec![doom(1, Id(4)), Start::Line(Line::Doomed(Id(4))), killed(4, 5)];
+  starts[0].push(Start::Line(Line::Doomed(Id(7))));
+  starts[1] = vec![killed(5, 4), Start::Line(Line::FellOffMap(Id(5)))];
+  let mut session = started(starts, &[4, 5]);
   session.step(idle());
-  assert_eq!(said(&session), [hello(159), other(159)]);
+  let lines = vec![
+    logged("Hello", "may R.I.P", None, HURT),
+    logged("Hello", "killed", Some("Other"), MINE),
+    logged("", "may R.I.P", None, OTHER),
+  ];
+  assert_eq!(logs(&session), (lines.clone(), Some(("Other".to_owned(), 1))));
   session.step(idle());
-  assert_eq!(said(&session), [other(158), hello(159), hello(159), hello(159), hello(159)]);
-  for _ in 0..157 {
-    session.step(idle());
-  }
-  assert_eq!(said(&session), [other(1), hello(2), hello(2), hello(2), hello(2)]);
+  let mut lines = lines[1..].to_vec();
+  lines.extend([
+    logged("Other", "killed", Some("Hello"), HURT),
+    logged("Other", "fell off map", None, OTHER),
+  ]);
+  assert_eq!(logs(&session), (lines, Some(("Other".to_owned(), 2))));
+}
+
+/// A state that no longer names the other fighter, who left, still shows his name in each line
+/// that names him, since an earlier state named him.
+#[test]
+fn a_line_keeps_the_name_of_a_fighter_that_left_the_game() {
+  let mut starts = vec![Vec::new(); 8];
+  starts[0] = vec![Start::Line(Line::Killed { by: Id(5), of: Id(4) })];
+  let mut session = started(starts, &[4]);
   session.step(idle());
-  assert_eq!(said(&session), vec![hello(1); 4]);
-  session.step(idle());
-  assert_eq!(said(&session), []);
+  let line = logged("Other", "killed", Some("Hello"), HURT);
+  assert_eq!(logs(&session), (vec![line], None));
 }
 
 /// The hit of a shot of `by` that wounds `wounded`, or the parry of a shield when it wounds none.
@@ -401,7 +437,7 @@ fn only_a_hit_that_wounds_the_fighter_of_the_player_shows_his_veil() {
   starts[0] = vec![hit(Id(5), None), hit(Id(4), Some(Id(5)))];
   starts[1] = vec![hit(Id(5), Some(Id(4)))];
   starts[4] = vec![hit(Id(5), Some(Id(4)))];
-  let mut session = started(starts);
+  let mut session = started(starts, &[4, 5]);
   let veil: Vec<f64> = (0..15)
     .map(|_| {
       session.step(idle());
@@ -498,12 +534,13 @@ fn a_stunned_fighter_shows_the_same_side_label_and_arm_on_each_client() {
 }
 
 /// A window that did not show for 400 steps hears each state of that time at once: its first step
-/// then shows the step 4 behind the last state, as a client that showed each step would: no
-/// message of the doom of the step 100, that of the step 300 for its last 62 steps, the veil of
-/// the hit of the step 390 at its eighth frame, and no effect of the hit of the step 100.
+/// then shows the step 4 behind the last state, as a client that showed each step would: the
+/// line of the doom of the step 100 and of the kill of the step 300 in the log, the message of
+/// that kill at the age of 98 steps, the veil of the hit of the step 390 at its eighth frame, and
+/// no effect of the hit of the step 100.
 #[test]
 #[expect(clippy::float_cmp, reason = "an opacity of the veil is a whole number of 256ths")]
-fn a_step_after_a_long_gap_shows_the_last_state_with_no_old_message_veil_or_effect() {
+fn a_step_after_a_long_gap_shows_the_last_state_with_no_old_veil_or_effect() {
   let mut session = welcomed();
   let mut world = World::new(FIRST, Seeded::new(1));
   assert!(world.add(Id(4), 1) && world.add(Id(5), 2));
@@ -513,8 +550,8 @@ fn a_step_after_a_long_gap_shows_the_last_state_with_no_old_message_veil_or_effe
     start => start,
   };
   let mut starts: BTreeMap<u64, Vec<Start>> = BTreeMap::from([
-    (100, vec![doom(1, Id(5)), old]),
-    (300, vec![doom(2, Id(5))]),
+    (100, vec![doom(1, Id(5)), Start::Line(Line::Doomed(Id(5))), old]),
+    (300, vec![Start::Line(Line::Killed { by: Id(4), of: Id(5) })]),
     (390, vec![hit(Id(5), Some(Id(4)))]),
   ]);
   let mut gap = Vec::new();
@@ -532,11 +569,11 @@ fn a_step_after_a_long_gap_shows_the_last_state_with_no_old_message_veil_or_effe
   session.transport.borrow_mut().heard.push_back(gap);
   session.hear(2);
   session.step(idle());
+  let lines =
+    vec![logged("Other", "may R.I.P", None, OTHER), logged("Hello", "killed", Some("Other"), MINE)];
+  assert_eq!(logs(&session), (lines, Some(("Other".to_owned(), 98))));
   let scene = session.scene().expect("the scene");
-  let said: Vec<(String, u32)> =
-    scene.said.iter().map(|said| (said.text.clone(), said.left)).collect();
   assert_eq!(state_of(&session).state().step(), 397);
-  assert_eq!(said, [("Other may R.I.P".to_owned(), 62)]);
   assert_eq!(scene.veil, 51.0 / 256.0);
   assert!(scene.effects.iter().all(|spawn| spawn.clip.x > 600.0), "{:?}", scene.effects);
 }
@@ -626,7 +663,7 @@ fn foreseen(start: &Start) -> bool {
   match start {
     Start::Effect(cue) => cue.by == ME && !cue.hit(),
     Start::Take(take) => take.by == ME,
-    Start::Burst { .. } => false,
+    Start::Burst { .. } | Start::Line(_) => false,
   }
 }
 

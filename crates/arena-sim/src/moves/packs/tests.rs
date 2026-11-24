@@ -3,7 +3,7 @@
 use super::super::tests::fighter;
 use super::{Pack, PackKind, Placing, Take};
 use crate::map::{Block, FIRST, Map};
-use crate::moves::{Id, Seeded, Start, World};
+use crate::moves::{Id, Line, Seeded, Start, World};
 
 const ME: Id = Id(1);
 
@@ -137,13 +137,15 @@ fn a_heal_gives_fifty_life_up_to_the_most_and_its_spot_waits_fifteen_checks() {
 }
 
 #[test]
-fn a_doom_puts_the_life_at_zero_and_the_air_gets_a_pack_again() {
+fn a_doom_puts_the_life_at_zero_logs_its_line_and_the_air_gets_a_pack_again() {
   let mut world = world(FIRST, Placing::Air(PackKind::Doom), 7, Some(([1188.0, 1800.0], 100)));
   for _ in 0..39 {
     world.frame();
   }
   let pack = Pack { id: 9, kind: PackKind::Doom, x: 1188, y: 1755 };
-  assert_eq!(world.frame(), [Start::Take(Take { pack, by: ME })]);
+  let line = Line::Doomed(ME);
+  assert_eq!(world.frame(), [Start::Take(Take { pack, by: ME }), Start::Line(line)]);
+  assert_eq!((line.subject(), line.verb(), line.object()), (ME, "may R.I.P", None));
   assert_eq!((world.fighters()[&ME].life, world.packs().len()), (0, 9));
   for _ in 0..40 {
     world.frame();

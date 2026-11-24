@@ -99,7 +99,7 @@ impl Picture {
   /// Draws `line` with its font at the scale of the picture, so that its glyphs stay sharp.
   fn line(&mut self, line: &Line, writing: &impl Writing) {
     let size = line.size * self.scale;
-    let written = writing.write(&line.text, line.family, size);
+    let written = writing.write(&line.text, line.family.into(), size);
     let at = self.pixel(line.at);
     let at = if line.centred { [at[0] - written.width / 2.0, at[1] - size / 2.0] } else { at };
     self.text(&written, at, line.colour);
@@ -314,7 +314,7 @@ fn channel(value: f64) -> u8 {
 #[cfg(test)]
 mod tests {
   use super::{Line, Mark, Picture};
-  use crate::font::{Family, Writing, Written};
+  use crate::font::{Family, Font, Writing, Written};
 
   const WHITE: [u8; 3] = [255; 3];
 
@@ -322,13 +322,13 @@ mod tests {
   struct Bars;
 
   impl Writing for Bars {
-    fn width(&self, text: &str, _: Family, _: f64) -> f64 {
+    fn width(&self, text: &str, _: Font, _: f64) -> f64 {
       f64::from(u8::try_from(text.len()).expect("a short text"))
     }
 
-    fn write(&self, text: &str, family: Family, size: f64) -> Written {
+    fn write(&self, text: &str, font: Font, size: f64) -> Written {
       let length = u32::try_from(text.len()).expect("a short text");
-      let width = self.width(text, family, size);
+      let width = self.width(text, font, size);
       Written {
         size: [length, 1],
         mask: vec![255; text.len()],

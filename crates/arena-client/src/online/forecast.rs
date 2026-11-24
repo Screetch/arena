@@ -120,12 +120,12 @@ impl Made {
 }
 
 /// What `start` is, when the client predicts it of the fighter that made it: each effect but the
-/// hits of the shots, and each take of a pack. The server alone decides a hit and the drops of a
-/// burst, which come from a hit or from a caller of the server.
+/// hits of the shots, and each take of a pack. The server alone decides a hit, the drops of a
+/// burst, which come from a hit or from a caller of the server, and each line of the log.
 fn made(start: &Start) -> Option<Made> {
   match start {
     Start::Effect(cue) if !cue.hit() => Some(Made::Effect(cue.by, cue.effect)),
     Start::Take(take) => Some(Made::Take(*take)),
-    Start::Effect(_) | Start::Burst { .. } => None,
+    Start::Effect(_) | Start::Burst { .. } | Start::Line(_) => None,
   }
 }

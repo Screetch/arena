@@ -15,8 +15,8 @@
 
 use super::shot::{Kind, Launch};
 use super::{
-  Burst, Drop, Drops, Fighter, Id, Intents, Key, Placing, START, Seeded, Shot, Spawn, Spray, Start,
-  State, World,
+  Burst, Drop, Drops, Fighter, Id, Intents, Key, Line, Placing, START, Seeded, Shot, Spawn, Spray,
+  Start, State, World,
 };
 use crate::clip::{Clip, Effect};
 use crate::map::{Block, FIRST, Map};
@@ -197,7 +197,11 @@ fn parts<'a>(line: &'a str, before: &[Vec<&'a str>]) -> Vec<Vec<&'a str>> {
   line.split('|').zip(before).map(part).collect()
 }
 
-fn play(name: &str, text: &str, records: &Records) {
+/// Plays a record, and gives each line of the log that it made, with the step that made it. A line
+/// of a hit that a step of the record makes by hand counts in the next step, as the rules make it
+/// before that step plays.
+fn play(name: &str, text: &str, records: &Records) -> Vec<(u32, Line)> {
+  let (mut logged, mut pending) = (Vec::new(), Vec::new());
   let mut lines = text.lines();
   let head: Vec<&str> = lines.next().expect("a scene starts with its steps").split(' ').collect();
   let (mut world, mut intents, start) = (records.setup)(&head);
@@ -206,9 +210,9 @@ fn play(name: &str, text: &str, records: &Records) {
   let mut frame = 0;
   for step in &head[start..] {
     let Ok(count) = step.parse::<u32>() else {
-      if alter(&mut world, step) {
+      if alter(&mut world, step, &mut pending) {
         for copy in &mut copies {
-          alter(copy, step);
+          alter(copy, step, &mut Vec::new());
         }
         continue;
       }
@@ -234,6 +238,11 @@ fn play(name: &str, text: &str, records: &Records) {
         copy.frame();
       }
       frame += 1;
+      let made = started.iter().filter_map(|start| match start {
+        Start::Line(line) => Some(*line),
+        _ => None,
+      });
+      logged.extend(pending.drain(..).chain(made).map(|line| (frame, line)));
       wounds(&world, &was, &started, &format!("{name}, step {frame}"));
       let state = (records.state)(&world);
       assert_eq!(state.len() + 1, expected.len(), "{name}, step {frame}: the parts of the line");
@@ -248,19 +257,23 @@ fn play(name: &str, text: &str, records: &Records) {
     }
   }
   assert_eq!(lines.next(), None, "{name} gives more steps than it plays");
+  logged
 }
 
 /// Plays a step that changes the world as a hand would: `hit:<a>,<b>,<damage>` hurts the fighter
 /// `b` with a shot of the fighter `a`, `place:<n>,<x>,<y>` puts the feet of the fighter `n` at
 /// `(x, y)`, `life:<n>,<life>` gives it `life`, and `stun:<n>` knocks it out as the blow of a bomb
-/// does, where the fighter `n` has the id `n + 1`. Says whether the step was one of these.
-fn alter(world: &mut World<Seeded>, step: &str) -> bool {
+/// does, where the fighter `n` has the id `n + 1`. A hit that kills adds its line to `logged`. Says
+/// whether the step was one of these.
+fn alter(world: &mut World<Seeded>, step: &str, logged: &mut Vec<Line>) -> bool {
   let Some((verb, at)) = step.split_once(':') else { return false };
   let id = |n: f64| Id(whole(n) + 1);
   match verb {
     "hit" => {
       let [by, n, damage] = numbers(at);
-      target(world, id(n)).hurt(whole(damage), id(by));
+      if target(world, id(n)).hurt(whole(damage), id(by)) {
+        logged.push(Line::Killed { by: id(by), of: id(n) });
+      }
     }
     "place" => {
       let [n, x, y] = numbers(at);
@@ -291,8 +304,9 @@ fn wounds(world: &World<Seeded>, lives: &[(Id, u32)], started: &[Start], at: &st
   }
 }
 
-/// Plays each file of a folder of records.
-fn each(records: &Records) {
+/// Plays each file of a folder of records, and gives the name of each with the lines of the log
+/// that it made.
+fn each(records: &Records) -> Vec<(String, Vec<(u32, Line)>)> {
   let folder = format!("{}/src/moves/{}", env!("CARGO_MANIFEST_DIR"), records.folder);
   let mut files: Vec<_> = std::fs::read_dir(folder)
     .expect("the records stand")
@@ -300,17 +314,25 @@ fn each(records: &Records) {
     .collect();
   files.sort();
   assert_eq!(files.len(), records.count);
-  for path in files {
-    let text = std::fs::read_to_string(&path).expect("a record reads");
-    play(&path.file_stem().expect("a name").to_string_lossy(), &text, records);
-  }
+  let play = |path: &std::path::PathBuf| {
+    let text = std::fs::read_to_string(path).expect("a record reads");
+    let name = path.file_stem().expect("a name").to_string_lossy().into_owned();
+    let logged = play(&name, &text, records);
+    (name, logged)
+  };
+  files.iter().map(play).collect()
+}
+
+/// Says whether no record made a line of the log.
+fn silent(logged: &[(String, Vec<(u32, Line)>)]) -> bool {
+  logged.iter().all(|(_, lines)| lines.is_empty())
 }
 
 /// Each scene plays with one fighter, and each world that a copy of its state rebuilds every 50
 /// steps gives the same state at each later step.
 #[test]
 fn each_scene_plays_to_the_state_that_it_records_at_each_step() {
-  each(&Records { folder: "scenes", count: 46, setup: scene, state });
+  assert!(silent(&each(&Records { folder: "scenes", count: 46, setup: scene, state })));
 }
 
 /// The role and the feet of each target of a fight, one of each role, which take the ids from 2.
@@ -381,7 +403,7 @@ fn fight(world: &World<Seeded>) -> Vec<Vec<Value>> {
 /// later step.
 #[test]
 fn each_fight_plays_to_the_state_that_it_records_at_each_step() {
-  each(&Records { folder: "fights", count: 13, setup: arena, state: fight });
+  assert!(silent(&each(&Records { folder: "fights", count: 13, setup: arena, state: fight })));
 }
 
 /// The state of a death as its files give it: each fighter, with its place, its pose, its life, its
@@ -410,10 +432,49 @@ fn death(world: &World<Seeded>) -> Vec<Vec<Value>> {
 
 /// Each death plays with its fighter and its three targets, which fall, lie and rise at each step
 /// as the rules give, and each world that a copy of its state rebuilds every 50 steps gives the
-/// same state at each later step.
+/// same state at each later step. A kill by the fighter, a kill of the fighter, a kill in the air
+/// and a fall out of the world each make one line of the log, at their step.
 #[test]
 fn each_death_plays_to_the_state_that_it_records_at_each_step() {
-  each(&Records { folder: "deaths", count: 5, setup: arena, state: death });
+  let logged = each(&Records { folder: "deaths", count: 5, setup: arena, state: death });
+  let lines: Vec<(&str, &[(u32, Line)])> =
+    logged.iter().map(|(name, lines)| (name.as_str(), lines.as_slice())).collect();
+  let killed = |by, of| Line::Killed { by: Id(by), of: Id(of) };
+  assert_eq!(
+    lines,
+    [
+      ("a-target-killed", &[(17, killed(1, 2))][..]),
+      ("killed-by-a-target", &[(21, killed(2, 1))]),
+      ("killed-in-the-air", &[(6, killed(4, 1))]),
+      ("no-life", &[]),
+      ("out-of-the-world", &[(11, Line::FellOffMap(Id(1)))]),
+    ]
+  );
+}
+
+/// A fighter of the role 3 that holds its special flies up out of the top of the world: the step at
+/// which it passes 1000 units over the world kills it, with no killer, and logs its line.
+#[test]
+fn a_fighter_that_leaves_the_world_through_its_top_flew_too_near_the_sun() {
+  let mut world = World::new(FIRST, Seeded::new(1));
+  assert!(world.add(ME, 3));
+  let mut keys = [false; 5];
+  keys[Key::Special as usize] = true;
+  let intents = Intents { keys, aim: [START[0], -2000.0], ..me(&world).intents };
+  assert!(world.intend(ME, intents));
+  let mut steps = 0;
+  let line = loop {
+    steps += 1;
+    assert!(steps < 1000, "the fighter leaves the world");
+    let started = world.frame();
+    if let Some(Start::Line(line)) = started.iter().find(|start| matches!(start, Start::Line(_))) {
+      break *line;
+    }
+  };
+  let fighter = me(&world);
+  assert_eq!(line, Line::FlewTooNearTheSun(ME));
+  assert_eq!((line.subject(), line.verb(), line.object()), (ME, "flew too near the sun", None));
+  assert!(fighter.y < -1000.0 && fighter.life == 0 && fighter.last_hit.is_none(), "{fighter:?}");
 }
 
 /// The world of a fight in which the fighter of the role 3 strikes the target 2 with lightnings for
@@ -430,17 +491,26 @@ fn struck(life: u32) -> (World<Seeded>, Vec<Start>) {
   (world, started)
 }
 
-/// A fighter at 0 life takes no hit, no impact and no parry.
+/// A fighter at 0 life takes no hit, no impact and no parry, and the hit that puts its life at 0
+/// logs the one line of its kill.
 #[test]
 fn a_fighter_with_no_life_takes_no_hit() {
   let hits = |started: &[Start]| {
     let hit = |start: &&Start| matches!(start, Start::Effect(cue) if cue.hit());
     started.iter().filter(hit).count()
   };
+  let lines = |started: &[Start]| {
+    let line = |start: &Start| if let Start::Line(line) = start { Some(*line) } else { None };
+    started.iter().filter_map(line).collect::<Vec<_>>()
+  };
   let (mut world, started) = struck(100);
   assert_eq!((target(&mut world, Id(2)).life, hits(&started)), (0, 10));
+  let line = Line::Killed { by: ME, of: Id(2) };
+  assert_eq!(lines(&started), [line]);
+  assert_eq!((line.subject(), line.verb(), line.object()), (ME, "killed", Some(Id(2))));
   let (mut world, started) = struck(0);
   assert_eq!((target(&mut world, Id(2)).life, hits(&started)), (0, 0));
+  assert_eq!(lines(&started), []);
 }
 
 /// A fighter that goes down with the button held throws no shot, takes no role and no weapon
@@ -557,14 +627,18 @@ fn the_order_of_the_ids_rules_each_step_and_not_the_order_of_adding() {
 }
 
 /// A world with no fighter that starts what each step of another world lists, after the same step,
-/// holds the same effects, the same drops and the same takes of packs.
+/// holds the same effects, the same drops and the same takes of packs, and the line of the log of a
+/// fighter that falls out of the world plays nothing there.
 #[test]
 fn a_world_that_starts_what_a_step_lists_holds_the_same_effects_drops_and_takes() {
   let (mut source, mut shown) =
     (World::new(FIRST, Seeded::new(5)), World::new(FIRST, Seeded::new(9)));
   source.place(Placing::Spots);
-  let mut kinds = [0; 4];
+  let mut kinds = [0; 5];
   for step in 0..300 {
+    if step == 200 {
+      fighter(&mut source.state).y = 99_999.0;
+    }
     let started = brawl_step(&mut source, step);
     shown.frame();
     for start in &started {
@@ -574,6 +648,7 @@ fn a_world_that_starts_what_a_step_lists_holds_the_same_effects_drops_and_takes(
         Start::Effect(_) => 1,
         Start::Burst { .. } => 2,
         Start::Take(_) => 3,
+        Start::Line(_) => 4,
       }] += 1;
     }
     assert_eq!(shown.effects(), source.effects(), "step {step}");

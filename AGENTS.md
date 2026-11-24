@@ -4,8 +4,9 @@ arena is a multiplayer game of arenas in 2D, in Rust, at its start. The workspac
 crate in `crates/`, and the crates of the game come one by one, each in a pull request. Today the workspace holds four
 crates: `crates/arena-sim`, the shared simulation, which holds the map of the world, the clips of the figure, of its
 effects, of the interface of the player and of the packs, the moves of the fighters and the hits of their shots, the
-death of a fighter at 0 life and its return after 100 steps at a point of the map, and the packs of life and of death
-that the world places and that a fighter takes when he passes over one;
+death of a fighter at 0 life and its return after 100 steps at a point of the map, the packs of life and of death that
+the world places and that a fighter takes when he passes over one, and the lines of the log of the fights, which a step
+makes for each kill, each leave of the world and each take of a pack of death;
 `crates/arena-protocol`, the messages between a client and the server and their codec; `crates/arena-server`, the
 server, which runs one game on the first map for each player that connects, with its packs, with no rooms and no modes
 yet, and which keeps the link of a client for as long as its connection lives: it sends the client a ping of WebSocket
@@ -13,18 +14,22 @@ each second, counts each frame of the client as a sign of life, a pong too, and 
 nothing for 5 seconds, so a player who sends no intents stays in the game; and
 `crates/arena-client`, the client, which plays a fighter on that server under the name with which its player signs in,
 with the keys and the mouse, and draws the world of the server as characters, with the name of each fighter over its
-figure, the bar of the life of the player over his own fighter, a message with the name of each fighter that takes a
-pack of death, a red veil over the whole view that fades in a quarter of a second each time a shot wounds his own
-fighter, each fighter that is down at half opacity, and, while his own fighter is down, a screen with the name of
-his killer over the full veil, with the view on that killer, and a pointer of the game in place of the pointer of the
-system. When its window or its tab loses the focus or stops to show, the client lets go each key and the button of its
-player and sends these intents at once, plays on each second with no drawing while it shows no frame, and shows the last
-state of the server at once when it shows again. The client predicts the fighter of its player: it shows at once the
+figure, the bar of the life of the player over his own fighter, a red veil over the whole view that fades in a quarter
+of a second each time a shot wounds his own fighter, each fighter that is down at half opacity, while his own fighter
+is down a screen with the name of his killer over the full veil, with the view on that killer, a log of the fights at
+the top right of the view, and a pointer of the game in place of the pointer of the system. The log shows the last 4
+lines that the server sent, one for each kill, each fall out of the world, each flight out of its top and each take of
+a pack of death, with the names that the fighters had then, the names in bold, in yellow when the fighter of the player
+killed, in red when it died, and in grey else. When the fighter of the player kills another, `You killed` and the
+name of that fighter show at the top of the view, in its middle, for 3 seconds, then fade in 4 seconds. When its window
+or its tab loses the focus or stops to show, the client lets go each key and the button of its player and sends these
+intents at once, plays on each second with no drawing while it shows no frame, and shows the last state of the server
+at once when it shows again. The client predicts the fighter of its player: it shows at once the
 moves of that fighter and what it starts, its shots, its effects, the effects of its specials and the packs that it
 takes, and it ends each of these starts that the server did not make. It shows the rest about 100 ms in the past, as
 the server decided it: each other fighter, with a warp at the step of the warp, what each other fighter starts, the
-hits of each shot, the life of the player, his veil and his death. Claude Code reads this file through
-`CLAUDE.md`, which holds only `@AGENTS.md`.
+hits of each shot, the lines of the log, the life of the player, his veil and his death. Claude Code reads this file
+through `CLAUDE.md`, which holds only `@AGENTS.md`.
 
 The shape of the game is fixed, and each crate serves it:
 

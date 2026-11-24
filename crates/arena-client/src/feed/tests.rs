@@ -1,0 +1,322 @@
+//! The rules of the log and of the message of a kill, and their drawing, with the values of check
+//! runs of the log as plain numbers, measured with a width of 7 units for each character.
+
+use std::collections::BTreeMap;
+
+use arena_sim::moves::{Id, Line};
+
+use super::{Block, Feed, HURT, MINE, OTHER};
+use crate::font::{Family, Font};
+
+/// The fighter of the player.
+const ME: Id = Id(1);
+
+/// The fighters of a fight, `0` to `3`, which take the ids from 1, the player first.
+fn fighters() -> BTreeMap<Id, String> {
+  (0..4).map(|n| (Id(n + 1), n.to_string())).collect()
+}
+
+/// A line of the log as a check gives it: the names of its fighters, its verb and its colour.
+type Row = (&'static str, &'static str, &'static str, [u8; 3]);
+
+/// The rows of the log of `feed`.
+fn rows(feed: &Feed) -> Vec<(String, &'static str, String, [u8; 3])> {
+  let row = |line: &super::Logged| {
+    (line.subject.clone(), line.verb, line.object.clone().unwrap_or_default(), line.colour)
+  };
+  feed.lines().iter().map(row).collect()
+}
+
+/// Plays `steps` steps of a death in which the step `at` logs `line`, and asserts at each step the
+/// log and the message of a kill: no line before `at`, and `row` from `at`, with the message of the
+/// kill of `said` from `at`, at the age of 1 there.
+fn death(steps: u32, at: u32, line: Line, row: Row, said: Option<&str>) {
+  let (mut feed, names) = (Feed::default(), fighters());
+  for step in 1..=steps {
+    if step == at {
+      feed.add(line, ME, &names);
+    }
+    feed.step();
+    let logged = rows(&feed);
+    let shown = feed.said().map(|said| (said.name.as_str(), said.age));
+    if step < at {
+      assert_eq!((logged, shown), (Vec::new(), None), "step {step}");
+      continue;
+    }
+    let (subject, verb, object, colour) = row;
+    let wanted = vec![(subject.to_owned(), verb, object.to_owned(), colour)];
+    assert_eq!(logged, wanted, "step {step}");
+    assert_eq!(shown, said.map(|name| (name, step - at + 1)), "step {step}");
+  }
+}
+
+/// The player kills the target 1 at the step 17 of 283: his line shows in his colour, and the
+/// message of his kill from the age 1.
+#[test]
+fn a_kill_by_the_player_logs_his_line_and_says_the_name_of_the_fighter_that_he_killed() {
+  let line = Line::Killed { by: ME, of: Id(2) };
+  death(283, 17, line, ("0", "killed", "1", MINE), Some("1"));
+}
+
+/// The target 1 kills the player at the step 21 of 200, and the target 3 kills him in the air at
+/// the step 6 of 155: each line shows in the colour of a death of the player, with no message.
+#[test]
+fn a_kill_of_the_player_logs_its_line_in_the_colour_of_his_death() {
+  death(200, 21, Line::Killed { by: Id(2), of: ME }, ("1", "killed", "0", HURT), None);
+  death(155, 6, Line::Killed { by: Id(4), of: ME }, ("3", "killed", "0", HURT), None);
+}
+
+/// The player falls out of the world at the step 11 of 180.
+#[test]
+fn a_fall_of_the_player_out_of_the_world_logs_its_line_in_the_colour_of_his_death() {
+  death(180, 11, Line::FellOffMap(ME), ("0", "fell off map", "", HURT), None);
+}
+
+/// The log keeps the last 4 lines, each in its colour, with an empty name for a fighter with no
+/// name, and a second kill starts the message again with its name.
+#[test]
+fn the_log_keeps_the_last_4_lines_and_a_new_kill_starts_its_message_again() {
+  let (mut feed, names) = (Feed::default(), fighters());
+  let lines = [
+    Line::Killed { by: ME, of: Id(2) },
+    Line::Doomed(ME),
+    Line::Doomed(Id(3)),
+    Line::FlewTooNearTheSun(Id(9)),
+    Line::Killed { by: Id(2), of: Id(3) },
+  ];
+  for line in lines {
+    feed.add(line, ME, &names);
+    feed.step();
+  }
+  let wanted = [
+    ("0", "may R.I.P", "", HURT),
+    ("2", "may R.I.P", "", OTHER),
+    ("", "flew too near the sun", "", OTHER),
+    ("1", "killed", "2", OTHER),
+  ];
+  let wanted: Vec<_> =
+    wanted.map(|(a, verb, b, colour)| (a.to_owned(), verb, b.to_owned(), colour)).into();
+  assert_eq!(rows(&feed), wanted);
+  assert_eq!(feed.said().map(|said| (said.name.as_str(), said.age)), Some(("1", 5)));
+  feed.add(Line::Killed { by: ME, of: Id(4) }, ME, &names);
+  assert_eq!(feed.said().map(|said| (said.name.as_str(), said.age)), Some(("3", 0)));
+}
+
+/// What a check draws of a log of `lines` of [`LINES`] after `age` steps on a view of `size`
+/// pixels: the shadow of the log in pixels, the opacity of the message of a kill, and each text
+/// with its left edge, its baseline, its colour and its font, as a canvas names them.
+struct Shot {
+  lines: usize,
+  age: u32,
+  size: [u32; 2],
+  shadow: [f64; 2],
+  alpha: f64,
+  texts: &'static [(&'static str, f64, f64, &'static str, &'static str)],
+}
+
+/// The lines of the log of a check: a kill by the player, a kill of the player, a fall of the
+/// player out of the world, a leave of another fighter through the top of the world, and a kill
+/// between two other fighters.
+const LINES: [Line; 5] = [
+  Line::Killed { by: ME, of: Id(2) },
+  Line::Killed { by: Id(3), of: ME },
+  Line::FellOffMap(ME),
+  Line::FlewTooNearTheSun(Id(4)),
+  Line::Killed { by: Id(5), of: Id(6) },
+];
+
+const SHOTS: [Shot; 6] = [
+  Shot {
+    lines: 1,
+    age: 0,
+    size: [700, 500],
+    shadow: [0.707_119_122_420_343_2, 0.707_094_439_737_354_8],
+    alpha: 1.0,
+    texts: &[
+      ("me", 617.95, 59.900_000_000_000_006, "#fbf09d", "bold 10px Arial"),
+      (" killed", 631.95, 59.900_000_000_000_006, "#fbf09d", "10px Arial"),
+      (" ", 680.95, 59.900_000_000_000_006, "#fbf09d", "10px Arial"),
+      ("A", 687.95, 59.900_000_000_000_006, "#fbf09d", "bold 10px Arial"),
+      ("You killed ", 308.975, 83.945, "#ffffff", "19px sans-serif"),
+      ("A", 385.975, 83.945, "#fbf09d", "bold 19px sans-serif"),
+    ],
+  },
+  Shot {
+    lines: 2,
+    age: 119,
+    size: [1400, 800],
+    shadow: [1.131_390_595_872_549_2, 1.131_351_103_579_767_6],
+    alpha: 1.0,
+    texts: &[
+      ("me", 617.95, 50.730_000_000_000_004, "#fbf09d", "bold 10px Arial"),
+      (" killed", 631.95, 50.730_000_000_000_004, "#fbf09d", "10px Arial"),
+      (" ", 680.95, 50.730_000_000_000_004, "#fbf09d", "10px Arial"),
+      ("A", 687.95, 50.730_000_000_000_004, "#fbf09d", "bold 10px Arial"),
+      ("B", 617.95, 59.900_000_000_000_006, "#ff8181", "bold 10px Arial"),
+      (" killed", 624.95, 59.900_000_000_000_006, "#ff8181", "10px Arial"),
+      (" ", 673.95, 59.900_000_000_000_006, "#ff8181", "10px Arial"),
+      ("me", 680.95, 59.900_000_000_000_006, "#ff8181", "bold 10px Arial"),
+      ("You killed ", 308.975, 83.945, "#ffffff", "19px sans-serif"),
+      ("A", 385.975, 83.945, "#fbf09d", "bold 19px sans-serif"),
+    ],
+  },
+  Shot {
+    lines: 3,
+    age: 120,
+    size: [1920, 1080],
+    shadow: [1.527_377_304_427_941_5, 1.527_323_989_832_686_5],
+    alpha: 1.0,
+    texts: &[
+      ("me", 617.95, 41.56, "#fbf09d", "bold 10px Arial"),
+      (" killed", 631.95, 41.56, "#fbf09d", "10px Arial"),
+      (" ", 680.95, 41.56, "#fbf09d", "10px Arial"),
+      ("A", 687.95, 41.56, "#fbf09d", "bold 10px Arial"),
+      ("B", 617.95, 50.730_000_000_000_004, "#ff8181", "bold 10px Arial"),
+      (" killed", 624.95, 50.730_000_000_000_004, "#ff8181", "10px Arial"),
+      (" ", 673.95, 50.730_000_000_000_004, "#ff8181", "10px Arial"),
+      ("me", 680.95, 50.730_000_000_000_004, "#ff8181", "bold 10px Arial"),
+      ("me", 589.95, 59.900_000_000_000_006, "#ff8181", "bold 10px Arial"),
+      (" fell off map", 603.95, 59.900_000_000_000_006, "#ff8181", "10px Arial"),
+      ("You killed ", 308.975, 83.945, "#ffffff", "19px sans-serif"),
+      ("A", 385.975, 83.945, "#fbf09d", "bold 19px sans-serif"),
+    ],
+  },
+  Shot {
+    lines: 4,
+    age: 200,
+    size: [800, 1400],
+    shadow: [0.808_136_139_908_963_7, 0.808_107_931_128_405_4],
+    alpha: 0.25,
+    texts: &[
+      ("me", 617.95, 32.39, "#fbf09d", "bold 10px Arial"),
+      (" killed", 631.95, 32.39, "#fbf09d", "10px Arial"),
+      (" ", 680.95, 32.39, "#fbf09d", "10px Arial"),
+      ("A", 687.95, 32.39, "#fbf09d", "bold 10px Arial"),
+      ("B", 617.95, 41.56, "#ff8181", "bold 10px Arial"),
+      (" killed", 624.95, 41.56, "#ff8181", "10px Arial"),
+      (" ", 673.95, 41.56, "#ff8181", "10px Arial"),
+      ("me", 680.95, 41.56, "#ff8181", "bold 10px Arial"),
+      ("me", 589.95, 50.730_000_000_000_004, "#ff8181", "bold 10px Arial"),
+      (" fell off map", 603.95, 50.730_000_000_000_004, "#ff8181", "10px Arial"),
+      ("C", 533.95, 59.900_000_000_000_006, "#cccccc", "bold 10px Arial"),
+      (" flew too near the sun", 540.95, 59.900_000_000_000_006, "#cccccc", "10px Arial"),
+      ("You killed ", 308.975, 83.945, "#ffffff", "19px sans-serif"),
+      ("A", 385.975, 83.945, "#fbf09d", "bold 19px sans-serif"),
+    ],
+  },
+  Shot {
+    lines: 5,
+    age: 279,
+    size: [2560, 1080],
+    shadow: [1.527_377_304_427_941_5, 1.527_323_989_832_686_5],
+    alpha: 0.000_039_062_499_999_853_45,
+    texts: &[
+      ("B", 617.95, 32.39, "#ff8181", "bold 10px Arial"),
+      (" killed", 624.95, 32.39, "#ff8181", "10px Arial"),
+      (" ", 673.95, 32.39, "#ff8181", "10px Arial"),
+      ("me", 680.95, 32.39, "#ff8181", "bold 10px Arial"),
+      ("me", 589.95, 41.56, "#ff8181", "bold 10px Arial"),
+      (" fell off map", 603.95, 41.56, "#ff8181", "10px Arial"),
+      ("C", 533.95, 50.730_000_000_000_004, "#cccccc", "bold 10px Arial"),
+      (" flew too near the sun", 540.95, 50.730_000_000_000_004, "#cccccc", "10px Arial"),
+      ("D", 624.95, 59.900_000_000_000_006, "#cccccc", "bold 10px Arial"),
+      (" killed", 631.95, 59.900_000_000_000_006, "#cccccc", "10px Arial"),
+      (" ", 680.95, 59.900_000_000_000_006, "#cccccc", "10px Arial"),
+      ("E", 687.95, 59.900_000_000_000_006, "#cccccc", "bold 10px Arial"),
+      ("You killed ", 308.975, 83.945, "#ffffff", "19px sans-serif"),
+      ("A", 385.975, 83.945, "#fbf09d", "bold 19px sans-serif"),
+    ],
+  },
+  Shot {
+    lines: 5,
+    age: 280,
+    size: [700, 500],
+    shadow: [0.707_119_122_420_343_2, 0.707_094_439_737_354_8],
+    alpha: 0.0,
+    texts: &[
+      ("B", 617.95, 32.39, "#ff8181", "bold 10px Arial"),
+      (" killed", 624.95, 32.39, "#ff8181", "10px Arial"),
+      (" ", 673.95, 32.39, "#ff8181", "10px Arial"),
+      ("me", 680.95, 32.39, "#ff8181", "bold 10px Arial"),
+      ("me", 589.95, 41.56, "#ff8181", "bold 10px Arial"),
+      (" fell off map", 603.95, 41.56, "#ff8181", "10px Arial"),
+      ("C", 533.95, 50.730_000_000_000_004, "#cccccc", "bold 10px Arial"),
+      (" flew too near the sun", 540.95, 50.730_000_000_000_004, "#cccccc", "10px Arial"),
+      ("D", 624.95, 59.900_000_000_000_006, "#cccccc", "bold 10px Arial"),
+      (" killed", 631.95, 59.900_000_000_000_006, "#cccccc", "10px Arial"),
+      (" ", 680.95, 59.900_000_000_000_006, "#cccccc", "10px Arial"),
+      ("E", 687.95, 59.900_000_000_000_006, "#cccccc", "bold 10px Arial"),
+    ],
+  },
+];
+
+/// The texts of `block` as a canvas names them: each with its left edge, its baseline, its colour
+/// and its font.
+fn texts(block: &Block) -> Vec<(String, f64, f64, String, String)> {
+  let piece = |piece: &super::Piece| {
+    let Font { family, bold } = piece.font;
+    let family = match family {
+      Family::Arial => "Arial",
+      Family::SansSerif => "sans-serif",
+      Family::Verdana => "Verdana",
+    };
+    let [red, green, blue] = piece.colour;
+    let font = format!("{}{}px {family}", if bold { "bold " } else { "" }, piece.size);
+    let [x, y] = piece.at;
+    (piece.text.clone(), x, y, format!("#{red:02x}{green:02x}{blue:02x}"), font)
+  };
+  block.pieces.iter().map(piece).collect()
+}
+
+/// Each shot of a check gives the same texts at the same places, in the same fonts and colours,
+/// with the same shadow and the same opacity, on stages at the top right of the view and at its
+/// top, in its middle, at the least of its two stretches.
+#[test]
+#[expect(clippy::float_cmp, reason = "the log places each text as the check does, bit for bit")]
+fn the_log_and_the_message_of_a_kill_draw_the_texts_of_each_shot_of_a_check() {
+  let names: BTreeMap<Id, String> = ["me", "A", "B", "C", "D", "E"]
+    .into_iter()
+    .zip(1..)
+    .map(|(name, id)| (Id(id), name.to_owned()))
+    .collect();
+  let width =
+    |text: &str, _: Font, _: f64| 7.0 * f64::from(u8::try_from(text.len()).expect("a short text"));
+  for shot in &SHOTS {
+    let mut feed = Feed::default();
+    for line in &LINES[..shot.lines] {
+      feed.add(*line, ME, &names);
+    }
+    for _ in 0..shot.age {
+      feed.step();
+    }
+    let at = format!("{} lines at the age {} on {:?}", shot.lines, shot.age, shot.size);
+    let (log, message) = (feed.log(shot.size, width), feed.message(shot.size, width));
+    let mut drawn = texts(&log);
+    drawn.extend(message.iter().flat_map(texts));
+    let wanted: Vec<_> = shot
+      .texts
+      .iter()
+      .map(|&(text, x, y, colour, font)| {
+        (text.to_owned(), x, y, colour.to_owned(), font.to_owned())
+      })
+      .collect();
+    assert_eq!(drawn, wanted, "{at}");
+    assert_eq!(feed.opacity(), shot.alpha, "{at}");
+    let [width, height] = shot.size.map(f64::from);
+    let scale = (width / 700.0).min(height / 500.0);
+    let left = width - 700.0 * scale;
+    let shadow = log.shadow.expect("the log casts a shadow");
+    let near = |got: [f64; 2], want: [f64; 2]| {
+      got.iter().zip(want).all(|(got, want)| (got - want).abs() < 1e-12)
+    };
+    assert!(near(shadow, shot.shadow), "{at}: {shadow:?}");
+    assert_eq!((log.origin, log.scale), ([left, 0.0], scale), "{at}");
+    if let Some(message) = message {
+      assert_eq!(
+        (message.origin, message.scale, message.shadow),
+        ([left / 2.0, 0.0], scale, None),
+        "{at}"
+      );
+    }
+  }
+}

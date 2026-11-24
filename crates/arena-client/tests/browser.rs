@@ -13,7 +13,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use arena_client::cells::{BACK, Glyph, RAMP};
-use arena_client::font::{CanvasFont, Family, Glyphs, PAD, Writing};
+use arena_client::font::{CanvasFont, Family, Font, Glyphs, PAD, Writing};
 use arena_client::online::{Heard, Socket, Transport};
 use arena_client::paint::{Painter, Plan};
 use arena_client::play::Shown;
@@ -80,17 +80,24 @@ fn the_canvas_of_the_browser_draws_each_character_of_the_ramp_but_the_space() {
   assert!(ink('@', 8) > 0);
 }
 
+/// Each family of the text, normal and bold, draws its ink after its origin, and the bold of a
+/// family takes more ink.
 #[wasm_bindgen_test]
 fn the_canvas_of_the_browser_writes_a_text_after_its_origin_with_its_advance() {
   let font = CanvasFont::new().expect("the page gives a canvas with a 2D context");
   for family in [Family::Arial, Family::Verdana, Family::SansSerif] {
-    let written = font.write("Hello", family, 15.0);
-    let [width, height] = written.size;
-    assert_eq!(written.mask.len(), (width * height) as usize);
-    assert!(written.mask.iter().any(|&coverage| coverage > 0));
-    assert!((written.width - font.width("Hello", family, 15.0)).abs() < 1e-9);
-    assert!(written.width > font.width("Hell", family, 15.0));
-    assert!(written.origin.iter().all(|&at| at >= f64::from(PAD)));
+    let mut inks: Vec<u32> = Vec::new();
+    for bold in [false, true] {
+      let text = Font { family, bold };
+      let written = font.write("Hello", text, 15.0);
+      let [width, height] = written.size;
+      assert_eq!(written.mask.len(), (width * height) as usize);
+      inks.push(written.mask.iter().map(|&coverage| u32::from(coverage)).sum());
+      assert!((written.width - font.width("Hello", text, 15.0)).abs() < 1e-9);
+      assert!(written.width > font.width("Hell", text, 15.0));
+      assert!(written.origin.iter().all(|&at| at >= f64::from(PAD)));
+    }
+    assert!(0 < inks[0] && inks[0] < inks[1], "{family:?}: {inks:?}");
   }
 }
 

@@ -1,7 +1,7 @@
 //! The death of a fighter and its return: a fighter that leaves the world dies, a fighter at 0 life
 //! goes down, and a fighter that was down for [`DOWN`] steps rises at one of the [`SPAWNS`].
 
-use super::{Chance, Turn};
+use super::{Chance, Line, Start, Turn};
 
 /// The points of the map where a fighter that was down rises, at its feet.
 pub const SPAWNS: [[f64; 2]; 9] = [
@@ -26,14 +26,21 @@ const SAFE: u32 = 10;
 const RISEN: f64 = 99.0;
 
 impl<C: Chance> Turn<'_, C> {
-  /// Kills a fighter that left the world through its bottom or its top, with no killer, puts a
-  /// fighter at 0 life down, and makes a fighter that was down for [`DOWN`] steps rise.
+  /// Kills a fighter that left the world through its bottom or its top, with no killer and with
+  /// its line of the log, puts a fighter at 0 life down, and makes a fighter that was down for
+  /// [`DOWN`] steps rise.
   pub(super) fn cycle(&mut self) {
     let (height, fighter) = (f64::from(self.map.height), &mut *self.fighter);
     if fighter.life != 0 {
-      if fighter.y > height + 200.0 || fighter.y < -1000.0 {
-        (fighter.life, fighter.last_hit) = (0, None);
-      }
+      let line = if fighter.y > height + 200.0 {
+        Line::FellOffMap(self.id)
+      } else if fighter.y < -1000.0 {
+        Line::FlewTooNearTheSun(self.id)
+      } else {
+        return;
+      };
+      (fighter.life, fighter.last_hit) = (0, None);
+      self.started.push(Start::Line(line));
       return;
     }
     if fighter.down_time == 0 {

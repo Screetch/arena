@@ -7,9 +7,10 @@
 //! the packs that it takes. The server decides each of these starts at the shown step, which ends
 //! each start that the server did not make. The client shows each other fighter between the last
 //! two states, about 100 ms in the past, and plays the effects, the drops and the takes of the
-//! packs that the server started and that the client did not predict, as the hits of the shots. A
-//! doom that a fighter takes says so to the player for 160 steps, a hit that wounds the fighter
-//! of the player shows the red veil, and the death of that fighter keeps the name of its killer.
+//! packs that the server started and that the client did not predict, as the hits of the shots.
+//! Each line of the log of the fights that a shown step started enters the log of the player, a
+//! hit that wounds the fighter of the player shows the red veil, and the death of that fighter
+//! keeps the name of its killer.
 //! No code here waits for a message, reads a clock or starts a thread: the frames give the time,
 //! and the transport gives what came.
 
@@ -32,7 +33,7 @@ use arena_protocol::{
 };
 use arena_sim::map::FIRST;
 use arena_sim::moves::{
-  Drops, Fighter, Id, Intents, Pack, PackKind, Seeded, Shot, Spawn, Start, Taking, World,
+  Drops, Fighter, Id, Intents, Pack, Seeded, Shot, Spawn, Start, Taking, World,
 };
 
 use forecast::Forecast;
@@ -42,24 +43,12 @@ pub use page::Socket;
 pub use socket::Socket;
 use timeline::Timeline;
 
+use crate::feed::Feed;
 use crate::veil::Veil;
 
 /// The steps of intents that wait for the server at most: a second. Past them, the client drops the
 /// oldest, which the server no longer applies.
 const PENDING: usize = 40;
-
-/// The steps that a message of the game shows.
-const SAID: u32 = 160;
-
-/// The messages of the game that show at most. A new one takes the place of the oldest.
-const KEPT: usize = 5;
-
-/// A message of the game to the player, and the steps that it still shows.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Said {
-  pub(crate) text: String,
-  pub(crate) left: u32,
-}
 
 /// What carries the messages between the client and the server, as a WebSocket of the system or of
 /// the browser.
@@ -148,10 +137,11 @@ struct Seen {
   /// What the fighter of the player started in the predicted world, until the server decides it.
   forecast: Forecast,
   timeline: Timeline,
-  /// The name of each fighter of the last state.
+  /// The name of each fighter of each state that the client got, which stays when the fighter
+  /// leaves, so that each line of the log and each death keep it.
   names: BTreeMap<Id, String>,
-  /// The messages of the game that show, the oldest first.
-  said: VecDeque<Said>,
+  /// The log of the fights, and the message of the last kill of the player.
+  feed: Feed,
   /// The veil of the hits that wounded the fighter of the player.
   veil: Veil,
   /// The death of the fighter of the player, while the shown step holds it down.
@@ -164,7 +154,7 @@ struct Seen {
 pub(crate) struct Death {
   /// The fighter that killed it, with the name that the killer had at the first shown step of the
   /// death, which stays when the killer leaves. It is none when the fighter killed itself or left
-  /// the world, and when its killer left the game before the state that showed the death.
+  /// the world, and when no state that the client got named its killer.
   pub(crate) killer: Option<(Id, String)>,
 }
 
@@ -199,10 +189,10 @@ pub(crate) struct Scene<'a> {
   pub(crate) effects: Vec<&'a Spawn>,
   /// The drops of the shown steps.
   pub(crate) drops: &'a Drops,
-  /// The name of each fighter of the last state.
+  /// The name of each fighter of each state that the client got.
   pub(crate) names: &'a BTreeMap<Id, String>,
-  /// The messages of the game that show, the oldest first.
-  pub(crate) said: &'a VecDeque<Said>,
+  /// The log of the fights, and the message of the last kill of the player.
+  pub(crate) feed: &'a Feed,
   /// The opacity of the veil of the hits that wounded the fighter of the player, from 0 to 1.
   pub(crate) veil: f64,
   /// The death of the fighter of the player, while the shown step holds it down.
@@ -352,14 +342,14 @@ impl Joined {
       let mut shown = seen.timeline.advance(&mut seen.forecast);
       let (step, at) = (seen.predicted.state().step(), seen.timeline.state().state().step());
       seen.forecast.step(self.me, step, &foreseen, at);
-      // A step of the client that shows no step of the server still ages the messages and the
-      // veil by a step, and one that catches up after a gap ages them by each step that it shows,
-      // so the time that the window did not show plays no old message and no old veil.
+      // A step of the client that shows no step of the server still ages the message of a kill
+      // and the veil by a step, and one that catches up after a gap ages them by each step that it
+      // shows, so the time that the window did not show plays no old message and no old veil.
       if shown.is_empty() {
         shown.push(Vec::new());
       }
       for started in &shown {
-        seen.say(started);
+        seen.log(self.me, started);
         seen.veil.step(started.iter().any(wounded));
       }
       seen.mourn(self.me);
@@ -381,12 +371,13 @@ impl Joined {
       predicted.frame();
     }
     if let Some(seen) = &mut self.seen {
-      (seen.predicted, seen.names) = (predicted, names);
+      seen.predicted = predicted;
+      seen.names.extend(names);
       seen.timeline.take(shared);
     } else {
-      let (timeline, said, veil) = (Timeline::new(shared), VecDeque::new(), Veil::default());
+      let (timeline, feed, veil) = (Timeline::new(shared), Feed::default(), Veil::default());
       let forecast = Forecast::default();
-      self.seen = Some(Seen { predicted, forecast, timeline, names, said, veil, death: None });
+      self.seen = Some(Seen { predicted, forecast, timeline, names, feed, veil, death: None });
     }
   }
 }
@@ -416,7 +407,7 @@ impl Seen {
       effects: show.effects().iter().chain(forecast.effects()).collect(),
       drops: show.drops(),
       names: &self.names,
-      said: &self.said,
+      feed: &self.feed,
       veil: self.veil.opacity(),
       death: self.death.as_ref(),
     }
@@ -434,25 +425,15 @@ impl Seen {
     });
   }
 
-  /// Says "<name> may R.I.P" for each doom that `started` takes, with the name of the fighter that
-  /// took it, then ages each message by a step. A fighter that left the last state has no name, and
-  /// its doom says nothing.
-  fn say(&mut self, started: &[Start]) {
-    let dooms = started.iter().filter_map(|start| match start {
-      Start::Take(take) if take.pack.kind == PackKind::Doom => Some(take),
-      _ => None,
-    });
-    for take in dooms {
-      let Some(name) = self.names.get(&take.by) else { continue };
-      self.said.push_back(Said { text: format!("{name} may R.I.P"), left: SAID });
-      if self.said.len() > KEPT {
-        self.said.pop_front();
+  /// Adds to the log each line that `started` holds, as the player of the fighter `me` sees it,
+  /// then ages the message of a kill by a step.
+  fn log(&mut self, me: Id, started: &[Start]) {
+    for start in started {
+      if let Start::Line(line) = start {
+        self.feed.add(*line, me, &self.names);
       }
     }
-    for said in &mut self.said {
-      said.left -= 1;
-    }
-    self.said.retain(|said| said.left > 0);
+    self.feed.step();
   }
 }
 

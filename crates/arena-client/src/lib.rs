@@ -6,6 +6,7 @@
 
 pub mod cells;
 mod down;
+pub mod feed;
 pub mod font;
 #[cfg(test)]
 mod gpu;

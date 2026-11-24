@@ -6,20 +6,18 @@ use arena_sim::map::Map;
 
 use crate::cells::{BACK, Glyph, Grid, TILE};
 use crate::down;
-use crate::font::{Family, Glyphs, Writing};
+use crate::feed::{self, Block};
+use crate::font::{Family, Font, Glyphs, Writing, Written};
 use crate::login::{Login, SIZE, placed};
 use crate::paint::{Painter, Plan, Tile};
 use crate::picture::Picture;
-use crate::play::{Message, Named, Shown};
+use crate::play::{Named, Shown};
 use crate::sprites::Drawn;
 use crate::veil;
 use crate::view::View;
 
 /// The sigma of the glow of a name, in pixels: half the blur of the shadow of its canvas.
 const GLOW: f64 = 1.0;
-
-/// The colour of a message of the game.
-const SAID: [u8; 3] = [0xff, 0x66, 0x66];
 
 /// The tiles of a map that the painter drew at the scale of the last view.
 ///
@@ -38,7 +36,16 @@ pub struct Screen<G> {
   veil: Option<([u32; 2], Tile)>,
   /// The screen of a death, drawn for the size of the view and the killer that showed it last.
   down: Option<(Mourned, Tile)>,
+  /// The log of the fights, drawn for its last texts, with the pixel of its top left corner.
+  log: Option<Texts>,
+  /// The message of a kill at full opacity, drawn for its last texts, with the pixel of its top
+  /// left corner.
+  said: Option<Texts>,
 }
+
+/// A block of texts, and its texture with the pixel of its top left corner, or none when it holds
+/// no text.
+type Texts = (Block, Option<(Tile, [i32; 2])>);
 
 /// The size of a view and the name of the killer, if any, for which the screen of a death draws.
 type Mourned = ([u32; 2], Option<String>);
@@ -52,12 +59,14 @@ impl<G: Glyphs + Writing> Screen<G> {
   /// The screen of `map`, which `painter` draws.
   pub fn new(painter: Painter<G>, map: Map) -> Self {
     let (glyphs, kept) = (HashMap::new(), HashMap::new());
-    Self { painter, map, grid: None, glyphs, kept, frame: 0, veil: None, down: None }
+    let (veil, down, log, said) = (None, None, None, None);
+    Self { painter, map, grid: None, glyphs, kept, frame: 0, veil, down, log, said }
   }
 
   /// Draws on `target` the part of the map that `view` shows, and over it what the play shows: the
   /// characters of its sprites in their order, the name of each fighter over them, the veil, the
-  /// screen of a death, the messages of the game, and the pointer of the game over all.
+  /// screen of a death, the log of the fights, the message of a kill, and the pointer of the game
+  /// over all.
   pub fn draw(&mut self, view: &View, shown: &Shown, target: &wgpu::TextureView) {
     let grid = Grid::new(view.scale());
     if self.grid != Some(grid) {
@@ -86,7 +95,7 @@ impl<G: Glyphs + Writing> Screen<G> {
     if let Some(down) = &shown.down {
       baked.push((self.down(view.size(), down.killer.as_deref()).clone(), [0, 0]));
     }
-    baked.extend(shown.messages.iter().map(|message| self.message(message)));
+    baked.extend(self.feed(view.size(), &shown.feed));
     baked.extend(shown.pointer.iter().flat_map(|drawn| self.sprite(drawn)));
     let mut tiles: Vec<(&Tile, [i32; 2])> = spots
       .iter()
@@ -107,7 +116,8 @@ impl<G: Glyphs + Writing> Screen<G> {
   pub fn login(&mut self, login: &Login, size: [u32; 2], target: &wgpu::TextureView) {
     let (scale, corner) = placed(size);
     let font = self.painter.font();
-    let width = |text: &str, family, em| font.width(text, family, em * scale) / scale;
+    let width =
+      |text: &str, family: Family, em| font.width(text, family.into(), em * scale) / scale;
     let marks = login.marks(width);
     let left = corner.map(f64::floor);
     let extent = [SIZE[0], login.height(width)].map(|side| whole((side * scale).ceil()) + 1);
@@ -142,7 +152,7 @@ impl<G: Glyphs + Writing> Screen<G> {
   /// The texture of the name of a fighter, white with a black glow, at the opacity of its fighter,
   /// with the pixel of its top left corner.
   fn name(&self, named: &Named) -> (Tile, [i32; 2]) {
-    let written = self.painter.font().write(&named.name, Family::SansSerif, named.size);
+    let written = self.painter.font().write(&named.name, Family::SansSerif.into(), named.size);
     let mut picture = Picture::new(written.size, 1.0, [0.0, 0.0]);
     picture.shadow(&written, written.origin, GLOW, [0; 3]);
     picture.text(&written, written.origin, [255; 3]);
@@ -151,14 +161,18 @@ impl<G: Glyphs + Writing> Screen<G> {
     (self.painter.picture(&picture).faded(named.opacity), corner.map(|at| pixel(at.round())))
   }
 
-  /// The texture of a message of the game, with the pixel of its top left corner.
-  fn message(&self, message: &Message) -> (Tile, [i32; 2]) {
-    let written = self.painter.font().write(&message.text, Family::Arial, message.size);
-    let mut picture = Picture::new(written.size, 1.0, [0.0, 0.0]);
-    picture.faded(&written, written.origin, SAID, message.opacity);
-    let [x, y] = message.at;
-    let corner = [x - written.width - written.origin[0], y - written.ascent - written.origin[1]];
-    (self.painter.picture(&picture), corner.map(|at| pixel(at.round())))
+  /// The textures of the log of `feed` and of its message of a kill at its opacity on a view of
+  /// `size` pixels, each with the pixel of its top left corner. The screen draws each block again
+  /// only when its texts change.
+  fn feed(&mut self, size: [u32; 2], feed: &feed::Feed) -> Vec<(Tile, [i32; 2])> {
+    let (scale, font) = (feed::scale(size), self.painter.font());
+    let width = |text: &str, face: Font, units: f64| font.width(text, face, units * scale) / scale;
+    let (log, said) = (feed.log(size, width), feed.message(size, width));
+    let mut drawn: Vec<(Tile, [i32; 2])> =
+      kept(&self.painter, &mut self.log, log).into_iter().collect();
+    let message = said.and_then(|said| kept(&self.painter, &mut self.said, said));
+    drawn.extend(message.map(|(tile, corner)| (tile.faded(feed.opacity()), corner)));
+    drawn
   }
 
   /// The textures of the characters of `drawn`, each with the pixel of its top left corner: its
@@ -178,6 +192,55 @@ impl<G: Glyphs + Writing> Screen<G> {
     let origin = origin.map(|at| at - pixel(margin));
     vec![(glow, origin), (glyphs, origin)]
   }
+}
+
+/// The texture of `block` with the pixel of its top left corner, which `kept` holds while the
+/// block stays the same, or none when the block holds no text.
+fn kept<G: Glyphs + Writing>(
+  painter: &Painter<G>,
+  kept: &mut Option<Texts>,
+  block: Block,
+) -> Option<(Tile, [i32; 2])> {
+  if kept.as_ref().is_none_or(|(drawn, _)| *drawn != block) {
+    let texture =
+      texts(&block, painter.font()).map(|(picture, corner)| (painter.picture(&picture), corner));
+    *kept = Some((block, texture));
+  }
+  kept.as_ref().and_then(|(_, texture)| texture.clone())
+}
+
+/// The picture of the texts of `block`, as `writing` draws them, each over its black shadow, with
+/// the pixel of its top left corner, or none when it holds no text.
+fn texts(block: &Block, writing: &impl Writing) -> Option<(Picture, [i32; 2])> {
+  let Block { origin, scale, pieces, shadow } = block;
+  let written: Vec<(Written, [f64; 2], [u8; 3])> = pieces
+    .iter()
+    .map(|piece| {
+      let written = writing.write(&piece.text, piece.font, piece.size * scale);
+      let [x, y] = [0, 1].map(|axis| origin[axis] + scale * piece.at[axis]);
+      let at = [x, y - written.ascent];
+      (written, at, piece.colour)
+    })
+    .collect();
+  let offsets = [[0.0; 2], shadow.unwrap_or([0.0; 2])];
+  let corners = written.iter().flat_map(|(written, at, _)| {
+    offsets
+      .map(|offset| [0, 1].map(|axis| (at[axis] + offset[axis] - written.origin[axis]).round()))
+      .map(|low| (low, [0, 1].map(|axis| low[axis] + f64::from(written.size[axis]))))
+  });
+  let (low, high) = corners.reduce(|(low, high), (one, other)| {
+    ([0, 1].map(|axis| low[axis].min(one[axis])), [0, 1].map(|axis| high[axis].max(other[axis])))
+  })?;
+  let size = [0, 1].map(|axis| whole(high[axis] - low[axis]));
+  let mut picture = Picture::new(size, 1.0, [0.0, 0.0]);
+  for (written, at, colour) in &written {
+    let at = [0, 1].map(|axis| at[axis] - low[axis]);
+    if let Some(offset) = shadow {
+      picture.text(written, [at[0] + offset[0], at[1] + offset[1]], [0; 3]);
+    }
+    picture.text(written, at, *colour);
+  }
+  Some((picture, low.map(pixel)))
 }
 
 #[expect(
@@ -201,15 +264,19 @@ fn whole(value: f64) -> u32 {
 mod tests {
   use std::collections::BTreeSet;
 
+  use std::collections::BTreeMap;
+
   use arena_sim::map::FIRST;
+  use arena_sim::moves::{Id, Line};
   use winit::keyboard::Key;
 
   use super::{Map, Screen};
   use crate::cells::{Glyph, Look, Patch};
+  use crate::feed::Feed;
   use crate::font::SystemFont;
   use crate::gpu::Gpu;
   use crate::login::Login;
-  use crate::play::{Down, Message, Named, Shown};
+  use crate::play::{Down, Named, Shown};
   use crate::sprites::Drawn;
   use crate::view::View;
 
@@ -307,52 +374,66 @@ mod tests {
     assert_eq!(columns([1120, 1200]), narrow);
   }
 
-  #[test]
-  fn a_message_of_the_game_shows_in_its_colour_and_its_opacity_with_its_right_edge_at_its_place() {
-    const BACK: [u8; 4] = [43, 47, 58, 255];
-    let gpu = Gpu::held();
-    let mut screen = Screen::new(gpu.painter(), Map { blocks: &[], ramps: &[], ..FIRST });
-    let view = View::new(&FIRST, [80, 50]);
-    let message =
-      |opacity| Message { text: "AB".to_owned(), at: [60.0, 20.0], size: 12.0, opacity };
-    let shown = Shown { messages: vec![message(1.0)], ..Shown::default() };
-    let pixels = gpu.painted([80, 50], |target| screen.draw(&view, &shown, target));
-    let at = |pixels: &[[u8; 4]], x: usize, y: usize| pixels[y * 80 + x];
-    assert_eq!((at(&pixels, 48, 20), at(&pixels, 49, 20)), ([255, 102, 102, 255], BACK));
-    let shown = Shown { messages: vec![message(0.5)], ..Shown::default() };
-    let pixels = gpu.painted([80, 50], |target| screen.draw(&view, &shown, target));
-    let half = at(&pixels, 48, 20);
-    assert!((148..=150).contains(&half[0]) && (74..=76).contains(&half[1]), "{half:?}");
+  /// The log of a kill by the player, `Me killed Him`, after `steps` steps.
+  fn killed(steps: u32) -> Feed {
+    let names = BTreeMap::from([(Id(1), "Me".to_owned()), (Id(2), "Him".to_owned())]);
+    let mut feed = Feed::default();
+    feed.add(Line::Killed { by: Id(1), of: Id(2) }, Id(1), &names);
+    for _ in 0..steps {
+      feed.step();
+    }
+    feed
   }
 
-  /// A view of 80 by 50 with the veil, a name under it and a message over it, each near the bottom
-  /// edge, where the veil is near opaque: the veil covers the name and the back at its opacity, and
-  /// the message shows over it.
+  /// A view of 700 by 500 with the log of a kill by the player, whose texts each show one pixel at
+  /// their left edge on their baseline: the line, right aligned at x 694.95 on the baseline 59.9,
+  /// over its black shadow 1 pixel down and right, and the message of the kill, centred at x
+  /// 350.975 on the baseline 83.945, in white and then in the colour of the kill, at its opacity.
   #[test]
-  fn the_veil_covers_the_names_at_its_opacity_and_the_messages_show_over_it() {
+  fn the_log_and_the_message_of_a_kill_show_their_texts_at_their_places_in_their_colours() {
     const BACK: [u8; 4] = [43, 47, 58, 255];
-    const SAID: [u8; 4] = [255, 102, 102, 255];
+    const MINE: [u8; 4] = [251, 240, 157, 255];
+    let gpu = Gpu::held();
+    let mut screen = Screen::new(gpu.painter(), Map { blocks: &[], ramps: &[], ..FIRST });
+    let view = View::new(&FIRST, [700, 500]);
+    let shown = Shown { feed: killed(0), ..Shown::default() };
+    let pixels = gpu.painted([700, 500], |target| screen.draw(&view, &shown, target));
+    let at = |pixels: &[[u8; 4]], x: usize, y: usize| pixels[y * 700 + x];
+    let line =
+      [at(&pixels, 630, 60), at(&pixels, 631, 61), at(&pixels, 640, 60), at(&pixels, 681, 61)];
+    assert_eq!(line, [MINE, [0, 0, 0, 255], MINE, [0, 0, 0, 255]]);
+    assert_eq!(
+      (at(&pixels, 284, 84), at(&pixels, 389, 84), at(&pixels, 285, 85)),
+      ([255; 4], MINE, BACK)
+    );
+    let shown = Shown { feed: killed(200), ..Shown::default() };
+    let pixels = gpu.painted([700, 500], |target| screen.draw(&view, &shown, target));
+    let quarter = at(&pixels, 284, 84);
+    assert!((95..=97).contains(&quarter[0]) && (98..=100).contains(&quarter[1]), "{quarter:?}");
+    assert_eq!(at(&pixels, 630, 60), MINE);
+    let shown = Shown { feed: killed(280), ..Shown::default() };
+    let pixels = gpu.painted([700, 500], |target| screen.draw(&view, &shown, target));
+    assert_eq!((at(&pixels, 284, 84), at(&pixels, 630, 60)), (BACK, MINE));
+  }
+
+  /// A view of 80 by 50 with the veil, a name under it near its bottom edge and the log over it
+  /// near its top right corner, where the veil is near opaque: the veil covers the name and the
+  /// back at its opacity, and the log shows over it.
+  #[test]
+  fn the_veil_covers_the_names_at_its_opacity_and_the_log_shows_over_it() {
+    const BACK: [u8; 4] = [43, 47, 58, 255];
+    const SAID: [u8; 4] = [251, 240, 157, 255];
     let gpu = Gpu::held();
     let mut screen = Screen::new(gpu.painter(), Map { blocks: &[], ramps: &[], ..FIRST });
     let view = View::new(&FIRST, [80, 50]);
     let named = Named { name: "A".to_owned(), at: [8.0, 45.0], size: 12.0, opacity: 1.0 };
-    let message = Message { text: "AB".to_owned(), at: [79.0, 45.0], size: 12.0, opacity: 1.0 };
-    let shown = |veil| Shown {
-      names: vec![named.clone()],
-      veil,
-      messages: vec![message.clone()],
-      ..Shown::default()
-    };
+    let shown =
+      |veil| Shown { names: vec![named.clone()], veil, feed: killed(0), ..Shown::default() };
     let at = |pixels: &[[u8; 4]], x: usize, y: usize| pixels[y * 80 + x];
     let mut seen = Vec::new();
     for veil in [1.0, 0.5] {
       let pixels = gpu.painted([80, 50], |target| screen.draw(&view, &shown(veil), target));
-      seen.push((
-        at(&pixels, 5, 45),
-        at(&pixels, 20, 45),
-        at(&pixels, 67, 45),
-        at(&pixels, 40, 25),
-      ));
+      seen.push((at(&pixels, 5, 45), at(&pixels, 20, 45), at(&pixels, 73, 6), at(&pixels, 40, 25)));
     }
     let wanted = [
       ([152, 21, 21, 255], [103, 20, 24, 255], SAID, BACK),
