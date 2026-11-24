@@ -8,14 +8,18 @@ death of a fighter at 0 life and its return after 100 steps at a point of the ma
 that the world places and that a fighter takes when he passes over one;
 `crates/arena-protocol`, the messages between a client and the server and their codec; `crates/arena-server`, the
 server, which runs one game on the first map for each player that connects, with its packs, with no rooms and no modes
-yet; and
+yet, and which keeps the link of a client for as long as its connection lives: it sends the client a ping of WebSocket
+each second, counts each frame of the client as a sign of life, a pong too, and ends the link of a connection that sends
+nothing for 5 seconds, so a player who sends no intents stays in the game; and
 `crates/arena-client`, the client, which plays a fighter on that server under the name with which its player signs in,
 with the keys and the mouse, and draws the world of the server as characters, with the name of each fighter over its
 figure, the bar of the life of the player over his own fighter, a message with the name of each fighter that takes a
 pack of death, a red veil over the whole view that fades in a quarter of a second each time a shot wounds his own
 fighter, each fighter that is down at half opacity, and, while his own fighter is down, a screen with the name of
 his killer over the full veil, with the view on that killer, and a pointer of the game in place of the pointer of the
-system. Claude Code reads this file through
+system. When its window or its tab loses the focus or stops to show, the client lets go each key and the button of its
+player and sends these intents at once, plays on each second with no drawing while it shows no frame, and shows the last
+state of the server at once when it shows again. Claude Code reads this file through
 `CLAUDE.md`, which holds only `@AGENTS.md`.
 
 The shape of the game is fixed, and each crate serves it:

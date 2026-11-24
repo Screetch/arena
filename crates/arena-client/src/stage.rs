@@ -90,6 +90,12 @@ impl<T: Transport> Stage<T> {
     }
   }
 
+  /// Lets go each key and the button of the play, and sends these intents at once, as when the
+  /// window loses the focus or stops to show.
+  pub fn away(&mut self) {
+    self.play.away();
+  }
+
   /// Turns the wheel of the pointer, down or up.
   pub fn wheel(&mut self, down: bool) {
     if !self.signing {

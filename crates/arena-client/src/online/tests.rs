@@ -385,3 +385,51 @@ fn only_a_hit_that_wounds_the_fighter_of_the_player_shows_his_veil() {
   let fade = [230.0, 205.0, 179.0, 154.0, 128.0, 102.0, 77.0, 51.0, 26.0].map(|step| step / 256.0);
   assert_eq!(veil, [&[0.0], &fade[..3], &fade[..], &[0.0, 0.0]].concat());
 }
+
+/// A window that did not show for 400 steps hears each state of that time at once: its first step
+/// then shows the step 4 behind the last state, as a client that showed each step would: no
+/// message of the doom of the step 100, that of the step 300 for its last 62 steps, the veil of
+/// the hit of the step 390 at its eighth frame, and no effect of the hit of the step 100.
+#[test]
+#[expect(clippy::float_cmp, reason = "an opacity of the veil is a whole number of 256ths")]
+fn a_step_after_a_long_gap_shows_the_last_state_with_no_old_message_veil_or_effect() {
+  let mut session = welcomed();
+  let mut world = World::new(FIRST, Seeded::new(1));
+  assert!(world.add(Id(4), 1) && world.add(Id(5), 2));
+  let names = BTreeMap::from([(Id(4), "Hello".to_owned()), (Id(5), "Other".to_owned())]);
+  let old = match hit(Id(5), Some(Id(4))) {
+    Start::Effect(cue) => Start::Effect(Cue { at: [300.0, 1700.0], ..cue }),
+    start => start,
+  };
+  let mut starts: BTreeMap<u64, Vec<Start>> = BTreeMap::from([
+    (100, vec![doom(1, Id(5)), old]),
+    (300, vec![doom(2, Id(5))]),
+    (390, vec![hit(Id(5), Some(Id(4)))]),
+  ]);
+  let mut gap = Vec::new();
+  for step in 1..=401 {
+    world.frame();
+    if step % 2 == 1 {
+      let from = if step == 1 { 1 } else { step - 1 };
+      let started = (from..=step).map(|at| starts.remove(&at).unwrap_or_default()).collect();
+      let shared = Shared { world: world.state().clone(), starts: started, names: names.clone() };
+      gap.push(Heard::Message(shared.encode().state(0)));
+    }
+  }
+  let first = gap.remove(0);
+  hear(&mut session, first);
+  session.transport.borrow_mut().heard.push_back(gap);
+  session.hear(2);
+  session.step(idle());
+  let scene = session.scene().expect("the scene");
+  let said: Vec<(String, u32)> =
+    scene.said.iter().map(|said| (said.text.clone(), said.left)).collect();
+  assert_eq!(scene.state.state().step(), 397);
+  assert_eq!(said, [("Other may R.I.P".to_owned(), 62)]);
+  assert_eq!(scene.veil, 51.0 / 256.0);
+  assert!(
+    scene.show.effects().iter().all(|spawn| spawn.clip.x > 600.0),
+    "{:?}",
+    scene.show.effects()
+  );
+}
