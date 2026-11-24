@@ -1,9 +1,9 @@
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use arena_protocol::{
-  Answer, Client, Hello, Misnamed, Refusal, Server, Shared, Steps, VERSION, Welcome,
+  Answer, Client, Hello, Misnamed, Refusal, STATE_EVERY, Server, Shared, Steps, VERSION, Welcome,
 };
 use arena_sim::clip::Effect;
 use arena_sim::map::FIRST;
@@ -384,4 +384,88 @@ fn only_a_hit_that_wounds_the_fighter_of_the_player_shows_his_veil() {
     .collect();
   let fade = [230.0, 205.0, 179.0, 154.0, 128.0, 102.0, 77.0, 51.0, 26.0].map(|step| step / 256.0);
   assert_eq!(veil, [&[0.0], &fade[..3], &fade[..], &[0.0, 0.0]].concat());
+}
+/// The body side, the label of the body and the turn of the arm of a fighter.
+fn pose(fighter: &Fighter) -> (f64, String, f64) {
+  let figure = fighter.figure();
+  let body = figure.named("spr").expect("the figure holds its body");
+  let arm = figure.named("weapon").expect("the figure holds its weapon");
+  (body.scale_x, body.label().unwrap_or_default().to_owned(), arm.rotation)
+}
+
+/// The intents of the step `step` of a fighter of the role 1 that stands `far` right of the feet
+/// `at` of [`ME`]: it runs right until it stands 200 units away, then, from the step 80, once
+/// its bomb is loaded, throws it once at [`ME`], at the step that `thrown` keeps.
+fn bomber(far: f64, at: [f64; 2], step: u32, thrown: &mut Option<u32>) -> Intents {
+  let mut keys = [false; 5];
+  keys[Key::Right as usize] = far < 200.0;
+  if step >= 80 && far >= 180.0 {
+    thrown.get_or_insert(step);
+  }
+  let button = thrown.is_some_and(|first| step < first + 3);
+  Intents { keys, aim: [at[0], at[1] - 150.0], button, slot: 3, role: 1 }
+}
+
+/// A fighter that a bomb stuns while its player holds a key of a run, then the other, and moves
+/// the aim from one side to the other, keeps its side and the label of its stun while its arm
+/// follows the aim, and shows the same on the server, in the prediction of its client and on
+/// another client.
+#[test]
+#[expect(clippy::float_cmp, reason = "a side is exactly -1 or 1")]
+fn a_stunned_fighter_shows_the_same_side_label_and_arm_on_each_client() {
+  const THROWER: Id = Id(9);
+  let net = Net::new(Faults::default());
+  assert!(net.borrow_mut().world().add(THROWER, 1));
+  let (mut mine, mut other) = (connected(&net), Session::new(Net::end(&net)));
+  other.join("Other");
+  let (mut poses, mut stun, mut thrown) = (Vec::new(), Vec::new(), None);
+  let (mut seen, mut states) = (BTreeSet::new(), BTreeSet::new());
+  for step in 0..200 {
+    let fighters = net.borrow_mut().world().fighters().clone();
+    let [x, y] = fighters.get(&ME).map_or(START, |me| [me.x, me.y]);
+    let throw = bomber(fighters[&THROWER].x - x, [x, y], step, &mut thrown);
+    assert!(net.borrow_mut().world().intend(THROWER, throw));
+    let intents = if mine.me().is_some_and(|it| it.stunned != 0) {
+      let mut held = holding(if stun.len() < 20 { Key::Right } else { Key::Left });
+      let side = if stun.len() % 20 < 10 { 300.0 } else { -300.0 };
+      held.aim = [x + side, y - 60.0];
+      held
+    } else {
+      idle()
+    };
+    mine.hear(1);
+    mine.step(intents);
+    other.hear(1);
+    other.step(holding(Key::Left));
+    net.borrow_mut().step();
+    let Some(now) = net.borrow_mut().world().fighters().get(&ME).cloned() else {
+      poses.push(None);
+      continue;
+    };
+    poses.push(Some(pose(&now)));
+    if let Some(predicted) = mine.me() {
+      assert_eq!(predicted, &now, "step {step}: the prediction");
+    }
+    if now.stunned != 0 {
+      stun.push(pose(&now));
+      let tick = net.borrow_mut().world().state().step();
+      if tick.is_multiple_of(u64::from(STATE_EVERY)) {
+        states.insert(usize::try_from(tick).expect("a small step"));
+      }
+    }
+    let Some(scene) = other.scene() else { continue };
+    let Some(shown) = scene.fighters.get(&ME) else { continue };
+    let at = usize::try_from(scene.state.state().step()).expect("a small step");
+    assert_eq!(Some(pose(shown)), poses[at - 1], "step {step}: the other client at the step {at}");
+    if scene.state.fighters()[&ME].stunned != 0 {
+      seen.insert(at);
+    }
+  }
+  assert_eq!(stun.len(), 49);
+  assert_eq!(seen, states, "each state of the stun shows on the other client");
+  let (side, label, arm) = stun[0].clone();
+  assert_eq!(label, "knockout");
+  assert!(stun.iter().all(|(flip, _, _)| *flip == side), "the side stays");
+  assert!(stun.iter().all(|(_, label, _)| label == "knockout" || label == "idle"));
+  assert!(stun.iter().any(|(_, _, turn)| (turn - arm).abs() > 90.0), "the arm follows the aim");
 }
