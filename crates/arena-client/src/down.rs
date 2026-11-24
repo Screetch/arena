@@ -112,7 +112,7 @@ pub(crate) fn picture(size: [u32; 2], killer: Option<&str>, writing: &impl Writi
     let [x, y] = text.at;
     let at = if text.centred { [x - written.width / 2.0, y] } else { [x, y - written.ascent] };
     if text.blur > 0.0 {
-      picture.shadow(&written, at, text.blur / 2.0, [0; 3]);
+      picture.shadow(&written, at, text.blur / 2.0, [0; 3], 1.0);
     }
     picture.text(&written, at, [255; 3]);
   }

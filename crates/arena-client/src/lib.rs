@@ -9,6 +9,7 @@ mod down;
 pub mod font;
 #[cfg(test)]
 mod gpu;
+mod hit;
 mod hud;
 pub mod login;
 pub mod online;

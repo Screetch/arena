@@ -417,17 +417,23 @@ mod tests {
     session.scene().map_or(0.0, |scene| scene.veil)
   }
 
+  /// Says whether `session` shows the counter of the hits of the shots of its fighter.
+  fn struck(session: &Session<Socket>) -> bool {
+    session.scene().is_some_and(|scene| scene.hit.is_some())
+  }
+
   /// One player fires lightnings at the other, who stands still, until the veil of the target
   /// shows, then stops for 40 steps: the veil of the target starts at its first frame, and the
-  /// shooter sees no veil. Each session sends a step of intents while fewer than 3 wait for the
-  /// server, as the frames of a window do.
+  /// shooter sees no veil. The shooter sees "HIT!" in that time, and the target never does. Each
+  /// session sends a step of intents while fewer than 3 wait for the server, as the frames of a
+  /// window do.
   #[test]
   #[expect(
     clippy::disallowed_methods,
     reason = "the test polls the sessions as the frames of a window do, with a pause between two"
   )]
   #[expect(clippy::float_cmp, reason = "an opacity of the veil is a whole number of 256ths")]
-  fn a_hit_shows_the_veil_of_the_player_that_it_wounds_and_of_no_other() {
+  fn a_hit_shows_the_veil_to_the_player_that_it_wounds_and_hit_to_its_shooter_alone() {
     let (_server, url) = server(Placing::Spots);
     let mut sessions = [Session::new(Socket::new(&url)), Session::new(Socket::new(&url))];
     sessions[0].join("Shooter");
@@ -437,7 +443,7 @@ mod tests {
     let firing = Intents { keys: [false; 5], aim, button: true, slot: 2, role: 3 };
     let still = Intents { button: false, slot: 1, role: 1, ..firing };
     let end = Instant::now() + LIMIT;
-    let (mut first, mut after) = (None, 0);
+    let (mut first, mut after, mut hit) = (None, 0, false);
     while after < 40 {
       assert!(Instant::now() < end, "the hit comes in time");
       for session in &mut sessions {
@@ -456,8 +462,10 @@ mod tests {
         first = first.or(Some(veil(&sessions[1])).filter(|&opacity| opacity > 0.0));
       }
       assert_eq!(veil(&sessions[0]), 0.0, "the shooter sees no veil");
+      assert!(!struck(&sessions[1]), "the target sees no hit");
+      hit |= struck(&sessions[0]);
       thread::sleep(Duration::from_millis(5));
     }
-    assert_eq!(first, Some(230.0 / 256.0));
+    assert_eq!((first, hit), (Some(230.0 / 256.0), true));
   }
 }

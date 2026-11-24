@@ -15,7 +15,9 @@ nothing for 5 seconds, so a player who sends no intents stays in the game; and
 with the keys and the mouse, and draws the world of the server as characters, with the name of each fighter over its
 figure, the bar of the life of the player over his own fighter, a message with the name of each fighter that takes a
 pack of death, a red veil over the whole view that fades in a quarter of a second each time a shot wounds his own
-fighter, each fighter that is down at half opacity, and, while his own fighter is down, a screen with the name of
+fighter, the word "HIT!" over his own fighter, a short white streak and the word with a yellow glow, which shrinks and
+fades in less than a second, each time a shot of his own fighter strikes another fighter, a parried shot too, each
+fighter that is down at half opacity, and, while his own fighter is down, a screen with the name of
 his killer over the full veil, with the view on that killer, and a pointer of the game in place of the pointer of the
 system. When its window or its tab loses the focus or stops to show, the client lets go each key and the button of its
 player and sends these intents at once, plays on each second with no drawing while it shows no frame, and shows the last
@@ -23,7 +25,7 @@ state of the server at once when it shows again. The client predicts the fighter
 moves of that fighter and what it starts, its shots, its effects, the effects of its specials and the packs that it
 takes, and it ends each of these starts that the server did not make. It shows the rest about 100 ms in the past, as
 the server decided it: each other fighter, with a warp at the step of the warp, what each other fighter starts, the
-hits of each shot, the life of the player, his veil and his death. Claude Code reads this file through
+hits of each shot, the life of the player, his veil, his "HIT!" and his death. Claude Code reads this file through
 `CLAUDE.md`, which holds only `@AGENTS.md`.
 
 The shape of the game is fixed, and each crate serves it:
