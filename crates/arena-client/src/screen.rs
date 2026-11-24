@@ -7,10 +7,11 @@ use arena_sim::map::Map;
 use crate::cells::{BACK, Glyph, Grid, TILE};
 use crate::down;
 use crate::font::{Family, Glyphs, Writing};
+use crate::hit;
 use crate::login::{Login, SIZE, placed};
 use crate::paint::{Painter, Plan, Tile};
 use crate::picture::Picture;
-use crate::play::{Message, Named, Shown};
+use crate::play::{Hit, Message, Named, Shown};
 use crate::sprites::Drawn;
 use crate::veil;
 use crate::view::View;
@@ -57,7 +58,8 @@ impl<G: Glyphs + Writing> Screen<G> {
 
   /// Draws on `target` the part of the map that `view` shows, and over it what the play shows: the
   /// characters of its sprites in their order, the name of each fighter over them, the veil, the
-  /// screen of a death, the messages of the game, and the pointer of the game over all.
+  /// screen of a death, the counter of the hits, the messages of the game, and the pointer of the
+  /// game over all.
   pub fn draw(&mut self, view: &View, shown: &Shown, target: &wgpu::TextureView) {
     let grid = Grid::new(view.scale());
     if self.grid != Some(grid) {
@@ -86,6 +88,7 @@ impl<G: Glyphs + Writing> Screen<G> {
     if let Some(down) = &shown.down {
       baked.push((self.down(view.size(), down.killer.as_deref()).clone(), [0, 0]));
     }
+    baked.extend(shown.hit.iter().map(|shown| self.hit(shown)));
     baked.extend(shown.messages.iter().map(|message| self.message(message)));
     baked.extend(shown.pointer.iter().flat_map(|drawn| self.sprite(drawn)));
     let mut tiles: Vec<(&Tile, [i32; 2])> = spots
@@ -144,11 +147,17 @@ impl<G: Glyphs + Writing> Screen<G> {
   fn name(&self, named: &Named) -> (Tile, [i32; 2]) {
     let written = self.painter.font().write(&named.name, Family::SansSerif, named.size);
     let mut picture = Picture::new(written.size, 1.0, [0.0, 0.0]);
-    picture.shadow(&written, written.origin, GLOW, [0; 3]);
+    picture.shadow(&written, written.origin, GLOW, [0; 3], 1.0);
     picture.text(&written, written.origin, [255; 3]);
     let [x, y] = named.at;
     let corner = [x - written.width / 2.0 - written.origin[0], y - written.origin[1]];
     (self.painter.picture(&picture).faded(named.opacity), corner.map(|at| pixel(at.round())))
+  }
+
+  /// The texture of the counter of the hits, with the pixel of its top left corner.
+  fn hit(&self, shown: &Hit) -> (Tile, [i32; 2]) {
+    let (picture, corner) = hit::picture(&shown.clip, shown.matrix, self.painter.font());
+    (self.painter.picture(&picture), corner)
   }
 
   /// The texture of a message of the game, with the pixel of its top left corner.
@@ -208,8 +217,9 @@ mod tests {
   use crate::cells::{Glyph, Look, Patch};
   use crate::font::SystemFont;
   use crate::gpu::Gpu;
+  use crate::hit::Counter;
   use crate::login::Login;
-  use crate::play::{Down, Message, Named, Shown};
+  use crate::play::{Down, Hit, Message, Named, Shown};
   use crate::sprites::Drawn;
   use crate::view::View;
 
@@ -366,6 +376,33 @@ mod tests {
     let wide = View::new(&FIRST, [160, 100]);
     let pixels = gpu.painted([160, 100], |target| screen.draw(&wide, &shown(1.0), target));
     assert_eq!((pixels[95 * 160 + 150], pixels[50 * 160 + 80]), ([143, 1, 1, 255], BACK));
+  }
+
+  /// The counter of the hits at its second frame, on a stage at the corner of the view: the middle
+  /// of its streak shows white at its opacity over the screen of a death, and a message of the game
+  /// over the streak.
+  #[test]
+  fn the_counter_of_the_hits_shows_over_the_screen_of_a_death_and_under_the_messages() {
+    const SAID: [u8; 4] = [255, 102, 102, 255];
+    let gpu = Gpu::held();
+    let mut screen = Screen::new(gpu.painter(), Map { blocks: &[], ramps: &[], ..FIRST });
+    let view = View::new(&FIRST, [700, 500]);
+    let mut counter = Counter::default();
+    counter.play();
+    counter.step();
+    let clip = counter.shown().expect("the counter shows").clone();
+    let hit = Some(Hit { clip, matrix: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0] });
+    let down = Shown { down: Some(Down { killer: None }), ..Shown::default() };
+    let mut shown = Shown { hit, ..down.clone() };
+    let at = |pixels: Vec<[u8; 4]>| pixels[106 * 700 + 359];
+    let under = at(gpu.painted([700, 500], |target| screen.draw(&view, &down, target)));
+    let streak = at(gpu.painted([700, 500], |target| screen.draw(&view, &shown, target)));
+    let over = under.map(|channel| 229.0 + f64::from(channel) * (1.0 - 0.8984));
+    let near = streak.iter().zip(over).all(|(&got, want)| (f64::from(got) - want).abs() <= 1.0);
+    assert!(near && under[0] < 200, "{streak:?} over {under:?}");
+    let message = Message { text: "A".to_owned(), at: [360.0, 106.0], size: 2.0, opacity: 1.0 };
+    shown.messages = vec![message];
+    assert_eq!(at(gpu.painted([700, 500], |target| screen.draw(&view, &shown, target))), SAID);
   }
 
   #[test]

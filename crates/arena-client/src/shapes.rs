@@ -1,5 +1,5 @@
 //! The shapes of the books of clips, which the client draws: the paths of each shape, the morph
-//! shapes, and the boxes that clip the shapes of the effects.
+//! shapes, the boxes that clip the shapes of the effects, and the words.
 
 use std::collections::HashMap;
 use std::sync::LazyLock;
@@ -90,11 +90,30 @@ pub(crate) enum Edge {
   Curve { cx: f64, cy: f64, ax: f64, ay: f64 },
 }
 
-/// The shapes and the morph shapes of a book.
+/// A word, which the client writes letter by letter with the glyphs of a font of the system, each
+/// letter at its own place on the baseline.
+#[derive(Debug)]
+pub(crate) struct Word {
+  /// The size of the em of its font, in the units of the word.
+  pub(crate) size: f64,
+  /// The y of its baseline.
+  pub(crate) baseline: f64,
+  /// The red, green, blue and opacity of its glyphs, from 0 to 1.
+  pub(crate) colour: [f64; 4],
+  /// Each letter, with the x of its left edge.
+  pub(crate) letters: Vec<(String, f64)>,
+}
+
+/// The shapes, the morph shapes and the words of a book.
 #[derive(Debug, Default)]
+#[expect(
+  clippy::struct_field_names,
+  reason = "the shapes of a book stand beside its morph shapes and its words"
+)]
 pub(crate) struct Shapes {
   pub(crate) shapes: HashMap<u16, Shape>,
   pub(crate) morphs: HashMap<u16, Morph>,
+  pub(crate) words: HashMap<u16, Word>,
 }
 
 static FIGURE: LazyLock<Shapes> = LazyLock::new(|| read(include_str!("../data/figure.txt")));
@@ -115,7 +134,8 @@ pub(crate) fn shapes(book: Book) -> &'static Shapes {
 /// The shapes of a book, from its lines of words. A line `shape` starts a shape, with a line
 /// `box` for its box, a line `path` for each path and a line `sub` for each sub-path. A line
 /// `morph` starts a morph shape, with a line `fill` for each fill, and a line `style` or `edge` for
-/// each record of its outline.
+/// each record of its outline. A line `word` gives a word: its id, the size of its font, its
+/// baseline, its colour, and each letter with its left edge.
 #[expect(
   clippy::expect_used,
   reason = "the books are data of the crate, which its tests read whole"
@@ -130,6 +150,15 @@ fn read(text: &str) -> Shapes {
     match kind {
       "shape" => (shape, morph) = (Some(words.number()), None),
       "morph" => (shape, morph) = (None, Some(words.number())),
+      "word" => {
+        let id = words.number();
+        let (size, baseline, colour) = (words.number(), words.number(), words.numbers());
+        let mut letters = Vec::new();
+        while let Some(letter) = words.next() {
+          letters.push((letter.to_owned(), words.number()));
+        }
+        book.words.insert(id, Word { size, baseline, colour, letters });
+      }
       "box" => book.shapes.entry(held(shape)).or_default().bounds = Some(words.numbers()),
       "path" => book.shapes.entry(held(shape)).or_default().paths.push(path(&mut words)),
       "sub" => {
