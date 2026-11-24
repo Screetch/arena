@@ -3,6 +3,37 @@
 Each release of arena is listed here, the newest first. release-please writes the entry of each release from the
 titles of the pull requests that it holds, as [the template of a pull request](.github/pull_request_template.md) says.
 
+## [0.5.0](https://github.com/Screetch/arena/compare/v0.4.0...v0.5.0) (2026-11-24)
+
+
+### ⚠ BREAKING CHANGES
+
+* **client:** Keep the shape of the letters of the death screen ([#54](https://github.com/Screetch/arena/issues/54))
+* **sim:** Show each stun as a knockout and hold the shots of a sweep ([#53](https://github.com/Screetch/arena/issues/53))
+* **client:** Show a dead player the name of his killer ([#50](https://github.com/Screetch/arena/issues/50))
+* **sim:** Put a fighter down at 0 life and raise it after 100 steps ([#49](https://github.com/Screetch/arena/issues/49))
+* **client:** Show a red veil when a shot wounds the player ([#48](https://github.com/Screetch/arena/issues/48))
+* **sim:** Name the fighter that each hit of a shot wounds ([#47](https://github.com/Screetch/arena/issues/47))
+* **client:** Say the name of each fighter that takes a doom ([#44](https://github.com/Screetch/arena/issues/44))
+* **sim:** Put packs of life and of death on the map ([#43](https://github.com/Screetch/arena/issues/43))
+
+### Features
+
+* **client:** Say the name of each fighter that takes a doom ([#44](https://github.com/Screetch/arena/issues/44)) ([92064ea](https://github.com/Screetch/arena/commit/92064ea0fda3cc15e5283d17575dbb36eb2b5561))
+* **client:** Show a dead player the name of his killer ([#50](https://github.com/Screetch/arena/issues/50)) ([d3a6f7a](https://github.com/Screetch/arena/commit/d3a6f7a6c7cda1ab5b7100a0186fd890e650fa9c))
+* **client:** Show a red veil when a shot wounds the player ([#48](https://github.com/Screetch/arena/issues/48)) ([eb114cb](https://github.com/Screetch/arena/commit/eb114cb9050492edc515c05bfd14bac5b7665d23))
+* **client:** Show what the player starts at the step of his key ([#55](https://github.com/Screetch/arena/issues/55)) ([c82d689](https://github.com/Screetch/arena/commit/c82d68988af5ab3abada8569009d8ec8739581bb))
+* **sim:** Name the fighter that each hit of a shot wounds ([#47](https://github.com/Screetch/arena/issues/47)) ([1bdbd30](https://github.com/Screetch/arena/commit/1bdbd3052f5f9f9f4e92495cb509046a478782e0))
+* **sim:** Put a fighter down at 0 life and raise it after 100 steps ([#49](https://github.com/Screetch/arena/issues/49)) ([82d3910](https://github.com/Screetch/arena/commit/82d39105577a07401aa81bb1b9f1ec1739cfd472))
+* **sim:** Put packs of life and of death on the map ([#43](https://github.com/Screetch/arena/issues/43)) ([c5d9e51](https://github.com/Screetch/arena/commit/c5d9e510feeec5ab2430ca5bcde21a3a31a9e116))
+
+
+### Fixes
+
+* **client:** Keep the shape of the letters of the death screen ([#54](https://github.com/Screetch/arena/issues/54)) ([71f7e4a](https://github.com/Screetch/arena/commit/71f7e4a1b467cd1c37fe5facf92f34ac6975878d))
+* **server:** Keep a player in the game while his window does not show ([#52](https://github.com/Screetch/arena/issues/52)) ([74eb9ac](https://github.com/Screetch/arena/commit/74eb9ac88dd29661f6b17fe2b4ba496be0fc8352))
+* **sim:** Show each stun as a knockout and hold the shots of a sweep ([#53](https://github.com/Screetch/arena/issues/53)) ([aab5933](https://github.com/Screetch/arena/commit/aab59330f8899110912c39a5920ea51321b8272d))
+
 ## [0.4.0](https://github.com/Screetch/arena/compare/v0.3.0...v0.4.0) (2026-11-22)
 
 
