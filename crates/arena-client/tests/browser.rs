@@ -1,8 +1,8 @@
 //! What differs in a browser, run in a headless browser by `sh script/web.sh test`: the glyphs
 //! that the 2D text of a canvas draws, the drawing of the client on the WebGL2 of the page, and the
 //! WebSocket of the page, which joins the server of arena that listens at the port of the protocol
-//! on the host of the page. The other tests of the client build only for a system, so these stand
-//! apart from their modules.
+//! on the host of the page, and answers its pings. The other tests of the client build only for a
+//! system, so these stand apart from their modules.
 #![cfg(target_arch = "wasm32")]
 #![expect(
   clippy::expect_used,
@@ -44,6 +44,25 @@ async fn the_socket_of_the_page_joins_the_server_and_sees_its_fighter_in_a_state
   let name = "Page".to_owned();
   socket.send(Client::Hello(Hello { version: VERSION, role: 1, name }).encode());
   until(&mut socket, joined).await;
+}
+
+/// The socket of the page sends no intents for 8 seconds, past the 5 seconds after which the
+/// server ends a connection that sends nothing: the browser answers each ping of the server, so the
+/// connection stays, and the last state still holds the fighter of the player.
+#[wasm_bindgen_test]
+async fn the_socket_of_the_page_answers_the_pings_and_stays_in_the_game_with_no_intents() {
+  let clock = web_sys::window().and_then(|window| window.performance()).expect("a clock");
+  let mut socket = Socket::page();
+  socket.open();
+  until(&mut socket, |heard| !heard.is_empty()).await;
+  let name = "Quiet".to_owned();
+  socket.send(Client::Hello(Hello { version: VERSION, role: 1, name }).encode());
+  let start = clock.now();
+  let heard = until(&mut socket, |heard| joined(heard) && clock.now() > start + 8_000.0).await;
+  let messages: Vec<&Heard> =
+    heard.iter().filter(|heard| matches!(heard, Heard::Message(_))).collect();
+  let (first, last) = (messages[0].clone(), messages[messages.len() - 1].clone());
+  assert!(joined(&[first, last]), "the last state holds no fighter of the player");
 }
 
 #[wasm_bindgen_test]
