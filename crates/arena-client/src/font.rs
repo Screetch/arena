@@ -61,9 +61,9 @@ pub trait Writing {
   /// The advance of `text` in the font `family` of `size` pixels.
   fn width(&self, text: &str, family: Family, size: f64) -> f64;
 
-  /// Draws `text` in the font `family` whose em is `size` pixels, its width and its height, with
-  /// [`PAD`] pixels about its ink. An em wider or narrower than high stretches the glyphs in x.
-  fn write(&self, text: &str, family: Family, size: [f64; 2]) -> Written;
+  /// Draws `text` in the font `family` whose em is `size` pixels, with [`PAD`] pixels about its
+  /// ink.
+  fn write(&self, text: &str, family: Family, size: f64) -> Written;
 }
 
 /// The size of the em of the font in a cell of `size` pixels, its width and its height: the least

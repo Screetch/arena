@@ -1,9 +1,9 @@
 //! The screen of a player whose fighter is down: the veil at full opacity over the whole view, and
 //! over it, in white, the title, the name of the killer of the fighter, or `suicide` when it has
-//! none, and the word of the corner. Each text stands on the stage of the veil, which stretches to
-//! the view in x and in y apart, and the title and the name cast a black shadow, whose blur grows
-//! with the least of the two stretches.
-
+//! none, and the word of the corner. The veil stretches to the view in x and in y apart, but its
+//! texts keep their shape: each text takes one scale in x and in y, the least of the two
+//! stretches, with the middle of the stage at the middle of the view and its line at its
+//! stretched place. The title and the name cast a black shadow, whose blur grows with that scale.
 use crate::font::{Family, Writing};
 use crate::picture::Picture;
 use crate::veil::{self, STAGE};
@@ -62,10 +62,10 @@ const NAME: (f64, [f64; 2]) = (62.0, [351.475, 73.0]);
 /// The name of the killer of a fighter that killed itself or left the world.
 const ALONE: &str = "suicide";
 
-/// The blur of a shadow, in pixels, for each pixel of the least stretch of the stage.
+/// The blur of a shadow, in pixels, for each pixel of the scale of the texts.
 const BLUR: f64 = 5.0;
 
-/// A text of the screen, in the units of the stage.
+/// A text of the screen, in the pixels of the view.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Text {
   pub(crate) words: String,
@@ -75,29 +75,31 @@ pub(crate) struct Text {
   /// The size of its font.
   pub(crate) size: f64,
   pub(crate) centred: bool,
-  /// The blur of its black shadow, in pixels of the view, or 0 for no shadow.
+  /// The blur of its black shadow, or 0 for no shadow.
   pub(crate) blur: f64,
 }
 
 /// The texts of the screen on a view of `size` pixels, in the order that they cover each other,
 /// with the name of the killer, if any.
 pub(crate) fn texts(size: [u32; 2], killer: Option<&str>) -> Vec<Text> {
-  let blur = BLUR
-    * [0, 1]
-      .map(|axis| f64::from(size[axis]) / STAGE[axis])
-      .into_iter()
-      .fold(f64::INFINITY, f64::min);
+  let stretch = [0, 1].map(|axis| f64::from(size[axis]) / STAGE[axis]);
+  let scale = stretch[0].min(stretch[1]);
+  let middle = f64::from(size[0]) / 2.0;
+  let text = |words: String, [x, y]: [f64; 2], font: f64, centred: bool, shadow: bool| Text {
+    words,
+    at: [middle + scale * (x - STAGE[0] / 2.0), y * stretch[1]],
+    size: scale * font,
+    centred,
+    blur: if shadow { BLUR * scale } else { 0.0 },
+  };
   let row = |row: &Row| -> Vec<Text> {
-    let blur = if row.shadow { blur } else { 0.0 };
-    let text = |&(glyph, x): &(char, f64)| {
-      let (at, size) = ([x, row.baseline], row.size);
-      Text { words: glyph.to_string(), at, size, centred: false, blur }
+    let glyph = |&(glyph, x): &(char, f64)| {
+      text(glyph.to_string(), [x, row.baseline], row.size, false, row.shadow)
     };
-    row.glyphs.iter().map(text).collect()
+    row.glyphs.iter().map(glyph).collect()
   };
   let (name_size, at) = NAME;
-  let name =
-    Text { words: killer.unwrap_or(ALONE).to_owned(), at, size: name_size, centred: true, blur };
+  let name = text(killer.unwrap_or(ALONE).to_owned(), at, name_size, true, true);
   [row(&TITLE), vec![name], row(&CORNER)].concat()
 }
 
@@ -105,10 +107,9 @@ pub(crate) fn texts(size: [u32; 2], killer: Option<&str>) -> Vec<Text> {
 /// sans-serif font of the system, as `writing` draws it.
 pub(crate) fn picture(size: [u32; 2], killer: Option<&str>, writing: &impl Writing) -> Picture {
   let mut picture = veil::picture(size);
-  let stretch = [0, 1].map(|axis| f64::from(size[axis]) / STAGE[axis]);
   for text in texts(size, killer) {
-    let written = writing.write(&text.words, Family::Verdana, stretch.map(|by| text.size * by));
-    let [x, y] = [0, 1].map(|axis| text.at[axis] * stretch[axis]);
+    let written = writing.write(&text.words, Family::Verdana, text.size);
+    let [x, y] = text.at;
     let at = if text.centred { [x - written.width / 2.0, y] } else { [x, y - written.ascent] };
     if text.blur > 0.0 {
       picture.shadow(&written, at, text.blur / 2.0, [0; 3]);

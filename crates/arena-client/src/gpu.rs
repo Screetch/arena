@@ -23,8 +23,8 @@ impl Writing for Halves {
     size / 2.0 * f64::from(u8::try_from(text.len()).unwrap_or(u8::MAX))
   }
 
-  fn write(&self, text: &str, family: Family, size: [f64; 2]) -> Written {
-    let width = self.width(text, family, size[0]);
+  fn write(&self, text: &str, family: Family, size: f64) -> Written {
+    let width = self.width(text, family, size);
     let across = 2 * PAD + 1;
     let mut mask = vec![0; (across * across) as usize];
     mask[(PAD * across + PAD) as usize] = 255;
@@ -60,7 +60,12 @@ impl Gpu {
   }
 
   pub(crate) fn painter(&self) -> Painter<Halves> {
-    Painter::new(self.device.clone(), self.queue.clone(), wgpu::TextureFormat::Rgba8Unorm, Halves)
+    self.painter_of(Halves)
+  }
+
+  /// A painter whose glyphs and text `font` draws.
+  pub(crate) fn painter_of<G: Glyphs>(&self, font: G) -> Painter<G> {
+    Painter::new(self.device.clone(), self.queue.clone(), wgpu::TextureFormat::Rgba8Unorm, font)
   }
 
   /// Lets `draw` draw on a texture of `size` pixels, and reads its pixels back, row by row.
