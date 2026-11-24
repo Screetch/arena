@@ -516,28 +516,24 @@ fn a_player_takes_a_weapon_again_with_its_key_once_his_fighter_rises() {
   assert_eq!((fighter(&play).slot, fighter(&play).weapon), (2, 2));
 }
 
-/// The player runs under the doom of the air at x 1894 and jumps into it: each frame then shows his
-/// name in the message of the game at the top right of the window for 159 steps, the last 39 of
-/// which fade it.
+/// The player runs under the doom of the air at x 1894 and jumps into it: from the frame that shows
+/// the take, each frame shows its line in the log, in the colour of a death of the player, with no
+/// message of a kill.
 #[test]
-fn a_doom_that_the_player_takes_shows_its_message_at_the_top_right_of_the_window() {
+fn a_doom_that_the_player_takes_shows_its_line_in_the_log() {
   let (mut play, net) = under_doom();
   let (mut shown, mut least) = (Vec::new(), u32::MAX);
   for step in 0..400 {
     play.key(&named(NamedKey::ArrowUp), step % 60 < 3);
-    let messages = play.frame(play.last.unwrap_or(0.0) + 0.025).messages;
+    let feed = play.frame(play.last.unwrap_or(0.0) + 0.025).feed;
     net.borrow_mut().step();
-    assert!(messages.len() <= 1);
-    shown.extend(messages);
+    assert!(feed.said().is_none());
+    let line = |line: &crate::feed::Logged| (line.subject.clone(), line.verb, line.colour);
+    shown.push(feed.lines().iter().map(line).collect::<Vec<_>>());
     least = least.min(fighter(&play).life);
   }
   assert_eq!(least, 0);
-  assert_eq!(shown.len(), 159);
-  for message in &shown {
-    let place = (message.text.as_str(), message.at, message.size);
-    assert_eq!(place, ("Player may R.I.P", [1600.0 - 10.0 * 1.2, 40.0 * 1.2], 12.0 * 1.2));
-  }
-  let fading: Vec<f64> =
-    shown.iter().map(|message| message.opacity).filter(|&opacity| opacity < 1.0).collect();
-  assert_eq!(fading, (1..40).rev().map(|left| f64::from(left) / 40.0).collect::<Vec<_>>());
+  let first = shown.iter().position(|lines| !lines.is_empty()).expect("the take logs its line");
+  let line = vec![("Player".to_owned(), "may R.I.P", [0xff, 0x81, 0x81])];
+  assert!(first > 0 && shown[first..].iter().all(|lines| *lines == line), "{shown:?}");
 }

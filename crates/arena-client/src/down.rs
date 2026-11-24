@@ -108,7 +108,7 @@ pub(crate) fn texts(size: [u32; 2], killer: Option<&str>) -> Vec<Text> {
 pub(crate) fn picture(size: [u32; 2], killer: Option<&str>, writing: &impl Writing) -> Picture {
   let mut picture = veil::picture(size);
   for text in texts(size, killer) {
-    let written = writing.write(&text.words, Family::Verdana, text.size);
+    let written = writing.write(&text.words, Family::Verdana.into(), text.size);
     let [x, y] = text.at;
     let at = if text.centred { [x - written.width / 2.0, y] } else { [x, y - written.ascent] };
     if text.blur > 0.0 {

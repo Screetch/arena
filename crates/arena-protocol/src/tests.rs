@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use arena_sim::map::FIRST;
 use arena_sim::moves::{
-  Burst, Chance, Id, Intents, Key, PackKind, Placing, Seeded, Spray, Start, World,
+  Burst, Chance, Id, Intents, Key, Line, PackKind, Placing, Seeded, Spray, Start, World,
 };
 
 use super::{
@@ -78,7 +78,8 @@ fn shared(world: &World<Seeded>, starts: &[Vec<Start>]) -> Shared {
 
 /// A message of each kind, and of each answer to a hello.
 fn messages() -> (Vec<Client>, Vec<Server>) {
-  let (world, starts) = brawl(200);
+  let (world, mut starts) = brawl(200);
+  starts[199].push(Start::Line(Line::Killed { by: Id(1), of: Id(2) }));
   assert!(!world.shots().is_empty() && !world.stuck().is_empty());
   let started = starts.concat();
   assert!(started.iter().any(|start| matches!(start, Start::Effect(_))));

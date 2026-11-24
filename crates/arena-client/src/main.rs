@@ -111,7 +111,7 @@ fn main() -> Result<(), Error> {
   let Arguments { server, name, frames } =
     arguments(&std::env::args().skip(1).collect::<Vec<_>>())?;
   let font = Font::find()?;
-  let text = font.text(font::Family::Arial);
+  let text = font.text(font::Family::Arial.into());
   eprintln!("arena draws its characters with the font {}, and its text with {text}", font.name());
   eprintln!("arena plays on the server at {server}");
   let events = EventLoop::with_user_event().build()?;

@@ -4,7 +4,7 @@
 use wasm_bindgen::JsCast;
 use web_sys::{CanvasRenderingContext2d, HtmlCanvasElement};
 
-use super::{Family, Glyphs, NAMED, PAD, Writing, Written, em};
+use super::{Family, Font, Glyphs, NAMED, PAD, Writing, Written, em};
 
 /// A canvas out of the page, which draws each glyph in the first font of the list that the
 /// browser finds on the system, else in its default monospace font, and each text in the first
@@ -88,8 +88,8 @@ impl Writing for CanvasFont {
     clippy::expect_used,
     reason = "a canvas that holds only the text of the client measures it"
   )]
-  fn width(&self, text: &str, family: Family, size: f64) -> f64 {
-    self.context.set_font(&format!("{size}px {}", css(family)));
+  fn width(&self, text: &str, font: Font, size: f64) -> f64 {
+    self.context.set_font(&css(font, size));
     self.context.measure_text(text).expect("the canvas measures text").width()
   }
 
@@ -97,8 +97,8 @@ impl Writing for CanvasFont {
     clippy::expect_used,
     reason = "a canvas that holds only the text of the client measures text and draws it"
   )]
-  fn write(&self, text: &str, family: Family, size: f64) -> Written {
-    let font = format!("{size}px {}", css(family));
+  fn write(&self, text: &str, font: Font, size: f64) -> Written {
+    let font = css(font, size);
     self.context.set_font(&font);
     self.context.set_text_baseline("alphabetic");
     let alphabetic = self.context.measure_text(text).expect("the canvas measures text");
@@ -124,13 +124,14 @@ impl Writing for CanvasFont {
   }
 }
 
-/// The family as the font of a canvas names it.
-fn css(family: Family) -> &'static str {
-  match family {
+/// The font of `size` pixels as a canvas names it.
+fn css(font: Font, size: f64) -> String {
+  let family = match font.family {
     Family::Arial => "Arial, Helvetica, sans-serif",
     Family::Verdana => "Verdana, sans-serif",
     Family::SansSerif => "sans-serif",
-  }
+  };
+  format!("{}{size}px {family}", if font.bold { "bold " } else { "" })
 }
 
 #[expect(

@@ -10,6 +10,7 @@
 
 mod down;
 mod drops;
+mod log;
 mod packs;
 mod shot;
 mod step;
@@ -24,6 +25,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 
 pub use down::SPAWNS;
 pub use drops::{Burst, Drop, Drops, Spray};
+pub use log::Line;
 pub use packs::{Pack, PackKind, Placing, Take, Taking};
 use packs::{Packs, SYNC};
 use shot::{HOLD, Kind, Launch, Recoil};
@@ -328,6 +330,8 @@ pub enum Start {
   },
   /// A take of a pack, which plays its clip.
   Take(Take),
+  /// A line of the log of the fights, which plays nothing in a world.
+  Line(Line),
 }
 
 /// The state that decides the next steps of a world: its fighters, its shots, its stuck shots, the
@@ -483,10 +487,13 @@ impl Fighter {
     if self.downed() { 0.5 } else { 1.0 }
   }
 
-  /// Takes `damage` from a shot of `by`, which becomes its last hitter, even with no damage.
-  fn hurt(&mut self, damage: u32, by: Id) {
+  /// Takes `damage` from a shot of `by`, which becomes its last hitter, even with no damage. Says
+  /// whether the shot killed it: it put its life at 0 from more than 0.
+  fn hurt(&mut self, damage: u32, by: Id) -> bool {
+    let was = self.life;
     self.life = self.life.saturating_sub(damage);
     self.last_hit = Some(by);
+    was != 0 && self.life == 0
   }
 
   /// Says whether `(x, y)` lies near enough for a shot to look for the fighter there.
@@ -758,6 +765,7 @@ impl<C: Chance> World<C> {
       }
       Start::Burst { burst, seed } => self.drops.burst(burst, *seed),
       Start::Take(take) => self.takes.push(take.taking()),
+      Start::Line(_) => {}
     }
   }
 
@@ -767,7 +775,8 @@ impl<C: Chance> World<C> {
   /// energy and a shot for each fighter, the drops,
   /// the bursts that a caller or a hit asked, a sync of the packs each fourth step, and the takes
   /// of the packs by each fighter in the order of the ids. Gives what the step started: the
-  /// effects, the bursts of drops and the takes.
+  /// effects, the bursts of drops, the takes and the lines of the log, each line at the point of
+  /// the step that made it.
   #[expect(
     clippy::redundant_closure_for_method_calls,
     reason = "each turn borrows the world for a lifetime of its own, which a path to the method \
@@ -833,6 +842,9 @@ impl<C: Chance> World<C> {
       for take in packs.take(id, fighter) {
         self.takes.push(take.taking());
         self.started.push(Start::Take(take));
+        if take.pack.kind == PackKind::Doom {
+          self.started.push(Start::Line(Line::Doomed(id)));
+        }
       }
     }
   }
@@ -882,8 +894,12 @@ impl<C: Chance> World<C> {
             continue;
           }
           let (cue, burst) = shot.hurt(id, target);
+          let killed = target.hurt(shot.damage, shot.by);
           self.effects.push(cue.spawn());
           self.started.push(Start::Effect(cue));
+          if killed {
+            self.started.push(Start::Line(Line::Killed { by: shot.by, of: id }));
+          }
           bursts.extend(burst);
         }
       } else if shot.sticks() {

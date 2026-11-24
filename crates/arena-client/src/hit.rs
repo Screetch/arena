@@ -152,7 +152,7 @@ pub(crate) fn picture(clip: &Clip, matrix: Matrix, writing: &impl Writing) -> (P
         let (size, opacity) = (word.size * matrix[0].hypot(matrix[1]), word.colour[3] * alpha);
         let colour = [0, 1, 2].map(|channel| byte(word.colour[channel] * 255.0));
         for (letter, x) in &word.letters {
-          let written = writing.write(letter, Family::Arial, size);
+          let written = writing.write(letter, Family::Arial.into(), size);
           let [left, baseline] = point(matrix, [*x, word.baseline]);
           let place = [left - low[0], baseline - written.ascent - low[1]];
           picture.shadow(&written, place, glow.blur / 2.0, glow.colour, glow.opacity * opacity);

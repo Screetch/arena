@@ -289,58 +289,130 @@ mod tests {
     matches!(&session.link, Link::Joined(joined) if joined.pending.len() < 3)
   }
 
-  /// The texts of the messages of the game that `session` shows.
-  fn said(session: &Session<Socket>) -> Vec<String> {
-    let scene = session.scene();
-    scene.map(|scene| scene.said.iter().map(|said| said.text.clone()).collect()).unwrap_or_default()
+  /// A line of the log as a player sees it: its names, its verb and its colour.
+  type Logged = (String, &'static str, Option<String>, [u8; 3]);
+
+  const MINE: [u8; 3] = [0xfb, 0xf0, 0x9d];
+  const HURT: [u8; 3] = [0xff, 0x81, 0x81];
+  const OTHER: [u8; 3] = [0xcc; 3];
+
+  /// The lines of the log that `session` shows, and the name of the message of a kill, if any.
+  fn log(session: &Session<Socket>) -> (Vec<Logged>, Option<String>) {
+    let scene = session.scene().expect("each session shows the game");
+    let line = |line: &crate::feed::Logged| {
+      (line.subject.clone(), line.verb, line.object.clone(), line.colour)
+    };
+    let said = scene.feed.said().map(|said| said.name.clone());
+    (scene.feed.lines().iter().map(line).collect(), said)
   }
 
-  /// One player runs under the doom of the air at x 1894, stops, and jumps until he takes it: both
-  /// players see the message of the game with his name. Each session sends a step of intents
-  /// while fewer than 3 wait for the server, as the frames of a window do.
-  #[test]
+  fn logged(subject: &str, verb: &'static str, object: Option<&str>, colour: [u8; 3]) -> Logged {
+    (subject.to_owned(), verb, object.map(str::to_owned), colour)
+  }
+
+  /// The intents of a player of `role`, with the weapon `slot`, who holds `keys` and the button as
+  /// `button` says, and aims at `aim`.
+  fn intents(role: u8, slot: u8, keys: &[Key], button: bool, aim: [f64; 2]) -> Intents {
+    let mut held = [false; 5];
+    for &key in keys {
+      held[key as usize] = true;
+    }
+    Intents { keys: held, aim, button, slot, role }
+  }
+
+  /// Two players join under the names of `players`, and each session sends the step of intents
+  /// that `intents` gives for it while fewer than 3 steps wait for the server, as the frames of a
+  /// window do, until each player sees a line in his log.
   #[expect(
     clippy::disallowed_methods,
     reason = "the test polls the sessions as the frames of a window do, with a pause between two"
   )]
-  fn a_doom_that_one_player_takes_says_his_name_to_both_players() {
-    let (_server, url) = server(Placing::Air(PackKind::Doom));
+  fn play_until_logged(
+    placing: Placing,
+    players: [&str; 2],
+    mut intents: impl FnMut(usize, &Session<Socket>) -> Intents,
+  ) -> [(Vec<Logged>, Option<String>); 2] {
+    let (_server, url) = server(placing);
     let mut sessions = [Session::new(Socket::new(&url)), Session::new(Socket::new(&url))];
-    sessions[0].join("Runner");
-    sessions[1].join("Watcher");
+    sessions[0].join(players[0]);
+    sessions[1].join(players[1]);
     heeded(&mut sessions, |sessions| sessions.iter().all(|session| names(session).len() == 2));
     let end = Instant::now() + LIMIT;
-    let (mut steps, mut stopped) = (0_u32, None);
-    while !sessions.iter().all(|session| !said(session).is_empty()) {
-      assert!(Instant::now() < end, "the take comes in time");
-      for session in &mut sessions {
+    while sessions.iter().any(|session| log(session).0.is_empty()) {
+      assert!(Instant::now() < end, "each player sees a line of the log in time");
+      for (at, session) in sessions.iter_mut().enumerate() {
         session.hear(1);
-      }
-      if ready(&sessions[0]) {
-        let x = sessions[0].me().map_or(0.0, |me| me.x);
-        if stopped.is_none() && x >= 1830.0 {
-          stopped = Some(steps);
+        if ready(session) {
+          let wanted = intents(at, session);
+          session.step(wanted);
         }
-        let mut keys = [false; 5];
-        keys[Key::Right as usize] = stopped.is_none();
-        keys[Key::Up as usize] =
-          stopped.is_some_and(|at| steps >= at + 15 && (steps - at - 15) % 60 < 3);
-        sessions[0].step(Intents { keys, aim: [900.0, 1500.0], button: false, slot: 1, role: 1 });
-        steps += 1;
-      }
-      if ready(&sessions[1]) {
-        sessions[1].step(Intents {
-          keys: [false; 5],
-          aim: [900.0, 1500.0],
-          button: false,
-          slot: 1,
-          role: 1,
-        });
       }
       thread::sleep(Duration::from_millis(5));
     }
-    let runner = vec!["Runner may R.I.P".to_owned()];
-    assert_eq!((said(&sessions[0]), said(&sessions[1])), (runner.clone(), runner));
+    sessions.each_ref().map(log)
+  }
+
+  /// One player runs under the doom of the air at x 1894, stops, and jumps until he takes it: each
+  /// player sees its line with his name, in the colour that it has for him.
+  #[test]
+  fn a_doom_that_one_player_takes_logs_its_line_on_each_client() {
+    let aim = [900.0, 1500.0];
+    let (mut steps, mut stopped) = (0_u32, None);
+    let logs =
+      play_until_logged(Placing::Air(PackKind::Doom), ["Runner", "Watcher"], |at, session| {
+        if at == 1 {
+          return intents(1, 1, &[], false, aim);
+        }
+        let x = session.me().map_or(0.0, |me| me.x);
+        if stopped.is_none() && x >= 1830.0 {
+          stopped = Some(steps);
+        }
+        let jump = stopped.is_some_and(|at| steps >= at + 15 && (steps - at - 15) % 60 < 3);
+        steps += 1;
+        let keys: &[Key] = if stopped.is_none() {
+          &[Key::Right]
+        } else if jump {
+          &[Key::Up]
+        } else {
+          &[]
+        };
+        intents(1, 1, keys, false, aim)
+      });
+    let line = |colour| (vec![logged("Runner", "may R.I.P", None, colour)], None);
+    assert_eq!(logs, [line(HURT), line(OTHER)]);
+  }
+
+  /// One player of the role 3 strikes the other with his lightning, from the point where both
+  /// start: both see the line of the kill, each in its colour, and the killer sees the name of the
+  /// fighter that he killed.
+  #[test]
+  fn a_kill_logs_its_line_on_each_client_and_tells_the_killer_whom_he_killed() {
+    let aim = [START[0] + 100.0, START[1] - 60.0];
+    let logs = play_until_logged(Placing::Spots, ["Killer", "Target"], |at, _| {
+      if at == 0 { intents(3, 2, &[], true, aim) } else { intents(1, 1, &[], false, aim) }
+    });
+    let line = |colour| logged("Killer", "killed", Some("Target"), colour);
+    assert_eq!(logs[0].1.as_deref(), Some("Target"));
+    assert_eq!(
+      (logs[0].0[0].clone(), logs[1].0[0].clone(), logs[1].1.clone()),
+      (line(MINE), line(HURT), None)
+    );
+  }
+
+  /// One player of the role 3 holds his special and flies up out of the top of the world: each
+  /// player sees its line with his name, in the colour that it has for him.
+  #[test]
+  fn a_leave_of_the_world_logs_its_line_on_each_client() {
+    let up = [START[0], -2000.0];
+    let logs = play_until_logged(Placing::Spots, ["Flyer", "Watcher"], |at, _| {
+      if at == 0 {
+        intents(3, 1, &[Key::Special], false, up)
+      } else {
+        intents(1, 1, &[], false, up)
+      }
+    });
+    let line = |colour| (vec![logged("Flyer", "flew too near the sun", None, colour)], None);
+    assert_eq!(logs, [line(HURT), line(OTHER)]);
   }
 
   #[test]

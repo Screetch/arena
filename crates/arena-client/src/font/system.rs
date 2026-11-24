@@ -1,23 +1,24 @@
 //! The fonts of a system, drawn from the files of the fonts of the system.
 
-use ab_glyph::{Font, FontVec, GlyphId, PxScale, PxScaleFont, ScaleFont, point};
+use ab_glyph::{Font as _, FontVec, GlyphId, PxScale, PxScaleFont, ScaleFont, point};
 use fontdb::{Database, Family as Named, Query, Weight};
 
-use super::{Family, Glyphs, NAMED, PAD, Writing, Written, em};
+use super::{Family, Font, Glyphs, NAMED, PAD, Writing, Written, em};
 
 /// The fonts of the system that the client draws with: a bold monospace font for the cells, and a
-/// font for each [`Family`] of the text.
+/// normal and a bold font for each [`Family`] of the text.
 ///
 /// The monospace font is Menlo, else Consolas, else the default monospace font of the system. A
-/// family of the text takes its first font that the system holds. When the system holds none,
-/// the font is a face of the right kind, monospace or not, whose name holds `Sans` first, and
-/// whose weight is nearest to the weight that the font asks: bold for the cells, normal for the
-/// text.
+/// family of the text takes the face of its first font that the system holds whose weight is
+/// nearest to the weight that the text asks. When the system holds none, the font is a face of
+/// the right kind, monospace or not, whose name holds `Sans` first, and whose weight is nearest to
+/// the weight that the font asks: bold for the cells, normal or bold for the text.
 pub struct SystemFont {
   mono: Face,
-  arial: Face,
-  verdana: Face,
-  sans: Face,
+  /// The normal face, then the bold face, of each family.
+  arial: [Face; 2],
+  verdana: [Face; 2],
+  sans: [Face; 2],
 }
 
 struct Face {
@@ -67,33 +68,36 @@ impl SystemFont {
     &self.mono.name
   }
 
-  /// The PostScript name of the font of `family`, as `ArialMT`.
-  pub fn text(&self, family: Family) -> &str {
-    &self.face(family).name
+  /// The PostScript name of `font`, as `ArialMT`.
+  pub fn text(&self, font: Font) -> &str {
+    &self.face(font).name
   }
 
   fn among(fonts: &Database) -> Result<Self, Error> {
     let mono = [Named::Name(NAMED[0]), Named::Name(NAMED[1]), Named::Monospace];
     let mono = chosen(fonts, &mono, Weight::BOLD, true)?;
-    let arial = [Named::Name("Arial"), Named::Name("Helvetica"), Named::SansSerif];
-    let arial = chosen(fonts, &arial, Weight::NORMAL, false)?;
-    let sans = chosen(fonts, &[Named::SansSerif], Weight::NORMAL, false)?;
-    let verdana = [Named::Name("Verdana"), Named::SansSerif];
-    let verdana = chosen(fonts, &verdana, Weight::NORMAL, false)?;
+    let weights = |families: &[Named<'_>]| -> Result<[Face; 2], Error> {
+      let normal = chosen(fonts, families, Weight::NORMAL, false)?;
+      Ok([normal, chosen(fonts, families, Weight::BOLD, false)?])
+    };
+    let arial = weights(&[Named::Name("Arial"), Named::Name("Helvetica"), Named::SansSerif])?;
+    let sans = weights(&[Named::SansSerif])?;
+    let verdana = weights(&[Named::Name("Verdana"), Named::SansSerif])?;
     Ok(Self { mono, arial, verdana, sans })
   }
 
-  fn face(&self, family: Family) -> &Face {
-    match family {
+  fn face(&self, font: Font) -> &Face {
+    let faces = match font.family {
       Family::Arial => &self.arial,
       Family::Verdana => &self.verdana,
       Family::SansSerif => &self.sans,
-    }
+    };
+    &faces[usize::from(font.bold)]
   }
 
-  /// The line of `text` in the font `family` whose em is `size` pixels.
-  fn laid(&self, text: &str, family: Family, size: f64) -> Laid<'_> {
-    let font = &self.face(family).font;
+  /// The line of `text` in `font` whose em is `size` pixels.
+  fn laid(&self, text: &str, font: Font, size: f64) -> Laid<'_> {
+    let font = &self.face(font).font;
     let em = single(size);
     let scaled = scaled(font, em);
     let (ascent, descent) = (font.ascent_unscaled(), font.descent_unscaled());
@@ -173,12 +177,12 @@ impl Glyphs for SystemFont {
 }
 
 impl Writing for SystemFont {
-  fn width(&self, text: &str, family: Family, size: f64) -> f64 {
-    f64::from(self.laid(text, family, size).width)
+  fn width(&self, text: &str, font: Font, size: f64) -> f64 {
+    f64::from(self.laid(text, font, size).width)
   }
 
-  fn write(&self, text: &str, family: Family, size: f64) -> Written {
-    let Laid { font, glyphs, width, top } = self.laid(text, family, size);
+  fn write(&self, text: &str, font: Font, size: f64) -> Written {
+    let Laid { font, glyphs, width, top } = self.laid(text, font, size);
     let outlines: Vec<_> =
       glyphs.into_iter().filter_map(|glyph| font.outline_glyph(glyph)).collect();
     let (mut low, mut high) = ([0.0_f32; 2], [0.0_f32; 2]);
@@ -241,7 +245,7 @@ mod tests {
 
   use super::{Error, SystemFont};
   use crate::cells::RAMP;
-  use crate::font::{Family, Glyphs, PAD, Writing};
+  use crate::font::{Family, Font, Glyphs, PAD, Writing};
 
   fn face(family: &str, monospaced: bool, source: Source) -> FaceInfo {
     FaceInfo {
@@ -297,20 +301,28 @@ mod tests {
     assert!(narrow.iter().any(|&coverage| coverage > 0));
   }
 
+  /// Each family of the text, normal and bold, draws its ink about its origin, and the bold of a
+  /// family is another face, whose letters take more ink.
   #[test]
   fn the_text_of_a_screen_draws_its_ink_about_its_origin_with_its_advance() {
     let font = SystemFont::find().expect("the system holds its fonts");
+    let ink = |written: &crate::font::Written| written.mask.iter().map(|&at| u32::from(at)).sum();
     for family in [Family::Arial, Family::Verdana, Family::SansSerif] {
-      assert!(!font.text(family).is_empty());
-      let written = font.write("Hello", family, 15.0);
-      let [width, height] = written.size;
-      assert_eq!(written.mask.len(), (width * height) as usize);
-      assert!(written.mask.iter().any(|&coverage| coverage > 0));
-      assert!((written.width - font.width("Hello", family, 15.0)).abs() < 1e-9);
-      assert!(written.width > font.width("Hell", family, 15.0));
-      assert!(written.origin.iter().all(|&at| at >= f64::from(PAD)));
+      let mut inks: Vec<u32> = Vec::new();
+      for bold in [false, true] {
+        let text = Font { family, bold };
+        assert!(!font.text(text).is_empty());
+        let written = font.write("Hello", text, 15.0);
+        let [width, height] = written.size;
+        assert_eq!(written.mask.len(), (width * height) as usize);
+        inks.push(ink(&written));
+        assert!((written.width - font.width("Hello", text, 15.0)).abs() < 1e-9);
+        assert!(written.width > font.width("Hell", text, 15.0));
+        assert!(written.origin.iter().all(|&at| at >= f64::from(PAD)));
+      }
+      assert!(0 < inks[0] && inks[0] < inks[1], "{family:?}: {inks:?}");
     }
-    let empty = font.write("", Family::Arial, 12.0);
+    let empty = font.write("", Family::Arial.into(), 12.0);
     assert_eq!((empty.size, empty.origin, empty.width), ([8, 8], [4.0, 4.0], 0.0));
     assert_eq!(empty.mask, vec![0; 64]);
   }
@@ -349,6 +361,17 @@ mod tests {
     fonts.set_sans_serif_family("Arial");
     fonts.push_face_info(face("Verdana", false, text()));
     assert_eq!(fault(&fonts).as_deref(), Some("the font Verdana-Bold is not valid"));
+  }
+
+  #[test]
+  fn a_bold_face_that_is_not_valid_gives_its_name_in_the_error() {
+    let mut fonts = monospace();
+    let source = fonts.faces().next().expect("a monospace face").source.clone();
+    let name = "ArialMT".to_owned();
+    let normal = face("Arial", false, source);
+    fonts.push_face_info(FaceInfo { weight: Weight::NORMAL, post_script_name: name, ..normal });
+    fonts.push_face_info(face("Arial", false, text()));
+    assert_eq!(fault(&fonts).as_deref(), Some("the font Arial-Bold is not valid"));
   }
 
   #[test]

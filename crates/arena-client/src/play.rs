@@ -8,6 +8,7 @@ use arena_sim::map::FIRST;
 use arena_sim::moves::{Intents, Key as Move};
 use winit::keyboard::{Key, NamedKey};
 
+use crate::feed::Feed;
 use crate::hit;
 use crate::hud::{self, Pointer, health};
 use crate::online::{Scene, Session, Transport};
@@ -30,17 +31,6 @@ const NAME: [f64; 2] = [3.625, -119.25];
 
 /// The size of the font of the name of a fighter, in units of the map.
 const NAME_SIZE: f64 = 12.0;
-
-/// The right edge of each message of the game from the right edge of the window, the baseline of
-/// the first under the top of the window, and the space between two baselines, in units of the
-/// interface.
-const SAID_AT: [f64; 3] = [10.0, 40.0, 16.0];
-
-/// The size of the font of a message of the game, in units of the interface.
-const SAID_SIZE: f64 = 12.0;
-
-/// The last steps of a message of the game, in which it fades.
-const SAID_FADE: f64 = 40.0;
 
 /// The name of a fighter on the window.
 #[derive(Clone, Debug, PartialEq)]
@@ -73,19 +63,6 @@ pub struct Hit {
   pub matrix: [f64; 6],
 }
 
-/// A message of the game on the window, in Arial, aligned to its right.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Message {
-  /// The text.
-  pub text: String,
-  /// The pixel of the right edge of the text and of its baseline.
-  pub at: [f64; 2],
-  /// The size of its font, in pixels.
-  pub size: f64,
-  /// Its opacity, from 0 to 1.
-  pub opacity: f64,
-}
-
 /// What a frame of the play shows over the map, each part over the one before it.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Shown {
@@ -95,15 +72,15 @@ pub struct Shown {
   /// The name of each fighter that the server named.
   pub names: Vec<Named>,
   /// The opacity of the red veil over the whole view, from 0 to 1, which a hit that wounds the
-  /// fighter of the player shows. It covers the names and lies under the messages.
+  /// fighter of the player shows. It covers the names and lies under the log.
   pub veil: f64,
-  /// The screen of the death of the fighter of the player, over the veil and under the messages.
+  /// The screen of the death of the fighter of the player, over the veil and under the log.
   pub down: Option<Down>,
   /// The counter of the hits of the shots of the fighter of the player, while it shows: over the
-  /// screen of a death and under the messages.
+  /// screen of a death and under the log.
   pub hit: Option<Hit>,
-  /// The messages of the game, the oldest at the top.
-  pub messages: Vec<Message>,
+  /// The log of the fights and the message of the last kill of the player.
+  pub feed: Feed,
   /// The pointer of the game, while the pointer of the window stands over the play.
   pub pointer: Option<Drawn>,
 }
@@ -194,23 +171,6 @@ impl<T: Transport> Play<T> {
         let at = [matrix[0] * x + matrix[4], matrix[3] * y + matrix[5]];
         let (size, opacity) = (NAME_SIZE * self.view.scale(), fighter.opacity());
         Named { name: name.clone(), at, size, opacity }
-      })
-      .collect()
-  }
-
-  /// The messages of the game, one under the other from the top right of the window, each of
-  /// which fades in its last 40 steps.
-  fn messages(&self) -> Vec<Message> {
-    let Some(scene) = self.session.scene() else { return Vec::new() };
-    let scale = hud::scale(self.view.size());
-    let right = f64::from(self.view.size()[0]) - SAID_AT[0] * scale;
-    let lines = scene.said.iter().zip(0_u32..);
-    lines
-      .map(|(said, line)| Message {
-        text: said.text.clone(),
-        at: [right, (SAID_AT[1] + SAID_AT[2] * f64::from(line)) * scale],
-        size: SAID_SIZE * scale,
-        opacity: (f64::from(said.left) / SAID_FADE).min(1.0),
       })
       .collect()
   }
@@ -311,7 +271,7 @@ impl<T: Transport> Play<T> {
   /// fighters, of their shots, of their effects, of the drops and of the bar of the life of the
   /// player, in the order that they cover each other, the names of the fighters, the veil of the
   /// hits that wound the fighter, the screen of its death, the counter of the hits of its shots,
-  /// the messages of the game, and the pointer of the game. With no server, it gives the pointer
+  /// the log of the fights, and the pointer of the game. With no server, it gives the pointer
   /// alone.
   pub fn frame(&mut self, now: f64) -> Shown {
     self.session.hear(self.intents.role);
@@ -335,14 +295,15 @@ impl<T: Transport> Play<T> {
     } else {
       None
     };
-    let (sprites, names, messages) = (self.sprites(now % 1000.0), self.names(), self.messages());
+    let (sprites, names) = (self.sprites(now % 1000.0), self.names());
     let scene = self.session.scene();
     let veil = scene.as_ref().map_or(0.0, |scene| scene.veil);
     let death = scene.as_ref().and_then(|scene| scene.death);
     let down =
       death.map(|death| Down { killer: death.killer.as_ref().map(|(_, name)| name.clone()) });
     let hit = scene.as_ref().and_then(|scene| self.hit(scene));
-    Shown { sprites, names, veil, down, hit, messages, pointer }
+    let feed = scene.map(|scene| scene.feed.clone()).unwrap_or_default();
+    Shown { sprites, names, veil, down, hit, feed, pointer }
   }
 
   /// The counter of the hits of the shots of the fighter of the player in `scene`, while it shows,

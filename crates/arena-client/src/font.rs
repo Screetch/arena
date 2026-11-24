@@ -41,6 +41,22 @@ pub enum Family {
   SansSerif,
 }
 
+/// The font of a text: its family, in bold or not.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Font {
+  /// The family.
+  pub family: Family,
+  /// Says whether the text is bold.
+  pub bold: bool,
+}
+
+impl From<Family> for Font {
+  /// The family, not bold.
+  fn from(family: Family) -> Self {
+    Self { family, bold: false }
+  }
+}
+
 /// A line of text, drawn as one byte of coverage for each pixel, row by row.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Written {
@@ -58,12 +74,11 @@ pub struct Written {
 
 /// A source of the text of the screens, in the fonts of the system.
 pub trait Writing {
-  /// The advance of `text` in the font `family` of `size` pixels.
-  fn width(&self, text: &str, family: Family, size: f64) -> f64;
+  /// The advance of `text` in `font` of `size` pixels.
+  fn width(&self, text: &str, font: Font, size: f64) -> f64;
 
-  /// Draws `text` in the font `family` whose em is `size` pixels, with [`PAD`] pixels about its
-  /// ink.
-  fn write(&self, text: &str, family: Family, size: f64) -> Written;
+  /// Draws `text` in `font` whose em is `size` pixels, with [`PAD`] pixels about its ink.
+  fn write(&self, text: &str, font: Font, size: f64) -> Written;
 }
 
 /// The size of the em of the font in a cell of `size` pixels, its width and its height: the least
