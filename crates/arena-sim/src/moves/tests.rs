@@ -13,6 +13,8 @@
 //! with its death, parted by `|`, each item parted by `,`. A part `=` is the same as on the line
 //! before.
 
+use std::collections::BTreeMap;
+
 use super::shot::{Kind, Launch};
 use super::{
   Burst, Drop, Drops, Fighter, Id, Intents, Key, Line, Placing, START, Seeded, Shot, Spawn, Spray,
@@ -197,17 +199,20 @@ fn parts<'a>(line: &'a str, before: &[Vec<&'a str>]) -> Vec<Vec<&'a str>> {
   line.split('|').zip(before).map(part).collect()
 }
 
-/// Plays a record, and gives each line of the log that it made, with the step that made it. A line
-/// of a hit that a step of the record makes by hand counts in the next step, as the rules make it
-/// before that step plays.
-fn play(name: &str, text: &str, records: &Records) -> Vec<(u32, Line)> {
-  let (mut logged, mut pending) = (Vec::new(), Vec::new());
+/// What a record made: the step of each hit of a shot of its fighter on another fighter, a parried
+/// shot too, once for each hit, and each line of the log with the step that made it.
+type Played = (Vec<u32>, Vec<(u32, Line)>);
+
+/// Plays a record, and gives what it made. A line of a hit that a step of the record makes by hand
+/// counts in the next step, as the rules make it before that step plays.
+fn play(name: &str, text: &str, records: &Records) -> Played {
+  let (mut logged, mut pending): (Vec<(u32, Line)>, Vec<Line>) = (Vec::new(), Vec::new());
   let mut lines = text.lines();
   let head: Vec<&str> = lines.next().expect("a scene starts with its steps").split(' ').collect();
   let (mut world, mut intents, start) = (records.setup)(&head);
   let mut copies: Vec<World<Seeded>> = Vec::new();
   let mut before: Vec<Vec<&str>> = vec![Vec::new(); 7];
-  let mut frame = 0;
+  let (mut frame, mut struck): (u32, Vec<u32>) = (0, Vec::new());
   for step in &head[start..] {
     let Ok(count) = step.parse::<u32>() else {
       if alter(&mut world, step, &mut pending) {
@@ -243,6 +248,8 @@ fn play(name: &str, text: &str, records: &Records) -> Vec<(u32, Line)> {
         _ => None,
       });
       logged.extend(pending.drain(..).chain(made).map(|line| (frame, line)));
+      let mine = |start: &&Start| matches!(start, Start::Effect(cue) if cue.hit() && cue.by == ME);
+      struck.extend(std::iter::repeat_n(frame, started.iter().filter(mine).count()));
       wounds(&world, &was, &started, &format!("{name}, step {frame}"));
       let state = (records.state)(&world);
       assert_eq!(state.len() + 1, expected.len(), "{name}, step {frame}: the parts of the line");
@@ -257,7 +264,7 @@ fn play(name: &str, text: &str, records: &Records) -> Vec<(u32, Line)> {
     }
   }
   assert_eq!(lines.next(), None, "{name} gives more steps than it plays");
-  logged
+  (struck, logged)
 }
 
 /// Plays a step that changes the world as a hand would: `hit:<a>,<b>,<damage>` hurts the fighter
@@ -304,9 +311,8 @@ fn wounds(world: &World<Seeded>, lives: &[(Id, u32)], started: &[Start], at: &st
   }
 }
 
-/// Plays each file of a folder of records, and gives the name of each with the lines of the log
-/// that it made.
-fn each(records: &Records) -> Vec<(String, Vec<(u32, Line)>)> {
+/// Plays each file of a folder of records, and gives what each made, by its name.
+fn each(records: &Records) -> BTreeMap<String, Played> {
   let folder = format!("{}/src/moves/{}", env!("CARGO_MANIFEST_DIR"), records.folder);
   let mut files: Vec<_> = std::fs::read_dir(folder)
     .expect("the records stand")
@@ -314,18 +320,20 @@ fn each(records: &Records) -> Vec<(String, Vec<(u32, Line)>)> {
     .collect();
   files.sort();
   assert_eq!(files.len(), records.count);
-  let play = |path: &std::path::PathBuf| {
-    let text = std::fs::read_to_string(path).expect("a record reads");
-    let name = path.file_stem().expect("a name").to_string_lossy().into_owned();
-    let logged = play(&name, &text, records);
-    (name, logged)
-  };
-  files.iter().map(play).collect()
+  files
+    .iter()
+    .map(|path| {
+      let text = std::fs::read_to_string(path).expect("a record reads");
+      let name = path.file_stem().expect("a name").to_string_lossy().into_owned();
+      let played = play(&name, &text, records);
+      (name, played)
+    })
+    .collect()
 }
 
 /// Says whether no record made a line of the log.
-fn silent(logged: &[(String, Vec<(u32, Line)>)]) -> bool {
-  logged.iter().all(|(_, lines)| lines.is_empty())
+fn silent(played: &BTreeMap<String, Played>) -> bool {
+  played.values().all(|(_, lines)| lines.is_empty())
 }
 
 /// Each scene plays with one fighter, and each world that a copy of its state rebuilds every 50
@@ -400,11 +408,33 @@ fn fight(world: &World<Seeded>) -> Vec<Vec<Value>> {
 
 /// Each fight plays with its fighter and its three targets, with the same hits as the rules give,
 /// and each world that a copy of its state rebuilds every 50 steps gives the same state at each
-/// later step.
+/// later step. The shots of the fighter of each fight of the reference strike a target, parried or
+/// not, at the steps of [`STRUCK`].
 #[test]
 fn each_fight_plays_to_the_state_that_it_records_at_each_step() {
-  assert!(silent(&each(&Records { folder: "fights", count: 13, setup: arena, state: fight })));
+  let played = each(&Records { folder: "fights", count: 13, setup: arena, state: fight });
+  assert!(silent(&played));
+  for (name, steps) in STRUCK {
+    assert_eq!(played[name].0, steps, "{name}");
+  }
 }
+
+/// The steps at which a shot of the fighter of each fight of the reference strikes a target, a
+/// parried shot too, once for each target that it strikes.
+const STRUCK: [(&str, &[u32]); 12] = [
+  ("hit-1", &[39, 110]),
+  ("hit-2", &[17, 49]),
+  ("hit-3", &[95]),
+  ("hit-4", &[17, 49]),
+  ("hit-5", &[113]),
+  ("hit-6", &[49]),
+  ("hit-7", &[47, 112]),
+  ("hit-8", &[17, 49, 53]),
+  ("hit-9", &[17]),
+  ("parry", &[17, 49, 53]),
+  ("front-parry", &[17, 49]),
+  ("two-targets", &[49]),
+];
 
 /// The state of a death as its files give it: each fighter, with its place, its pose, its life, its
 /// opacity, its time down, its protection, its last hitter, its energy, its weapon and what it
@@ -432,13 +462,21 @@ fn death(world: &World<Seeded>) -> Vec<Vec<Value>> {
 
 /// Each death plays with its fighter and its three targets, which fall, lie and rise at each step
 /// as the rules give, and each world that a copy of its state rebuilds every 50 steps gives the
-/// same state at each later step. A kill by the fighter, a kill of the fighter, a kill in the air
+/// same state at each later step. Only the fighter that kills a target strikes it with its shots,
+/// at the steps of the reference. A kill by the fighter, a kill of the fighter, a kill in the air
 /// and a fall out of the world each make one line of the log, at their step.
 #[test]
 fn each_death_plays_to_the_state_that_it_records_at_each_step() {
-  let logged = each(&Records { folder: "deaths", count: 5, setup: arena, state: death });
+  let played = each(&Records { folder: "deaths", count: 5, setup: arena, state: death });
+  let none = ["killed-by-a-target", "killed-in-the-air", "no-life", "out-of-the-world"];
+  let mut wanted: BTreeMap<&str, Vec<u32>> =
+    none.into_iter().map(|name| (name, Vec::new())).collect();
+  wanted.insert("a-target-killed", vec![17, 165, 225]);
+  let struck: BTreeMap<&str, Vec<u32>> =
+    played.iter().map(|(name, (struck, _))| (name.as_str(), struck.clone())).collect();
+  assert_eq!(struck, wanted);
   let lines: Vec<(&str, &[(u32, Line)])> =
-    logged.iter().map(|(name, lines)| (name.as_str(), lines.as_slice())).collect();
+    played.iter().map(|(name, (_, lines))| (name.as_str(), lines.as_slice())).collect();
   let killed = |by, of| Line::Killed { by: Id(by), of: Id(of) };
   assert_eq!(
     lines,

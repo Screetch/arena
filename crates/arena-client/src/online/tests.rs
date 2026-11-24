@@ -6,7 +6,7 @@ use std::rc::Rc;
 use arena_protocol::{
   Answer, Client, Hello, Misnamed, Refusal, STATE_EVERY, Server, Shared, Steps, VERSION, Welcome,
 };
-use arena_sim::clip::Effect;
+use arena_sim::clip::{Clip, Effect};
 use arena_sim::map::FIRST;
 use arena_sim::moves::{
   Cue, Fighter, Id, Impact, Intents, Key, Line, Pack, PackKind, Placing, START, Seeded, Shot,
@@ -446,6 +446,28 @@ fn only_a_hit_that_wounds_the_fighter_of_the_player_shows_his_veil() {
     .collect();
   let fade = [230.0, 205.0, 179.0, 154.0, 128.0, 102.0, 77.0, 51.0, 26.0].map(|step| step / 256.0);
   assert_eq!(veil, [&[0.0], &fade[..3], &fade[..], &[0.0, 0.0]].concat());
+}
+
+/// The shown step 2 plays a hit of the other fighter that wounds the fighter of the player, the
+/// shown step 3 a hit of the fighter of the player that wounds the other, and the shown step 6 a
+/// parry of a shot of the fighter of the player: the counter plays from its first frame at the
+/// step 3, again at the step 6, and hides at the 30th step from there.
+#[test]
+fn only_a_hit_of_a_shot_of_the_fighter_of_the_player_shows_the_counter() {
+  let mut starts = vec![Vec::new(); 8];
+  starts[0] = vec![hit(Id(5), Some(Id(4)))];
+  starts[1] = vec![hit(Id(4), Some(Id(5)))];
+  starts[4] = vec![hit(Id(4), None)];
+  let mut session = started(starts, &[4, 5]);
+  let frames: Vec<Option<u16>> = (0..38)
+    .map(|_| {
+      session.step(idle());
+      session.scene().expect("the scene").hit.map(Clip::frame)
+    })
+    .collect();
+  let played = |range: Range<u16>| range.map(Some).collect::<Vec<_>>();
+  let wanted = [vec![None], played(2..5), played(2..26), vec![Some(25); 5], vec![None; 5]];
+  assert_eq!(frames, wanted.concat());
 }
 
 /// The body side, the label of the body and the turn of the arm of a fighter.

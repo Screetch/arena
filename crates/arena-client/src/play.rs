@@ -3,14 +3,15 @@
 //! frame measures the characters of the world that the server shows, and of the interface of the
 //! player over it.
 
-use arena_sim::clip::FPS;
+use arena_sim::clip::{Clip, FPS};
 use arena_sim::map::FIRST;
 use arena_sim::moves::{Intents, Key as Move};
 use winit::keyboard::{Key, NamedKey};
 
 use crate::feed::Feed;
+use crate::hit;
 use crate::hud::{self, Pointer, health};
-use crate::online::{Session, Transport};
+use crate::online::{Scene, Session, Transport};
 use crate::sample::mul;
 use crate::sprites::{Drawn, effect, figure, pack};
 use crate::view::View;
@@ -52,6 +53,16 @@ pub struct Down {
   pub killer: Option<String>,
 }
 
+/// The counter of the hits of the shots of the fighter of the player, which shows "HIT!" over that
+/// fighter.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Hit {
+  /// Its clip, at its frame.
+  pub clip: Clip,
+  /// The matrix from the units of its stage to the pixels of the window.
+  pub matrix: [f64; 6],
+}
+
 /// What a frame of the play shows over the map, each part over the one before it.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Shown {
@@ -65,6 +76,9 @@ pub struct Shown {
   pub veil: f64,
   /// The screen of the death of the fighter of the player, over the veil and under the log.
   pub down: Option<Down>,
+  /// The counter of the hits of the shots of the fighter of the player, while it shows: over the
+  /// screen of a death and under the log.
+  pub hit: Option<Hit>,
   /// The log of the fights and the message of the last kill of the player.
   pub feed: Feed,
   /// The pointer of the game, while the pointer of the window stands over the play.
@@ -256,8 +270,9 @@ impl<T: Transport> Play<T> {
   /// frame, at most 5, and gives what the frame shows: the characters of the packs, of the
   /// fighters, of their shots, of their effects, of the drops and of the bar of the life of the
   /// player, in the order that they cover each other, the names of the fighters, the veil of the
-  /// hits that wound the fighter, the log of the fights, and the pointer of the game. With no
-  /// server, it gives the pointer alone.
+  /// hits that wound the fighter, the screen of its death, the counter of the hits of its shots,
+  /// the log of the fights, and the pointer of the game. With no server, it gives the pointer
+  /// alone.
   pub fn frame(&mut self, now: f64) -> Shown {
     self.session.hear(self.intents.role);
     if let Some(last) = self.last {
@@ -286,8 +301,21 @@ impl<T: Transport> Play<T> {
     let death = scene.as_ref().and_then(|scene| scene.death);
     let down =
       death.map(|death| Down { killer: death.killer.as_ref().map(|(_, name)| name.clone()) });
+    let hit = scene.as_ref().and_then(|scene| self.hit(scene));
     let feed = scene.map(|scene| scene.feed.clone()).unwrap_or_default();
-    Shown { sprites, names, veil, down, feed, pointer }
+    Shown { sprites, names, veil, down, hit, feed, pointer }
+  }
+
+  /// The counter of the hits of the shots of the fighter of the player in `scene`, while it shows,
+  /// on its stage about the feet of the fighter that the view follows: the fighter of the player,
+  /// or its killer while it is down and its killer plays.
+  fn hit(&self, scene: &Scene<'_>) -> Option<Hit> {
+    let mine = scene.fighters.get(&scene.me).map(|mine| [mine.x, mine.y]);
+    let feet = self.watched().or(mine);
+    scene.hit.zip(feet).map(|(clip, feet)| {
+      let [x, y] = hit::corner(feet, [FIRST.width, FIRST.height].map(f64::from));
+      Hit { clip: clip.clone(), matrix: mul(self.view.matrix(), [1.0, 0.0, 0.0, 1.0, x, y]) }
+    })
   }
 
   /// Plays one step, in which the fighter aims at the point of the map under the pointer, the

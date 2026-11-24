@@ -166,12 +166,21 @@ impl Picture {
     self.covered(written, &covers, at, colour);
   }
 
-  /// Draws the cover of `written` blurred by a Gaussian of `sigma` pixels in `colour`, with its
-  /// origin at the nearest whole pixel to the pixel `at`, as a canvas draws the shadow of a text.
-  pub fn shadow(&mut self, written: &Written, at: [f64; 2], sigma: f64, colour: [u8; 3]) {
+  /// Draws the cover of `written` blurred by a Gaussian of `sigma` pixels in `colour` at the
+  /// opacity `opacity`, with its origin at the nearest whole pixel to the pixel `at`, as a canvas
+  /// draws the shadow of a text.
+  pub fn shadow(
+    &mut self,
+    written: &Written,
+    at: [f64; 2],
+    sigma: f64,
+    colour: [u8; 3],
+    opacity: f64,
+  ) {
     let written = padded(written, steps(3.0 * sigma).unsigned_abs().into());
     let size = written.size.map(|side| side as usize);
-    let covers: Vec<f64> = written.mask.iter().map(|&cover| f64::from(cover) / 255.0).collect();
+    let covers: Vec<f64> =
+      written.mask.iter().map(|&cover| f64::from(cover) / 255.0 * opacity).collect();
     let blurred = blur(&blur(&covers, size, sigma, [1, 0]), size, sigma, [0, 1]);
     self.covered(&written, &blurred, at, colour);
   }
@@ -416,9 +425,12 @@ mod tests {
     mask[40] = 255;
     let written = Written { size: [9, 9], mask, origin: [4.0, 4.0], width: 1.0, ascent: 0.0 };
     let mut picture = Picture::new([9, 9], 1.0, [0.0, 0.0]);
-    picture.shadow(&written, [4.0, 4.0], 1.0, WHITE);
+    picture.shadow(&written, [4.0, 4.0], 1.0, WHITE, 1.0);
     let at = |x: usize, y: usize| picture.bytes()[y * 9 + x];
     assert_eq!([at(4, 4), at(5, 4), at(4, 3), at(8, 4)], [[41; 4], [25; 4], [25; 4], [0; 4]]);
+    let mut picture = Picture::new([9, 9], 1.0, [0.0, 0.0]);
+    picture.shadow(&written, [4.0, 4.0], 1.0, WHITE, 0.5);
+    assert_eq!(picture.bytes()[40], [20; 4]);
   }
 
   #[test]

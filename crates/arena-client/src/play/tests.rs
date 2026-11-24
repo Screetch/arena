@@ -9,9 +9,11 @@ use arena_sim::moves::{Burst, Fighter, Id, Intents, Key as Move, PackKind, Placi
 use winit::keyboard::{Key, NamedKey};
 
 use super::Play;
+use crate::hit::corner;
 use crate::hud::{HEALTH_LOOK, health};
 use crate::online::fake::{End, Faults, Net, Script};
 use crate::online::{Heard, Transport};
+use crate::sample::mul;
 use crate::sprites::{FIGURE, PACK};
 
 type Shared<T> = Rc<RefCell<T>>;
@@ -430,6 +432,36 @@ fn the_player_whose_fighter_is_killed_sees_his_killer_until_his_fighter_rises() 
   let shown = play.frame(play.last.unwrap_or(0.0) + 0.025);
   let mine = &play.session.scene().expect("the scene").fighters[&Id(1)];
   assert_eq!((shown.down, mine.life, mine.opacity()), (None, 100, 1.0));
+}
+
+/// A player of the role 3 fires lightnings at a fighter of the server that stands at his side,
+/// until the frame shows "HIT!": the counter stands on its stage about the feet of his fighter, at
+/// the scale of the view.
+#[test]
+#[expect(clippy::float_cmp, reason = "the matrix is the same product of the same doubles")]
+fn a_hit_of_the_player_shows_the_counter_about_the_feet_of_his_fighter() {
+  let (mut play, net) = joined([1600, 1000]);
+  assert!(net.borrow_mut().world().add(OTHER, 1));
+  for key in ["c", "c", "2"] {
+    play.key(&letter(key), true);
+  }
+  play.button(true);
+  let mut steps = 0;
+  let hit = loop {
+    let scale = play.view().scale();
+    let aim = [START[0] + 100.0, START[1] - 60.0];
+    play.point([0, 1].map(|axis| (aim[axis] - play.camera[axis]) * scale));
+    play_steps(&mut play, &net, 1);
+    if let Some(hit) = play.frame(play.last.unwrap_or(0.0)).hit {
+      break hit;
+    }
+    steps += 1;
+    assert!(steps < 200, "a lightning strikes the other fighter");
+  };
+  let mine = fighter(&play);
+  let [x, y] = corner([mine.x, mine.y], [FIRST.width, FIRST.height].map(f64::from));
+  assert_eq!(hit.matrix, mul(play.view().matrix(), [1.0, 0.0, 0.0, 1.0, x, y]));
+  assert_eq!(hit.clip.frame(), 2);
 }
 
 /// Holds the keys of the step `step` of a player that runs and shoots.

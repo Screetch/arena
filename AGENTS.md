@@ -15,9 +15,11 @@ nothing for 5 seconds, so a player who sends no intents stays in the game; and
 `crates/arena-client`, the client, which plays a fighter on that server under the name with which its player signs in,
 with the keys and the mouse, and draws the world of the server as characters, with the name of each fighter over its
 figure, the bar of the life of the player over his own fighter, a red veil over the whole view that fades in a quarter
-of a second each time a shot wounds his own fighter, each fighter that is down at half opacity, while his own fighter
-is down a screen with the name of his killer over the full veil, with the view on that killer, a log of the fights at
-the top right of the view, and a pointer of the game in place of the pointer of the system. The log shows the last 4
+of a second each time a shot wounds his own fighter, the word "HIT!" over his own fighter, a short white streak and the
+word with a yellow glow, which shrinks and fades in less than a second, each time a shot of his own fighter strikes
+another fighter, a parried shot too, each fighter that is down at half opacity, while his own fighter is down a screen
+with the name of his killer over the full veil, with the view on that killer, a log of the fights at the top right of
+the view, and a pointer of the game in place of the pointer of the system. The log shows the last 4
 lines that the server sent, one for each kill, each fall out of the world, each flight out of its top and each take of
 a pack of death, with the names that the fighters had then, the names in bold, in yellow when the fighter of the player
 killed, in red when it died, and in grey else. When the fighter of the player kills another, `You killed` and the
@@ -28,8 +30,8 @@ at once when it shows again. The client predicts the fighter of its player: it s
 moves of that fighter and what it starts, its shots, its effects, the effects of its specials and the packs that it
 takes, and it ends each of these starts that the server did not make. It shows the rest about 100 ms in the past, as
 the server decided it: each other fighter, with a warp at the step of the warp, what each other fighter starts, the
-hits of each shot, the lines of the log, the life of the player, his veil and his death. Claude Code reads this file
-through `CLAUDE.md`, which holds only `@AGENTS.md`.
+hits of each shot, the lines of the log, the life of the player, his veil, his "HIT!" and his death. Claude Code reads
+this file through `CLAUDE.md`, which holds only `@AGENTS.md`.
 
 The shape of the game is fixed, and each crate serves it:
 

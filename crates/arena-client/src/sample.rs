@@ -26,7 +26,7 @@ pub(crate) fn mul(m: Matrix, n: Matrix) -> Matrix {
   ]
 }
 
-fn invert(m: Matrix) -> Option<Matrix> {
+pub(crate) fn invert(m: Matrix) -> Option<Matrix> {
   let det = m[0] * m[3] - m[1] * m[2];
   (det != 0.0).then(|| {
     [
