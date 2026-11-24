@@ -274,6 +274,17 @@ impl<T: Transport> Play<T> {
     self.intents.button = pressed;
   }
 
+  /// Lets go each key and the button, as when the window loses the focus or stops to show, and
+  /// plays a step at once to send these intents, since a window that does not show may draw no
+  /// frame. That step is one that the time owes, so the next frame plays one step less. The pointer
+  /// keeps its place.
+  pub fn away(&mut self) {
+    self.intents.keys = [false; 5];
+    self.button(false);
+    self.owed -= 1.0;
+    self.step();
+  }
+
   /// Takes the next weapon of the role for a turn of the wheel down, and the last one for a turn
   /// up.
   pub fn wheel(&mut self, down: bool) {

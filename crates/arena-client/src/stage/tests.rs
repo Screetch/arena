@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use arena_protocol::{Answer, Client, Hello, Refusal, Server, VERSION, Welcome};
-use arena_sim::moves::Id;
+use arena_sim::moves::{Id, Intents, Key as Move};
 use winit::keyboard::{Key, NamedKey};
 
 use super::Stage;
@@ -146,4 +146,39 @@ fn the_pointer_sends_the_box_with_its_button_and_moves_the_play_once_the_player_
   let Some(Client::Intents(steps)) = last else { panic!("{last:?}") };
   let intents = steps.intents[2];
   assert_eq!((intents.button, intents.slot, intents.keys[3]), (true, 2, true));
+}
+
+/// The intents of the last step that the client sent, with its sequence.
+fn intents(script: &Script) -> Option<(u32, Intents)> {
+  match script.sent.last() {
+    Some(Client::Intents(steps)) => Some((steps.sequence, steps.intents[2])),
+    _ => None,
+  }
+}
+
+/// A window that loses the focus or stops to show lets go each key and the button of the play,
+/// and sends these intents at once, with no frame. That step counts as one that the time owes, and
+/// the pointer of the game keeps its place.
+#[test]
+fn a_window_that_goes_away_lets_go_each_key_and_the_button_and_sends_it_at_once() {
+  let script = Script::new();
+  script.borrow_mut().heard.push_back(vec![Heard::Opened, joined("Hello")]);
+  let mut stage = Stage::new([1600, 1000], Rc::clone(&script), Some("Hello"));
+  stage.frame(-0.5 / 40.0);
+  assert!(stage.signing().is_none());
+  stage.point([800.0, 500.0]);
+  stage.key(&Key::Named(NamedKey::ArrowRight), true, true);
+  stage.key(&letter("w"), true, true);
+  stage.button(true);
+  stage.frame(1.0 / 40.0);
+  let (sequence, held) = intents(&script.borrow()).expect("the client sent a step");
+  let mut keys = [false; 5];
+  (keys[Move::Right as usize], keys[Move::Up as usize]) = (true, true);
+  assert_eq!((held.keys, held.button), (keys, true));
+  stage.away();
+  let released = Intents { keys: [false; 5], button: false, ..held };
+  assert_eq!(intents(&script.borrow()), Some((sequence + 1, released)));
+  let shown = stage.frame(2.0 / 40.0);
+  assert_eq!(intents(&script.borrow()), Some((sequence + 1, released)));
+  assert!(shown.pointer.is_some());
 }
