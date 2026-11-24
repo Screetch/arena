@@ -26,8 +26,8 @@ pub use down::SPAWNS;
 pub use drops::{Burst, Drop, Drops, Spray};
 pub use packs::{Pack, PackKind, Placing, Take, Taking};
 use packs::{Packs, SYNC};
+use shot::{HOLD, Kind, Launch, Recoil};
 pub use shot::{Impact, Shot};
-use shot::{Kind, Launch, Recoil};
 
 use crate::clip::{At, Book, Clip, Effect, FIGURE};
 use crate::map::Map;
@@ -131,7 +131,7 @@ pub enum Pose {
   Ledge,
   /// Runs up a wall.
   WallRun,
-  /// Lies knocked out, after the blow of a bomb.
+  /// Lies knocked out, while a stun lasts.
   Knockout,
   /// Falls with no life.
   Die,
@@ -206,11 +206,15 @@ pub struct Fighter {
   pub air_time: u32,
   /// The steps of a brake on its fall.
   pub brake: u32,
-  /// The steps until it can act again.
+  /// The steps of its stun, which fall by 1 at each step. While a stun lasts, its keys and its
+  /// button change nothing: its body keeps its side and shows [`Pose::Knockout`], or
+  /// [`Pose::Idle`] on a step where it stands still while a key of a run is held, and only its
+  /// arm follows its aim. The first step after the stun takes the keys that are held.
   pub stunned: u32,
-  /// Says whether the blow of a bomb knocked it out once: each stun since then shows
-  /// [`Pose::Knockout`].
-  pub knocked_out: bool,
+  /// The steps until it can shoot again, which fall by 1 at each step. While it is not 0, the
+  /// fighter fires no shot, but it still runs, jumps, turns, changes its weapon and uses its
+  /// special.
+  pub hold: u32,
   /// Its life, from 0 to [`Fighter::most`]. A fighter at 0 life falls with no key, no click, no
   /// shot, no change of weapon or of role, no special and no pack, and no shot touches it.
   pub life: u32,
@@ -422,7 +426,7 @@ impl Fighter {
       air_time: 0,
       brake: 0,
       stunned: 0,
-      knocked_out: false,
+      hold: 0,
       life: 0,
       down_time: 0,
       safe: 0,
@@ -787,6 +791,7 @@ impl<C: Chance> World<C> {
     }
     for fighter in state.fighters.values_mut() {
       fighter.reload += 1;
+      fighter.hold = fighter.hold.saturating_sub(1);
     }
     self.fly();
     self.each(false, |turn| turn.act());
@@ -1021,15 +1026,16 @@ impl<C: Chance> Turn<'_, C> {
     if fighter.stunned != 0 || fighter.life == 0 {
       return;
     }
-    let extra = if weapon.pressure { f64::from(attack) } else { 0.0 };
-    if weapon.delay >= fighter.reload || fighter.energy < weapon.energy + extra / 2.0 {
+    let asked = if weapon.pressure { 0.0 } else { 1.0 };
+    let tired = fighter.energy < weapon.energy + asked / 2.0;
+    if weapon.delay >= fighter.reload || fighter.hold != 0 || tired {
       if weapon.pressure {
         shown(&mut fighter.figure, fighter.weapon).stop_at(At::Frame(1));
       }
       return;
     }
     fighter.reload = 0;
-    fighter.energy -= (weapon.energy + f64::from(attack) / 2.0).trunc();
+    fighter.energy = (fighter.energy - (weapon.energy + f64::from(attack) / 2.0)).trunc().max(0.0);
     let shown = shown(&mut fighter.figure, fighter.weapon);
     let second = !weapon.pressure && attack == 2 && shown.has_label("fire2");
     shown.play_from(At::Label(if second { "fire2" } else { "fire" }));
@@ -1043,7 +1049,7 @@ impl<C: Chance> Turn<'_, C> {
     let (shot, recoil) = Shot::new(kind, &launch, &mut *self.chance);
     match recoil {
       Some(Recoil::Brake) => self.fighter.brake = 10,
-      Some(Recoil::Stun) => self.fighter.stunned = 30,
+      Some(Recoil::Hold) => self.fighter.hold = HOLD,
       None => {}
     }
     self.shots.push(shot);
