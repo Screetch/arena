@@ -65,10 +65,7 @@ fn the_canvas_of_the_browser_draws_each_character_of_the_ramp_but_the_space() {
 fn the_canvas_of_the_browser_writes_a_text_after_its_origin_with_its_advance() {
   let font = CanvasFont::new().expect("the page gives a canvas with a 2D context");
   for family in [Family::Arial, Family::Verdana, Family::SansSerif] {
-    let written = font.write("Hello", family, [15.0; 2]);
-    let wide = font.write("Hello", family, [30.0, 15.0]);
-    assert!((wide.width - 2.0 * written.width).abs() < 1e-4);
-    assert!((wide.ascent - written.ascent).abs() < 1e-9 && wide.size[0] > written.size[0]);
+    let written = font.write("Hello", family, 15.0);
     let [width, height] = written.size;
     assert_eq!(written.mask.len(), (width * height) as usize);
     assert!(written.mask.iter().any(|&coverage| coverage > 0));

@@ -142,7 +142,7 @@ impl<G: Glyphs + Writing> Screen<G> {
   /// The texture of the name of a fighter, white with a black glow, at the opacity of its fighter,
   /// with the pixel of its top left corner.
   fn name(&self, named: &Named) -> (Tile, [i32; 2]) {
-    let written = self.painter.font().write(&named.name, Family::SansSerif, [named.size; 2]);
+    let written = self.painter.font().write(&named.name, Family::SansSerif, named.size);
     let mut picture = Picture::new(written.size, 1.0, [0.0, 0.0]);
     picture.shadow(&written, written.origin, GLOW, [0; 3]);
     picture.text(&written, written.origin, [255; 3]);
@@ -153,7 +153,7 @@ impl<G: Glyphs + Writing> Screen<G> {
 
   /// The texture of a message of the game, with the pixel of its top left corner.
   fn message(&self, message: &Message) -> (Tile, [i32; 2]) {
-    let written = self.painter.font().write(&message.text, Family::Arial, [message.size; 2]);
+    let written = self.painter.font().write(&message.text, Family::Arial, message.size);
     let mut picture = Picture::new(written.size, 1.0, [0.0, 0.0]);
     picture.faded(&written, written.origin, SAID, message.opacity);
     let [x, y] = message.at;
@@ -199,11 +199,14 @@ fn whole(value: f64) -> u32 {
 
 #[cfg(test)]
 mod tests {
+  use std::collections::BTreeSet;
+
   use arena_sim::map::FIRST;
   use winit::keyboard::Key;
 
   use super::{Map, Screen};
   use crate::cells::{Glyph, Look, Patch};
+  use crate::font::SystemFont;
   use crate::gpu::Gpu;
   use crate::login::Login;
   use crate::play::{Down, Message, Named, Shown};
@@ -280,6 +283,28 @@ mod tests {
     let pixels = gpu.painted([700, 500], |target| screen.draw(&view, &alone, target));
     assert_eq!(pixels[73 * 700 + 243], [255; 4]);
     assert_ne!(pixels[73 * 700 + 336], [255; 4]);
+  }
+
+  /// The screen of a death keeps the shape of its letters at each ratio of the view: on three
+  /// views whose least stretch of the stage is the same, the ink of its texts fills the same
+  /// columns about the middle of the view.
+  #[test]
+  fn the_screen_of_a_death_keeps_the_width_of_its_letters_at_each_ratio_of_the_view() {
+    let gpu = Gpu::held();
+    let font = SystemFont::find().expect("the system holds its fonts");
+    let mut screen = Screen::new(gpu.painter_of(font), Map { blocks: &[], ramps: &[], ..FIRST });
+    let shown = Shown { down: Some(Down { killer: Some("Wide".to_owned()) }), ..Shown::default() };
+    let mut columns = |size: [u32; 2]| {
+      let view = View::new(&FIRST, size);
+      let pixels = gpu.painted(size, |target| screen.draw(&view, &shown, target));
+      let (width, left) = (size[0] as usize, 700 - size[0] as usize / 2);
+      let inked = pixels.iter().enumerate().filter(|(_, pixel)| pixel[1] > 128);
+      inked.map(|(at, _)| at % width + left).collect::<BTreeSet<usize>>()
+    };
+    let narrow = columns([1120, 800]);
+    assert!(narrow.len() > 100);
+    assert_eq!(columns([1400, 800]), narrow);
+    assert_eq!(columns([1120, 1200]), narrow);
   }
 
   #[test]
