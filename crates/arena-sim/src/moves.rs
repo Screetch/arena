@@ -614,6 +614,12 @@ impl Fighter {
 }
 
 impl Cue {
+  /// Says whether the cue is the hit of a shot on a fighter: its impact, or the spark of the
+  /// shield that parried it.
+  pub fn hit(&self) -> bool {
+    matches!(self.effect, Effect::Impact | Effect::Parry)
+  }
+
   fn spawn(&self) -> Spawn {
     let mut clip = self.effect.clip();
     let scale_y = if self.scale_y == 0.0 { 1.0 } else { self.scale_y };

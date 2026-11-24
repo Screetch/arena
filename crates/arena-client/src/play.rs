@@ -376,21 +376,17 @@ impl<T: Transport> Play<T> {
         && y < top + height + MARGIN
     };
     let mut drawn = Vec::new();
-    for shot in scene.state.stuck().iter().filter(|shot| near(shot.clip.x, shot.clip.y)) {
+    for shot in scene.stuck.iter().filter(|shot| near(shot.clip.x, shot.clip.y)) {
       drawn.extend(effect(shot.effect(), &shot.clip, matrix, screen, time));
     }
-    let stamps = scene.show.drops().stamps().iter();
+    let stamps = scene.drops.stamps().iter();
     for stamp in stamps.filter(|stamp| near(stamp.clip.x, stamp.clip.y)) {
       drawn.extend(effect(stamp.effect, &stamp.clip, matrix, screen, time));
     }
-    let takes = scene.show.takes();
-    let waiting = scene.state.packs().iter().filter(|one| {
-      near(one.x.into(), one.y.into()) && !takes.iter().any(|taking| taking.pack.id == one.id)
-    });
-    for one in waiting {
+    for one in scene.packs.iter().filter(|one| near(one.x.into(), one.y.into())) {
       drawn.extend(pack(one.kind, &one.clip(), matrix, screen, time));
     }
-    for taking in takes.iter().filter(|taking| near(taking.clip.x, taking.clip.y)) {
+    for taking in scene.takes.iter().filter(|taking| near(taking.clip.x, taking.clip.y)) {
       drawn.extend(pack(taking.pack.kind, &taking.clip, matrix, screen, time));
     }
     for fighter in scene.fighters.values() {
@@ -398,13 +394,13 @@ impl<T: Transport> Play<T> {
       let shown = figure(fighter.figure(), feet, screen, time);
       drawn.extend(shown.map(|shown| shown.faded(fighter.opacity())));
     }
-    for shot in scene.state.shots() {
+    for shot in &scene.shots {
       drawn.extend(effect(shot.effect(), &shot.clip, matrix, screen, time));
     }
-    for spawn in scene.show.effects() {
+    for spawn in &scene.effects {
       drawn.extend(effect(spawn.effect, &spawn.clip, matrix, screen, time));
     }
-    let live = scene.show.drops().live().iter();
+    let live = scene.drops.live().iter();
     for drop in live.filter(|drop| near(drop.clip.x, drop.clip.y)) {
       drawn.extend(effect(drop.effect, &drop.clip, matrix, screen, time));
     }

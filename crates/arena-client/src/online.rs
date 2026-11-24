@@ -3,8 +3,11 @@
 //!
 //! The server is the one authority. The client sends the intents of each step of its player, and
 //! plays them at once on a copy of the last state of the server, so the player feels no delay on
-//! his own moves. It shows each other fighter between the last two states, about 100 ms in the
-//! past, and plays the effects, the drops and the takes of the packs that the server started. A
+//! his own moves, and sees at the same step what his fighter starts: its shots, its effects and
+//! the packs that it takes. The server decides each of these starts at the shown step, which ends
+//! each start that the server did not make. The client shows each other fighter between the last
+//! two states, about 100 ms in the past, and plays the effects, the drops and the takes of the
+//! packs that the server started and that the client did not predict, as the hits of the shots. A
 //! doom that a fighter takes says so to the player for 160 steps, a hit that wounds the fighter
 //! of the player shows the red veil, and the death of that fighter keeps the name of its killer.
 //! No code here waits for a message, reads a clock or starts a thread: the frames give the time,
@@ -12,6 +15,7 @@
 
 #[cfg(test)]
 pub(crate) mod fake;
+mod forecast;
 #[cfg(target_arch = "wasm32")]
 mod page;
 #[cfg(not(target_arch = "wasm32"))]
@@ -27,8 +31,11 @@ use arena_protocol::{
   Answer, Client, Error, Hello, REPEATS, Refusal, Server, State, Steps, VERSION, Welcome,
 };
 use arena_sim::map::FIRST;
-use arena_sim::moves::{Fighter, Id, Intents, PackKind, Seeded, Start, World};
+use arena_sim::moves::{
+  Drops, Fighter, Id, Intents, Pack, PackKind, Seeded, Shot, Spawn, Start, Taking, World,
+};
 
+use forecast::Forecast;
 #[cfg(target_arch = "wasm32")]
 pub use page::Socket;
 #[cfg(not(target_arch = "wasm32"))]
@@ -138,6 +145,8 @@ struct Joined {
 struct Seen {
   /// The last state of the server, with each step of intents that it did not apply yet.
   predicted: World<Seeded>,
+  /// What the fighter of the player started in the predicted world, until the server decides it.
+  forecast: Forecast,
   timeline: Timeline,
   /// The name of each fighter of the last state.
   names: BTreeMap<Id, String>,
@@ -167,7 +176,8 @@ pub(crate) struct Session<T> {
   name: String,
 }
 
-/// What a frame draws of the world of the server.
+/// What a frame draws of the world of the server: what the fighter of the player starts from the
+/// step at which the client predicts it, and the rest from the shown step.
 pub(crate) struct Scene<'a> {
   /// The fighter of the player.
   pub(crate) me: Id,
@@ -175,10 +185,20 @@ pub(crate) struct Scene<'a> {
   /// with its life at the shown step of the server, from the first shown step that holds it, and
   /// each other between two states.
   pub(crate) fighters: BTreeMap<Id, Fighter>,
-  /// The world of the last state at the shown step, with its shots and its stuck shots.
-  pub(crate) state: &'a World<Seeded>,
-  /// The world that plays the effects and the drops of each shown step.
-  pub(crate) show: &'a World<Seeded>,
+  /// The shots in flight: each of the other fighters at the shown step, then each of the fighter of
+  /// the player as the client predicts it.
+  pub(crate) shots: Vec<&'a Shot>,
+  /// The shots stuck in a solid, in the same order.
+  pub(crate) stuck: Vec<&'a Shot>,
+  /// The packs that stand at the shown step, but each pack that a take holds.
+  pub(crate) packs: Vec<&'a Pack>,
+  /// The takes of packs that play: each that the shown steps started, then each that the client
+  /// predicts.
+  pub(crate) takes: Vec<&'a Taking>,
+  /// The effects that play, in the same order.
+  pub(crate) effects: Vec<&'a Spawn>,
+  /// The drops of the shown steps.
+  pub(crate) drops: &'a Drops,
   /// The name of each fighter of the last state.
   pub(crate) names: &'a BTreeMap<Id, String>,
   /// The messages of the game that show, the oldest first.
@@ -274,18 +294,7 @@ impl<T: Transport> Session<T> {
   /// What a frame draws, from the first state that the client got.
   pub(crate) fn scene(&self) -> Option<Scene<'_>> {
     let Link::Joined(joined) = &self.link else { return None };
-    let seen = joined.seen.as_ref()?;
-    let mut fighters = seen.timeline.fighters(joined.me);
-    let shown = seen.timeline.state().fighters().get(&joined.me);
-    let mine = seen.predicted.fighters().get(&joined.me).zip(shown).map(|(mine, shown)| {
-      let mut mine = mine.clone();
-      (mine.life, mine.down_time) = (shown.life, shown.down_time);
-      (joined.me, mine)
-    });
-    fighters.extend(mine);
-    let (state, show, names) = (seen.timeline.state(), seen.timeline.show(), &seen.names);
-    let (said, veil, death) = (&seen.said, seen.veil.opacity(), seen.death.as_ref());
-    Some(Scene { me: joined.me, fighters, state, show, names, said, veil, death })
+    Some(joined.seen.as_ref()?.scene(joined.me))
   }
 
   fn read(&mut self, bytes: &[u8]) {
@@ -337,10 +346,12 @@ impl Joined {
     }
     if let Some(seen) = &mut self.seen {
       seen.predicted.intend(self.me, intents);
-      seen.predicted.frame();
+      let foreseen = seen.predicted.frame();
       let me = Some(self.me);
       let wounded = |start: &Start| matches!(start, Start::Effect(cue) if cue.wounded == me);
-      let mut shown = seen.timeline.advance();
+      let mut shown = seen.timeline.advance(&mut seen.forecast);
+      let (step, at) = (seen.predicted.state().step(), seen.timeline.state().state().step());
+      seen.forecast.step(self.me, step, &foreseen, at);
       // A step of the client that shows no step of the server still ages the messages and the
       // veil by a step, and one that catches up after a gap ages them by each step that it shows,
       // so the time that the window did not show plays no old message and no old veil.
@@ -374,12 +385,43 @@ impl Joined {
       seen.timeline.take(shared);
     } else {
       let (timeline, said, veil) = (Timeline::new(shared), VecDeque::new(), Veil::default());
-      self.seen = Some(Seen { predicted, timeline, names, said, veil, death: None });
+      let forecast = Forecast::default();
+      self.seen = Some(Seen { predicted, forecast, timeline, names, said, veil, death: None });
     }
   }
 }
 
 impl Seen {
+  /// What a frame draws, for the fighter of the player `me`.
+  fn scene(&self, me: Id) -> Scene<'_> {
+    let Self { predicted, timeline, forecast, .. } = self;
+    let (state, show) = (timeline.state(), timeline.show());
+    let mut fighters = timeline.fighters(me);
+    let shown = state.fighters().get(&me);
+    let mine = predicted.fighters().get(&me).zip(shown).map(|(mine, shown)| {
+      let mut mine = mine.clone();
+      (mine.life, mine.down_time) = (shown.life, shown.down_time);
+      (me, mine)
+    });
+    fighters.extend(mine);
+    let taking = |id: u32| show.takes().iter().any(|taking| taking.pack.id == id);
+    let standing = state.packs().iter().filter(|pack| !taking(pack.id) && !forecast.took(pack.id));
+    Scene {
+      me,
+      fighters,
+      shots: owned(me, predicted.shots(), state.shots()),
+      stuck: owned(me, predicted.stuck(), state.stuck()),
+      packs: standing.collect(),
+      takes: show.takes().iter().chain(forecast.takes()).collect(),
+      effects: show.effects().iter().chain(forecast.effects()).collect(),
+      drops: show.drops(),
+      names: &self.names,
+      said: &self.said,
+      veil: self.veil.opacity(),
+      death: self.death.as_ref(),
+    }
+  }
+
   /// Holds the death of the fighter `me` while the shown step holds it down, with its killer and
   /// the name of the killer at the first shown step of the death.
   fn mourn(&mut self, me: Id) {
@@ -412,4 +454,11 @@ impl Seen {
     }
     self.said.retain(|said| said.left > 0);
   }
+}
+
+/// The shots of `shown` that the fighter `me` did not throw, then the shots of `predicted` that it
+/// threw.
+fn owned<'a>(me: Id, predicted: &'a [Shot], shown: &'a [Shot]) -> Vec<&'a Shot> {
+  let theirs = shown.iter().filter(|shot| shot.by != me);
+  theirs.chain(predicted.iter().filter(|shot| shot.by == me)).collect()
 }

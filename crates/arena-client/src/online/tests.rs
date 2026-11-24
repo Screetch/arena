@@ -1,5 +1,6 @@
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Range;
 use std::rc::Rc;
 
 use arena_protocol::{
@@ -8,7 +9,8 @@ use arena_protocol::{
 use arena_sim::clip::Effect;
 use arena_sim::map::FIRST;
 use arena_sim::moves::{
-  Cue, Fighter, Id, Impact, Intents, Key, Pack, PackKind, START, Seeded, Start, Take, World,
+  Cue, Fighter, Id, Impact, Intents, Key, Pack, PackKind, Placing, START, Seeded, Shot, Spawn,
+  Start, Take, Taking, World,
 };
 
 use super::fake::{End, Faults, Net, Script};
@@ -62,16 +64,16 @@ fn holding(key: Key) -> Intents {
   intents
 }
 
-/// The intents of the step `step` of a fighter that runs, jumps, warps, shoots and takes each
-/// weapon.
-fn brawl(step: u32) -> Intents {
+/// The intents of the step `step` of a fighter of `role` that runs, jumps, plays its special,
+/// shoots and takes each weapon.
+fn brawl(step: u32, role: u8) -> Intents {
   let mut keys = [false; 5];
   keys[Key::Right as usize] = step % 60 < 25;
   keys[Key::Left as usize] = step % 60 >= 40;
   keys[Key::Up as usize] = step % 40 == 10;
   keys[Key::Special as usize] = step % 50 == 12;
   let slot = u8::try_from(step / 70 % 3 + 1).expect("a slot is under 4");
-  Intents { keys, aim: [600.0, 1500.0], button: step % 20 < 3, slot, role: 1 }
+  Intents { keys, aim: [600.0, 1500.0], button: step % 20 < 3, slot, role }
 }
 
 /// Plays one step of the client with `intents`, then one step of the server.
@@ -83,6 +85,15 @@ fn play(session: &mut Session<End>, net: &Rc<RefCell<Net>>, intents: Intents) {
 
 fn server(net: &Rc<RefCell<Net>>, id: Id) -> Fighter {
   net.borrow_mut().world().fighters()[&id].clone()
+}
+
+/// The world of the last state at the shown step of `session`.
+fn state_of<T>(session: &Session<T>) -> &World<Seeded> {
+  let joined = match &session.link {
+    super::Link::Joined(joined) => Some(joined),
+    _ => None,
+  };
+  joined.and_then(|joined| joined.seen.as_ref()).expect("the client got a state").timeline.state()
 }
 
 /// A session on `net` that joined.
@@ -213,7 +224,7 @@ fn with_no_delay_and_no_loss_the_predicted_fighter_equals_the_fighter_of_the_ser
   let mut session = connected(&net);
   let mut compared = 0;
   for step in 0..300 {
-    play(&mut session, &net, brawl(step));
+    play(&mut session, &net, brawl(step, 1));
     if let Some(mine) = session.me() {
       assert_eq!(mine, &server(&net, ME), "step {step}");
       compared += 1;
@@ -256,40 +267,55 @@ fn after_the_server_disagrees_the_client_comes_back_to_the_state_of_the_server()
   assert!(mine.x < predicted - 100.0);
 }
 
+/// Each other fighter shows between the two states about the shown step, with its figure from
+/// the state before it, but a warp, which shows at once at the step at which its trail starts,
+/// never as a slide.
 #[test]
 #[expect(clippy::float_cmp, reason = "a fighter shows at a place of a state or at an exact half")]
-fn the_other_fighters_move_between_two_states_about_100_ms_in_the_past() {
+fn the_other_fighters_move_between_two_states_about_100_ms_in_the_past_and_jump_when_they_warp() {
   const OTHER: Id = Id(9);
   let net = Net::new(Faults::default());
   assert!(net.borrow_mut().world().add(OTHER, 2));
   let mut session = connected(&net);
-  let (mut places, mut halves, mut whole) = (Vec::new(), 0, 0);
+  let (mut fighters, mut halves, mut whole, mut jumps) = (Vec::new(), 0, 0, 0);
+  let mut last: Option<(f64, usize)> = None;
   for step in 0..200 {
-    assert!(net.borrow_mut().world().intend(OTHER, brawl(step)));
+    assert!(net.borrow_mut().world().intend(OTHER, brawl(step, 1)));
     play(&mut session, &net, idle());
-    places.push(server(&net, OTHER).x);
+    fighters.push(server(&net, OTHER));
     let Some(scene) = session.scene() else { continue };
     let ids: Vec<Id> = scene.fighters.keys().copied().collect();
     assert_eq!(ids, [ME, OTHER]);
-    let at = usize::try_from(scene.state.state().step()).expect("a small step");
-    assert!(step < 20 || at + 4 <= places.len(), "the shown step stays 100 ms behind the server");
-    let (shown, from) = (&scene.fighters[&OTHER], places[at - 1]);
-    assert_eq!(shown.figure(), scene.state.fighters()[&OTHER].figure());
-    if shown.x == from {
+    let at = usize::try_from(state_of(&session).state().step()).expect("a small step");
+    assert!(step < 20 || at + 4 <= fighters.len(), "the shown step stays 100 ms behind the server");
+    let (shown, from, to) = (&scene.fighters[&OTHER], &fighters[at - 1], fighters.get(at + 1));
+    let trails = scene.effects.iter().filter(|spawn| spawn.by == OTHER);
+    let trails = trails.filter(|spawn| spawn.effect == Effect::WarpTrail).count();
+    if let Some((x, before)) = last {
+      let jumped = (shown.x - x).abs() > 100.0;
+      assert!(!jumped || trails > before, "step {step}: a warp jumps at the step of its trail");
+      jumps += usize::from(jumped);
+    }
+    last = Some((shown.x, trails));
+    if Some(shown) == to && shown != from {
+      continue;
+    }
+    assert_eq!(shown.figure(), from.figure(), "step {step}");
+    if shown.x == from.x {
       whole += 1;
     } else {
-      let to = places[at + 1];
-      assert_eq!(shown.x, from + (to - from) * 0.5, "step {step}");
+      let to = to.expect("a fighter between two states");
+      assert_eq!(shown.x, from.x + (to.x - from.x) * 0.5, "step {step}");
       halves += 1;
     }
   }
-  assert!(halves > 50 && whole > 50, "{halves} {whole}");
+  assert!(halves > 50 && whole > 50 && jumps > 0, "{halves} {whole} {jumps}");
   for _ in 0..30 {
     net.borrow_mut().step();
   }
   let last = net.borrow_mut().world().state().step();
   play(&mut session, &net, idle());
-  let shown = session.scene().expect("the scene").state.state().step();
+  let shown = state_of(&session).state().step();
   assert_eq!(shown, last - 4, "a client far behind catches up at once");
 }
 
@@ -456,9 +482,9 @@ fn a_stunned_fighter_shows_the_same_side_label_and_arm_on_each_client() {
     }
     let Some(scene) = other.scene() else { continue };
     let Some(shown) = scene.fighters.get(&ME) else { continue };
-    let at = usize::try_from(scene.state.state().step()).expect("a small step");
+    let at = usize::try_from(state_of(&other).state().step()).expect("a small step");
     assert_eq!(Some(pose(shown)), poses[at - 1], "step {step}: the other client at the step {at}");
-    if scene.state.fighters()[&ME].stunned != 0 {
+    if state_of(&other).fighters()[&ME].stunned != 0 {
       seen.insert(at);
     }
   }
@@ -509,12 +535,252 @@ fn a_step_after_a_long_gap_shows_the_last_state_with_no_old_message_veil_or_effe
   let scene = session.scene().expect("the scene");
   let said: Vec<(String, u32)> =
     scene.said.iter().map(|said| (said.text.clone(), said.left)).collect();
-  assert_eq!(scene.state.state().step(), 397);
+  assert_eq!(state_of(&session).state().step(), 397);
   assert_eq!(said, [("Other may R.I.P".to_owned(), 62)]);
   assert_eq!(scene.veil, 51.0 / 256.0);
-  assert!(
-    scene.show.effects().iter().all(|spawn| spawn.clip.x > 600.0),
-    "{:?}",
-    scene.show.effects()
-  );
+  assert!(scene.effects.iter().all(|spawn| spawn.clip.x > 600.0), "{:?}", scene.effects);
+}
+
+/// What the client shows of its fighter and of what it starts: the fighter as the client predicts
+/// it, its shots in flight, its stuck shots, the effects that play and the takes of packs.
+#[derive(Debug, PartialEq)]
+struct Mine {
+  fighter: Fighter,
+  shots: Vec<Shot>,
+  stuck: Vec<Shot>,
+  effects: Vec<Spawn>,
+  takes: Vec<Taking>,
+}
+
+/// What `session` shows of its fighter [`ME`], once it got a state.
+fn mine(session: &Session<End>) -> Option<Mine> {
+  let (fighter, scene) = (session.me()?.clone(), session.scene()?);
+  let thrown =
+    |shots: &[&Shot]| shots.iter().filter(|shot| shot.by == ME).map(|&shot| shot.clone()).collect();
+  Some(Mine {
+    fighter,
+    shots: thrown(&scene.shots),
+    stuck: thrown(&scene.stuck),
+    effects: scene.effects.iter().map(|&spawn| spawn.clone()).collect(),
+    takes: scene.takes.iter().map(|&taking| taking.clone()).collect(),
+  })
+}
+
+/// The world with no fighter that plays `start` alone, from its first step.
+fn playing(start: &Start) -> World<Seeded> {
+  let mut world = World::new(FIRST, Seeded::new(0));
+  world.start(start);
+  world
+}
+
+/// Says whether two effects of `shown` stand at the same point with the same turn: one effect that
+/// shows twice.
+fn twice(shown: &Mine) -> bool {
+  let key = |spawn: &Spawn| {
+    (spawn.effect, [spawn.clip.x, spawn.clip.y, spawn.clip.rotation].map(f64::to_bits))
+  };
+  let keys: Vec<_> = shown.effects.iter().map(key).collect();
+  keys.iter().enumerate().any(|(at, one)| keys[..at].contains(one))
+}
+
+/// The steps after the first step of the server that applied intents of the player, or after a
+/// later step that applied none, in which the client can still predict from a state before it, and
+/// the server applies each later step of intents a step after the client predicts it.
+const LATE: u64 = 20;
+
+/// Plays 800 steps of a player of `role` on a server with a delay of 100 ms, a spread and losses,
+/// as [`what_the_fighter_of_the_player_starts_shows_at_the_step_of_its_key_and_once`] says. Gives
+/// the server, and what the client showed at each of its steps from the sequence 1, after none at
+/// the sequence 0.
+fn raid(role: u8) -> (Rc<RefCell<Net>>, Vec<Option<Mine>>) {
+  let net = Net::new(Faults { delay: 4, spread: 2, loss: 0.1 });
+  net.borrow_mut().world().place(Placing::Air(PackKind::Heal));
+  let mut session = connected(&net);
+  let (mut shown, mut stopped) = (vec![None], None);
+  for step in 0..800 {
+    if session.me().is_some_and(|me| me.x >= 1830.0) {
+      stopped.get_or_insert(step);
+    }
+    let mut intents = brawl(step, role);
+    intents.keys[Key::Right as usize] = stopped.is_none();
+    intents.keys[Key::Left as usize] = false;
+    let free = stopped.is_none_or(|at| step > at + 120);
+    intents.keys[Key::Special as usize] = free && step % 30 == 5;
+    intents.button &= free;
+    if let Some(me) = session.me() {
+      intents.aim = [me.x + 400.0, me.y - 100.0];
+    }
+    let jump = stopped.map_or(step % 40 == 10, |at| step > at + 15 && step % 60 < 3);
+    intents.keys[Key::Up as usize] = jump;
+    play(&mut session, &net, intents);
+    if session.connected() {
+      shown.push(mine(&session));
+    }
+  }
+  (net, shown)
+}
+
+/// Says whether the client predicts `start` of its fighter [`ME`]: each effect but a hit, and each
+/// take.
+fn foreseen(start: &Start) -> bool {
+  match start {
+    Start::Effect(cue) => cue.by == ME && !cue.hit(),
+    Start::Take(take) => take.by == ME,
+    Start::Burst { .. } => false,
+  }
+}
+
+/// For each role, on a server with a delay of 100 ms, a spread and losses, the player runs to the
+/// right under the heal of the air at x 1894, aims ahead, jumps, plays the special of the role and
+/// shoots with each weapon, then stops and jumps into the heal, and plays his special and shoots
+/// again. Each step of the server that applied the step of intents `n` of the player made what the
+/// client showed at its step `n`, when it played the key: the same fighter, the same shots and the
+/// same stuck shots, and each effect and each take of a pack that the fighter started there, at its
+/// first frame. A step of the server that applies no intents of the player, as a loss makes, puts
+/// the server a step behind the client for [`LATE`] steps. No effect shows twice.
+#[test]
+fn what_the_fighter_of_the_player_starts_shows_at_the_step_of_its_key_and_once() {
+  for role in 1..=3 {
+    let (net, shown) = raid(role);
+    let (mut steps, mut shots, mut effects, mut takes, mut skipped) = (0, 0, 0, 0, None);
+    for played in &net.borrow().played {
+      let step = played.state.step();
+      let Some(&sequence) = played.applied.get(&ME) else {
+        skipped = skipped.map(|_| step);
+        continue;
+      };
+      skipped = skipped.or(Some(step));
+      let at = usize::try_from(sequence).expect("a small sequence");
+      let Some(shown) = &shown[at] else { continue };
+      if skipped.is_some_and(|skipped| step < skipped + LATE) {
+        continue;
+      }
+      let world = World::from_state(FIRST, played.state.clone());
+      let thrown =
+        |shots: &[Shot]| shots.iter().filter(|shot| shot.by == ME).cloned().collect::<Vec<_>>();
+      assert_eq!(&shown.fighter, &world.fighters()[&ME], "role {role}, step {step}");
+      assert_eq!(
+        (&shown.shots, &shown.stuck),
+        (&thrown(world.shots()), &thrown(world.stuck())),
+        "role {role}, step {step}"
+      );
+      for start in played.started.iter().filter(|start| foreseen(start)) {
+        let world = playing(start);
+        let found = world.effects().iter().all(|spawn| shown.effects.contains(spawn))
+          && world.takes().iter().all(|taking| shown.takes.contains(taking));
+        assert!(found, "role {role}, step {step}: {start:?}");
+        effects += world.effects().len();
+        takes += world.takes().len();
+      }
+      shots += usize::from(!shown.shots.is_empty());
+      steps += 1;
+    }
+    assert!(shown.iter().flatten().all(|shown| !twice(shown)), "role {role}");
+    let counts = (steps, shots > 0, effects > 0, takes > 0);
+    assert!(counts.0 > 700 && counts.1 && counts.2 && counts.3, "role {role}: {counts:?}");
+  }
+}
+
+/// The intents of the step `step` of a fighter that runs to the right and jumps onto the platform
+/// of the heal of the spot at x 700, with no key to the right in the steps of `pause`, from 0. It
+/// takes the heal at its 48th step with no pause, at its 51st with a pause from 36 to 42, and never
+/// with a pause from 36 on.
+fn route(step: u32, pause: Range<u32>) -> Intents {
+  let mut intents = idle();
+  intents.keys[Key::Right as usize] = step < 56 && !pause.contains(&step);
+  intents.keys[Key::Up as usize] = (27..37).contains(&step);
+  intents
+}
+
+/// The sequence of the last step of intents of `session`.
+fn sequence(session: &Session<End>) -> u32 {
+  match &session.link {
+    super::Link::Joined(joined) => joined.sequence,
+    _ => 0,
+  }
+}
+
+/// The player runs to the heal of the spot at x 700 and takes it at his 48th step, with a delay of
+/// 200 ms. Another fighter runs five steps ahead of him on the server, stops, and runs again at
+/// its step 42, which the client does not know yet when it predicts the take of the player: the
+/// other takes the heal first. The client shows the take of the player from the step of his key,
+/// then, at the shown step of the take of the other, the take of the other from its first frame,
+/// one take at a time, and the heal never stands again.
+#[test]
+fn a_pack_that_another_fighter_takes_first_plays_the_take_of_that_fighter() {
+  const OTHER: Id = Id(9);
+  let net = Net::new(Faults { delay: 8, spread: 0, loss: 0.0 });
+  net.borrow_mut().world().place(Placing::Spots);
+  assert!(net.borrow_mut().world().add(OTHER, 1));
+  let mut session = seen(&net, 20);
+  let first = sequence(&session) + 1;
+  let mut frames = Vec::new();
+  for step in 0..120 {
+    let played = net.borrow().played.last().and_then(|played| played.applied.get(&ME)).copied();
+    let ahead = (played.unwrap_or(0) + 1 + 5).checked_sub(first);
+    let theirs = ahead.map_or_else(idle, |ahead| route(ahead, 36..42));
+    assert!(net.borrow_mut().world().intend(OTHER, theirs));
+    play(&mut session, &net, route(step, 0..0));
+    let scene = session.scene().expect("the scene");
+    let stands = scene.packs.iter().any(|pack| pack.id == 0);
+    let takes = scene.takes.iter().filter(|taking| taking.pack.id == 0);
+    frames.push((stands, takes.map(|taking| taking.clip.frame()).collect::<Vec<u16>>()));
+  }
+  let net = net.borrow();
+  let started = net.played.iter().flat_map(|played| &played.started);
+  let takers: Vec<Id> = started
+    .filter_map(|start| match start {
+      Start::Take(take) if take.pack.id == 0 => Some(take.by),
+      _ => None,
+    })
+    .collect();
+  assert_eq!(takers, [OTHER]);
+  let shown = frames.iter().position(|(_, takes)| !takes.is_empty()).expect("a take shows");
+  assert_eq!(shown, 47, "the take of the player shows at the 48th step of his route");
+  assert!(frames[shown - 5..shown].iter().all(|(stands, _)| *stands));
+  assert!(frames[shown..].iter().all(|(stands, takes)| !stands && takes.len() <= 1));
+  let playing: Vec<u16> =
+    frames[shown..].iter().filter_map(|(_, takes)| takes.first().copied()).collect();
+  let starts = playing.iter().filter(|&&frame| frame == 2).count();
+  assert_eq!((playing[0], starts), (2, 2), "{playing:?}");
+}
+
+/// The steps from the step at which the player presses his special until the effects of his
+/// fighter end on the client, and until the world of the shown steps first plays one of them, as
+/// the client drew them before it predicted them.
+fn warp(session: &mut Session<End>, net: &Rc<RefCell<Net>>) -> (u32, Option<u32>) {
+  play(session, net, holding(Key::Special));
+  let (mut lasted, mut shown) = (0, None);
+  for step in 0..60 {
+    let show = match &session.link {
+      super::Link::Joined(joined) => joined.seen.as_ref().map(|seen| seen.timeline.show()),
+      _ => None,
+    };
+    let theirs = show.expect("the client got a state").effects().iter().any(|spawn| spawn.by == ME);
+    if theirs {
+      shown.get_or_insert(step);
+    }
+    if mine(session).is_some_and(|mine| !mine.effects.is_empty()) {
+      lasted = step + 1;
+    }
+    play(session, net, idle());
+  }
+  (lasted, shown)
+}
+
+/// With a delay of 100 ms, the trail and the thrusts of a warp of the player show at the step of
+/// his key and play whole, from the predicted world, and the world of the shown steps, from which
+/// the client drew them before it predicted them, never plays them: it started them 12 steps,
+/// 300 ms, after the step of the key. A server that applies no intents of the player makes no warp
+/// of his: the client ends the trail at once when the shown step passes the step of the warp,
+/// before the end of its clip.
+#[test]
+fn a_warp_of_the_player_shows_at_the_step_of_its_key_and_ends_when_the_server_did_not_make_it() {
+  let net = Net::new(Faults { delay: 4, spread: 0, loss: 0.0 });
+  let mut session = seen(&net, 40);
+  assert_eq!(warp(&mut session, &net), (11, None));
+  let net = Net::new(Faults::default());
+  let mut session = seen(&net, 40);
+  net.borrow_mut().deaf = true;
+  assert_eq!(warp(&mut session, &net), (5, None));
 }
