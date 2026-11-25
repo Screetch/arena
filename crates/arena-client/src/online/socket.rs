@@ -489,6 +489,20 @@ mod tests {
     session.scene().map_or(0.0, |scene| scene.veil)
   }
 
+  /// The life of each fighter but the fighter of `session` in the world that it predicts, from its
+  /// first state.
+  fn lives(session: &Session<Socket>) -> Vec<u32> {
+    let joined = match &session.link {
+      Link::Joined(joined) => Some(joined),
+      _ => None,
+    };
+    let seen = joined.and_then(|joined| joined.seen.as_ref().map(|seen| (joined.me, seen)));
+    seen.map_or_else(Vec::new, |(me, seen)| {
+      let others = seen.predicted.fighters().iter().filter(|&(&id, _)| id != me);
+      others.map(|(_, fighter)| fighter.life).collect()
+    })
+  }
+
   /// Says whether `session` shows the counter of the hits of the shots of its fighter.
   fn struck(session: &Session<Socket>) -> bool {
     session.scene().is_some_and(|scene| scene.hit.is_some())
@@ -496,7 +510,9 @@ mod tests {
 
   /// One player fires lightnings at the other, who stands still, until the veil of the target
   /// shows, then stops for 40 steps: the veil of the target starts at its first frame, and the
-  /// shooter sees no veil. The shooter sees "HIT!" in that time, and the target never does. Each
+  /// shooter sees no veil. The shooter sees "HIT!" from its first frame at each step at which the
+  /// world that his client predicts strikes the target, and at no other, and the target never sees
+  /// it. Each
   /// session sends a step of intents while fewer than 3 wait for the server, as the frames of a
   /// window do.
   #[test]
@@ -510,23 +526,32 @@ mod tests {
     let mut sessions = [Session::new(Socket::new(&url)), Session::new(Socket::new(&url))];
     sessions[0].join("Shooter");
     sessions[1].join("Target");
-    heeded(&mut sessions, |sessions| sessions.iter().all(|session| names(session).len() == 2));
+    heeded(&mut sessions, |sessions| sessions.iter().all(|session| lives(session).len() == 1));
     let aim = [START[0] + 100.0, START[1] - 60.0];
     let firing = Intents { keys: [false; 5], aim, button: true, slot: 2, role: 3 };
     let still = Intents { button: false, slot: 1, role: 1, ..firing };
     let end = Instant::now() + LIMIT;
-    let (mut first, mut after, mut hit) = (None, 0, false);
+    let (mut first, mut after, mut plays) = (None, 0, 0);
     while after < 40 {
       assert!(Instant::now() < end, "the hit comes in time");
       for session in &mut sessions {
         session.hear(1);
       }
       if ready(&sessions[0]) {
+        let before = lives(&sessions[0]);
         sessions[0].step(if first.is_none() {
           firing
         } else {
           Intents { button: false, ..firing }
         });
+        let fell = lives(&sessions[0]).iter().zip(&before).any(|(after, before)| after < before);
+        let played =
+          sessions[0].scene().and_then(|scene| scene.hit).is_some_and(|hit| hit.frame() == 2);
+        assert_eq!(
+          played, fell,
+          "the shooter sees HIT! at the step at which his prediction strikes"
+        );
+        plays += u32::from(played);
         after += u32::from(first.is_some());
       }
       if ready(&sessions[1]) {
@@ -535,9 +560,9 @@ mod tests {
       }
       assert_eq!(veil(&sessions[0]), 0.0, "the shooter sees no veil");
       assert!(!struck(&sessions[1]), "the target sees no hit");
-      hit |= struck(&sessions[0]);
       thread::sleep(Duration::from_millis(5));
     }
-    assert_eq!((first, hit), (Some(230.0 / 256.0), true));
+    assert!(plays > 0, "the shooter sees HIT!");
+    assert_eq!(first, Some(230.0 / 256.0));
   }
 }
