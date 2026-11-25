@@ -448,26 +448,27 @@ fn only_a_hit_that_wounds_the_fighter_of_the_player_shows_his_veil() {
   assert_eq!(veil, [&[0.0], &fade[..3], &fade[..], &[0.0, 0.0]].concat());
 }
 
-/// The shown step 2 plays a hit of the other fighter that wounds the fighter of the player, the
-/// shown step 3 a hit of the fighter of the player that wounds the other, and the shown step 6 a
-/// parry of a shot of the fighter of the player: the counter plays from its first frame at the
-/// step 3, again at the step 6, and hides at the 30th step from there.
+/// A state comes with what the steps 2 to 9 of the server started, which the client did not
+/// predict. A hit of a shot of the other fighter that wounds the fighter of the player plays no
+/// counter. A parry of a shot of the fighter of the player at the step 6 plays it from its first
+/// frame at the step of the client at which the state comes, while the shown step is 2, and once:
+/// the shown step 6 does not play it again, and it hides at its 30th step.
 #[test]
-fn only_a_hit_of_a_shot_of_the_fighter_of_the_player_shows_the_counter() {
-  let mut starts = vec![Vec::new(); 8];
-  starts[0] = vec![hit(Id(5), Some(Id(4)))];
-  starts[1] = vec![hit(Id(4), Some(Id(5)))];
-  starts[4] = vec![hit(Id(4), None)];
-  let mut session = started(starts, &[4, 5]);
-  let frames: Vec<Option<u16>> = (0..38)
-    .map(|_| {
-      session.step(idle());
-      session.scene().expect("the scene").hit.map(Clip::frame)
-    })
-    .collect();
+fn a_hit_of_the_server_that_the_client_did_not_predict_shows_the_counter_when_its_state_comes() {
   let played = |range: Range<u16>| range.map(Some).collect::<Vec<_>>();
-  let wanted = [vec![None], played(2..5), played(2..26), vec![Some(25); 5], vec![None; 5]];
-  assert_eq!(frames, wanted.concat());
+  let once = [played(2..26), vec![Some(25); 5], vec![None; 9]].concat();
+  for (start, wanted) in [(hit(Id(5), Some(Id(4))), vec![None; 38]), (hit(Id(4), None), once)] {
+    let mut starts = vec![Vec::new(); 8];
+    starts[4] = vec![start];
+    let mut session = started(starts, &[4, 5]);
+    let frames: Vec<Option<u16>> = (0..38)
+      .map(|_| {
+        session.step(idle());
+        session.scene().expect("the scene").hit.map(Clip::frame)
+      })
+      .collect();
+    assert_eq!(frames, wanted, "{start:?}");
+  }
 }
 
 /// The body side, the label of the body and the turn of the arm of a fighter.
@@ -558,10 +559,9 @@ fn a_stunned_fighter_shows_the_same_side_label_and_arm_on_each_client() {
 /// A window that did not show for 400 steps hears each state of that time at once: its first step
 /// then shows the step 4 behind the last state, as a client that showed each step would: the
 /// line of the doom of the step 100 and of the kill of the step 300 in the log, the message of
-/// that kill at the age of 98 steps, the veil of the hit of the step 390 at its eighth frame, and
-/// no effect of the hit of the step 100.
+/// that kill at the age of 98 steps, the veil of the hit of the step 390 at its eighth frame, no
+/// counter of the hit of the player at that step, and no effect of the hit of the step 100.
 #[test]
-#[expect(clippy::float_cmp, reason = "an opacity of the veil is a whole number of 256ths")]
 fn a_step_after_a_long_gap_shows_the_last_state_with_no_old_veil_or_effect() {
   let mut session = welcomed();
   let mut world = World::new(FIRST, Seeded::new(1));
@@ -574,7 +574,7 @@ fn a_step_after_a_long_gap_shows_the_last_state_with_no_old_veil_or_effect() {
   let mut starts: BTreeMap<u64, Vec<Start>> = BTreeMap::from([
     (100, vec![doom(1, Id(5)), Start::Line(Line::Doomed(Id(5))), old]),
     (300, vec![Start::Line(Line::Killed { by: Id(4), of: Id(5) })]),
-    (390, vec![hit(Id(5), Some(Id(4)))]),
+    (390, vec![hit(Id(5), Some(Id(4))), hit(Id(4), Some(Id(5)))]),
   ]);
   let mut gap = Vec::new();
   for step in 1..=401 {
@@ -596,7 +596,7 @@ fn a_step_after_a_long_gap_shows_the_last_state_with_no_old_veil_or_effect() {
   assert_eq!(logs(&session), (lines, Some(("Other".to_owned(), 98))));
   let scene = session.scene().expect("the scene");
   assert_eq!(state_of(&session).state().step(), 397);
-  assert_eq!(scene.veil, 51.0 / 256.0);
+  assert_eq!((scene.veil, scene.hit), (51.0 / 256.0, None));
   assert!(scene.effects.iter().all(|spawn| spawn.clip.x > 600.0), "{:?}", scene.effects);
 }
 
@@ -842,4 +842,107 @@ fn a_warp_of_the_player_shows_at_the_step_of_its_key_and_ends_when_the_server_di
   let mut session = seen(&net, 40);
   net.borrow_mut().deaf = true;
   assert_eq!(warp(&mut session, &net), (5, None));
+}
+
+/// The world that `session` predicts.
+fn predicted(session: &Session<End>) -> &World<Seeded> {
+  let joined = match &session.link {
+    super::Link::Joined(joined) => Some(joined),
+    _ => None,
+  };
+  &joined.and_then(|joined| joined.seen.as_ref()).expect("the client got a state").predicted
+}
+
+/// The fighter that the lightning of [`ME`] strikes.
+const TARGET: Id = Id(9);
+
+/// What goes wrong while the player fires his lightning.
+#[derive(Clone, Copy, PartialEq)]
+enum Mishap {
+  None,
+  /// The target leaves the server at the step of the client at which he fires.
+  Leaves,
+}
+
+/// Plays 60 steps of the client on `net`, whose player of the role 3 stands beside [`TARGET`] and
+/// fires his lightning at it in the steps 10 to 12, as `mishap` says. Gives, for each step, the
+/// frame of the counter and, when the predicted world struck another fighter at that step, its
+/// step.
+fn strike(
+  session: &mut Session<End>,
+  net: &Rc<RefCell<Net>>,
+  mishap: Mishap,
+) -> Vec<(Option<u16>, Option<u64>)> {
+  let lives = |session: &Session<End>| -> Vec<u32> {
+    let fighters = predicted(session).fighters().iter();
+    fighters.filter(|&(&id, _)| id != ME).map(|(_, fighter)| fighter.life).collect()
+  };
+  let aim = [START[0] + 100.0, START[1] - 60.0];
+  let mut shown = Vec::new();
+  for step in 0..60 {
+    let button = (10..13).contains(&step);
+    if mishap == Mishap::Leaves && step == 10 {
+      net.borrow_mut().leave(TARGET);
+    }
+    session.hear(1);
+    let before = lives(session);
+    session.step(Intents { keys: [false; 5], aim, button, slot: 2, role: 3 });
+    let fell = lives(session).iter().zip(&before).any(|(after, before)| after < before);
+    let at = fell.then(|| predicted(session).state().step());
+    net.borrow_mut().step();
+    shown.push((session.scene().expect("the scene").hit.map(Clip::frame), at));
+  }
+  shown
+}
+
+/// The steps at which the server started a hit of a shot of [`ME`].
+fn hits(net: &Rc<RefCell<Net>>) -> Vec<u64> {
+  let net = net.borrow();
+  let mine = |played: &&super::fake::Played| {
+    played
+      .started
+      .iter()
+      .any(|start| matches!(start, Start::Effect(cue) if cue.hit() && cue.by == ME))
+  };
+  net.played.iter().filter(mine).map(|played| played.state.step()).collect()
+}
+
+/// With a delay of 100 ms, the player fires his lightning at another fighter. "HIT!" plays from its
+/// first frame at the step of the client at which the predicted world strikes, with no delay, and
+/// once: the new states that the client hears before the shown step reaches the hit make it
+/// predict again and play no hit twice, the server makes the hit at the same step, and the shown
+/// step that reaches it plays it no more. The counter hides at its 30th step.
+#[test]
+fn a_predicted_hit_shows_the_counter_at_its_step_and_once() {
+  let net = Net::new(Faults { delay: 4, spread: 0, loss: 0.0 });
+  assert!(net.borrow_mut().world().add(TARGET, 1));
+  let mut session = seen(&net, 40);
+  let shown = strike(&mut session, &net, Mishap::None);
+  let struck: Vec<(usize, u64)> =
+    shown.iter().enumerate().filter_map(|(at, (_, step))| Some((at, (*step)?))).collect();
+  let [(at, step)] = struck[..] else { panic!("one strike: {struck:?}") };
+  assert_eq!(hits(&net), [step], "the server strikes at the predicted step");
+  let frames: Vec<Option<u16>> = shown.iter().map(|(frame, _)| *frame).collect();
+  let played = (2..26).map(Some).collect::<Vec<_>>();
+  let wanted = [vec![None; at], played, vec![Some(25); 5], vec![None; 31 - at]].concat();
+  assert_eq!(frames, wanted);
+}
+
+/// With a delay of 100 ms, the other fighter leaves the server at the step at which the player
+/// fires his lightning at it, which the client does not know yet: "HIT!" plays from the step at
+/// which the predicted world strikes, and ends at once when the shown step passes that step, since
+/// the server made no hit.
+#[test]
+fn a_predicted_hit_that_the_server_did_not_make_ends_the_counter() {
+  let net = Net::new(Faults { delay: 4, spread: 0, loss: 0.0 });
+  assert!(net.borrow_mut().world().add(TARGET, 1));
+  let mut session = seen(&net, 40);
+  let shown = strike(&mut session, &net, Mishap::Leaves);
+  let strikes: Vec<(usize, u64)> =
+    shown.iter().enumerate().filter_map(|(at, (_, step))| Some((at, (*step)?))).collect();
+  let [(at, _)] = strikes[..] else { panic!("one strike: {strikes:?}") };
+  let frames: Vec<Option<u16>> = shown.iter().map(|(frame, _)| *frame).collect();
+  let played = (2..14).map(Some).collect::<Vec<_>>();
+  assert_eq!(frames, [vec![None; at], played, vec![None; 48 - at]].concat(), "{strikes:?}");
+  assert_eq!(hits(&net), []);
 }

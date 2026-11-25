@@ -3,15 +3,16 @@
 //!
 //! The server is the one authority. The client sends the intents of each step of its player, and
 //! plays them at once on a copy of the last state of the server, so the player feels no delay on
-//! his own moves, and sees at the same step what his fighter starts: its shots, its effects and
-//! the packs that it takes. The server decides each of these starts at the shown step, which ends
-//! each start that the server did not make. The client shows each other fighter between the last
-//! two states, about 100 ms in the past, and plays the effects, the drops and the takes of the
-//! packs that the server started and that the client did not predict, as the hits of the shots.
-//! Each line of the log of the fights that a shown step started enters the log of the player, a
-//! hit that wounds the fighter of the player shows the red veil, each hit of a shot of that
-//! fighter on another fighter, a parried one too, shows "HIT!" over it, and the death of that
-//! fighter keeps the name of its killer.
+//! his own moves, and sees at the same step what his fighter starts: its shots, its effects, the
+//! packs that it takes, and "HIT!" over it when one of its shots strikes another fighter, a parried
+//! shot too. The server decides each of these starts at the shown step, which ends each start that
+//! the server did not make, and a hit of a shot of that fighter that the client did not predict
+//! shows "HIT!" when its state comes. The client shows each other fighter between the last two
+//! states, about 100 ms in the past, and plays the effects, the drops and the takes of the packs
+//! that the server started and that the client did not predict, as the hits of the shots. Each
+//! line of the log of the fights that a shown step started enters the log of the player, a hit
+//! that wounds the fighter of the player shows the red veil, and the death of that fighter keeps
+//! the name of its killer.
 //! No code here waits for a message, reads a clock or starts a thread: the frames give the time,
 //! and the transport gives what came.
 
@@ -46,7 +47,6 @@ pub use socket::Socket;
 use timeline::Timeline;
 
 use crate::feed::Feed;
-use crate::hit::Counter;
 use crate::veil::Veil;
 
 /// The steps of intents that wait for the server at most: a second. Past them, the client drops the
@@ -137,7 +137,8 @@ struct Joined {
 struct Seen {
   /// The last state of the server, with each step of intents that it did not apply yet.
   predicted: World<Seeded>,
-  /// What the fighter of the player started in the predicted world, until the server decides it.
+  /// What the fighter of the player started in the predicted world, until the server decides it,
+  /// and the counter of the hits of its shots.
   forecast: Forecast,
   timeline: Timeline,
   /// The name of each fighter of each state that the client got, which stays when the fighter
@@ -147,8 +148,6 @@ struct Seen {
   feed: Feed,
   /// The veil of the hits that wounded the fighter of the player.
   veil: Veil,
-  /// The counter of the hits of the shots of the fighter of the player.
-  hit: Counter,
   /// The death of the fighter of the player, while the shown step holds it down.
   death: Option<Death>,
 }
@@ -347,26 +346,21 @@ impl Joined {
       let foreseen = seen.predicted.frame();
       let me = Some(self.me);
       let wounded = |start: &Start| matches!(start, Start::Effect(cue) if cue.wounded == me);
-      let struck =
-        |start: &Start| matches!(start, Start::Effect(cue) if cue.hit() && Some(cue.by) == me);
       let mut shown = seen.timeline.advance(&mut seen.forecast);
       let (step, at) = (seen.predicted.state().step(), seen.timeline.state().state().step());
-      seen.forecast.step(self.me, step, &foreseen, at);
       // A step of the client that shows no step of the server still ages the message of a kill,
       // the veil and the counter by a step, and one that catches up after a gap ages them by each
       // step that it shows, so the time that the window did not show plays no old message, no old
-      // veil and no old hit.
+      // veil and no old hit. A hit that the client predicts at this step plays after the gap.
       if shown.is_empty() {
         shown.push(Vec::new());
       }
       for started in &shown {
         seen.log(self.me, started);
         seen.veil.step(started.iter().any(wounded));
-        if started.iter().any(struck) {
-          seen.hit.play();
-        }
-        seen.hit.step();
       }
+      seen.forecast.age(shown.len() - 1);
+      seen.forecast.step(step, &foreseen, at);
       seen.mourn(self.me);
     }
   }
@@ -381,18 +375,21 @@ impl Joined {
     }
     self.pending.retain(|&(sequence, _)| sequence > applied);
     let mut predicted = World::from_state(FIRST, shared.world.clone());
+    let mut replayed = Vec::new();
     for &(_, intents) in &self.pending {
       predicted.intend(self.me, intents);
-      predicted.frame();
+      let started = predicted.frame();
+      replayed.push((predicted.state().step(), started));
     }
     if let Some(seen) = &mut self.seen {
       seen.predicted = predicted;
       seen.names.extend(names);
+      seen.forecast.hear(shared.world.step(), &shared.starts, &replayed);
       seen.timeline.take(shared);
     } else {
       let (timeline, feed, veil) = (Timeline::new(shared), Feed::default(), Veil::default());
-      let (forecast, hit) = (Forecast::default(), Counter::default());
-      let seen = Seen { predicted, forecast, timeline, names, feed, veil, hit, death: None };
+      let forecast = Forecast::new(self.me);
+      let seen = Seen { predicted, forecast, timeline, names, feed, veil, death: None };
       self.seen = Some(seen);
     }
   }
@@ -425,7 +422,7 @@ impl Seen {
       names: &self.names,
       feed: &self.feed,
       veil: self.veil.opacity(),
-      hit: self.hit.shown(),
+      hit: forecast.hit(),
       death: self.death.as_ref(),
     }
   }

@@ -1,6 +1,7 @@
 //! The word "HIT!" over the fighter of the player, which shows each time a shot of his fighter
-//! strikes another fighter, a parried shot too, as the server decided it: a short white streak and
-//! the word with a yellow glow, which shrinks and fades in less than a second.
+//! strikes another fighter, a parried shot too, from the step at which the client predicts the hit:
+//! a short white streak and the word with a yellow glow, which shrinks and fades in less than a
+//! second.
 //!
 //! The counter is a clip of the book of the interface, of 25 frames, which stops at its last. A hit
 //! plays it from its first frame and shows it for [`SHOWN`] steps. It stands on a stage of the size
@@ -63,6 +64,12 @@ impl Counter {
       self.timer -= 1;
       self.clip.visible = self.timer > 0;
     }
+  }
+
+  /// Hides the counter at once, as when the hit that played it did not happen.
+  pub(crate) fn end(&mut self) {
+    self.timer = 0;
+    self.clip.visible = false;
   }
 
   /// The clip of the counter, while it shows.
