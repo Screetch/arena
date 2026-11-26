@@ -146,6 +146,7 @@ mod tests {
 
   use arena_protocol::{Answer, Client, Hello, Refusal, Server, VERSION, Welcome};
   use arena_server::serve;
+  use arena_sim::clip::Clip;
   use arena_sim::map::FIRST;
   use arena_sim::moves::{Id, Intents, Key, PackKind, Placing, START, World};
   use futures_util::{SinkExt, StreamExt};
@@ -155,7 +156,7 @@ mod tests {
   use tokio_tungstenite::tungstenite::{Bytes, Message};
 
   use super::Socket;
-  use crate::online::{Heard, Link, Session, Transport};
+  use crate::online::{Heard, Link, Seen, Session, Transport};
 
   /// The longest wait of a test for the network, which a loaded machine does not cross.
   const LIMIT: Duration = Duration::from_secs(60);
@@ -489,18 +490,29 @@ mod tests {
     session.scene().map_or(0.0, |scene| scene.veil)
   }
 
+  /// The fighter of `session` and what it shows, from its first state.
+  fn seen(session: &Session<Socket>) -> Option<(Id, &Seen)> {
+    let Link::Joined(joined) = &session.link else { return None };
+    Some((joined.me, joined.seen.as_ref()?))
+  }
+
   /// The life of each fighter but the fighter of `session` in the world that it predicts, from its
   /// first state.
   fn lives(session: &Session<Socket>) -> Vec<u32> {
-    let joined = match &session.link {
-      Link::Joined(joined) => Some(joined),
-      _ => None,
-    };
-    let seen = joined.and_then(|joined| joined.seen.as_ref().map(|seen| (joined.me, seen)));
-    seen.map_or_else(Vec::new, |(me, seen)| {
+    seen(session).map_or_else(Vec::new, |(me, seen)| {
       let others = seen.predicted.fighters().iter().filter(|&(&id, _)| id != me);
       others.map(|(_, fighter)| fighter.life).collect()
     })
+  }
+
+  /// The frame of the counter of the hits of the shots of the fighter of `session`, while it shows.
+  fn counter(session: &Session<Socket>) -> Option<u16> {
+    session.scene().and_then(|scene| scene.hit).map(Clip::frame)
+  }
+
+  /// The step of the last state that `session` took, from its first state.
+  fn latest(session: &Session<Socket>) -> Option<u64> {
+    seen(session).map(|(_, seen)| seen.timeline.latest())
   }
 
   /// Says whether `session` shows the counter of the hits of the shots of its fighter.
@@ -510,11 +522,12 @@ mod tests {
 
   /// One player fires lightnings at the other, who stands still, until the veil of the target
   /// shows, then stops for 40 steps: the veil of the target starts at its first frame, and the
-  /// shooter sees no veil. The shooter sees "HIT!" from its first frame at each step at which the
-  /// world that his client predicts strikes the target, and at no other, and the target never sees
-  /// it. Each
-  /// session sends a step of intents while fewer than 3 wait for the server, as the frames of a
-  /// window do.
+  /// shooter sees no veil. "HIT!" starts from its first frame for the shooter only at a step at
+  /// which the world that his client predicts strikes the target, or with a state of the server,
+  /// which brings each hit that a late step of intents kept out of the steps that the client
+  /// predicted, and the target never sees it. Each session sends a step of intents while fewer than
+  /// 3 wait for the server, as the frames of a window do, so the load of the machine decides which
+  /// steps the server plays before their intents come, and the steps of the hits.
   #[test]
   #[expect(
     clippy::disallowed_methods,
@@ -534,9 +547,18 @@ mod tests {
     let (mut first, mut after, mut plays) = (None, 0, 0);
     while after < 40 {
       assert!(Instant::now() < end, "the hit comes in time");
+      let (shown, taken) = (counter(&sessions[0]), latest(&sessions[0]));
       for session in &mut sessions {
         session.hear(1);
       }
+      let heard = counter(&sessions[0]) == Some(1);
+      let came = latest(&sessions[0]) > taken;
+      // An array of the three facts, in place of `||`, so that the coverage of each run, whose
+      // timing decides each fact, measures the same regions.
+      assert!(
+        [!heard, shown == Some(1), came].contains(&true),
+        "HIT! starts between two steps only with a state of the server"
+      );
       if ready(&sessions[0]) {
         let before = lives(&sessions[0]);
         sessions[0].step(if first.is_none() {
@@ -545,11 +567,10 @@ mod tests {
           Intents { button: false, ..firing }
         });
         let fell = lives(&sessions[0]).iter().zip(&before).any(|(after, before)| after < before);
-        let played =
-          sessions[0].scene().and_then(|scene| scene.hit).is_some_and(|hit| hit.frame() == 2);
-        assert_eq!(
-          played, fell,
-          "the shooter sees HIT! at the step at which his prediction strikes"
+        let played = counter(&sessions[0]) == Some(2);
+        assert!(
+          [!played, fell, heard].contains(&true),
+          "the shooter sees HIT! at a step only when his prediction strikes or a state brings a hit"
         );
         plays += u32::from(played);
         after += u32::from(first.is_some());
