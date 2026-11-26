@@ -22,7 +22,7 @@ fn welcome(answer: Answer) -> Heard {
 }
 
 fn joined(name: &str) -> Heard {
-  welcome(Answer::Joined { fighter: Id(1), step: 0, name: name.to_owned() })
+  welcome(Answer::Joined { player: Id(1), name: name.to_owned() })
 }
 
 fn fault<T>(stage: &Stage<T>) -> Option<Fault> {
@@ -33,7 +33,7 @@ fn fault<T>(stage: &Stage<T>) -> Option<Fault> {
 fn hellos(script: &Script) -> Vec<String> {
   let named = |sent: &Client| match sent {
     Client::Hello(Hello { name, .. }) => Some(name.clone()),
-    Client::Intents(_) => None,
+    _ => None,
   };
   script.sent.iter().filter_map(named).collect()
 }

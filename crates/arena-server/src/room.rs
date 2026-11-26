@@ -1,0 +1,165 @@
+//! A room of the server: one game of the shared simulation on the first map, with its packs, the
+//! fighter of each of its players, the queue of the intents of each player, and the states to send.
+
+use std::collections::VecDeque;
+use std::mem;
+
+use arena_protocol::{self as protocol, Mode, RoomId, STATE_EVERY, Shared, Steps};
+use arena_sim::map::FIRST;
+use arena_sim::moves::{Id, Intents, Placing, Seeded, Start, World};
+
+use crate::hall::Do;
+
+/// The seed of the chance of the world of each room.
+const SEED: u32 = 1;
+
+/// The most players of a room.
+const LIMIT: u8 = 16;
+
+/// The steps of intents of a player that wait at most. Past them the server drops the oldest, so a
+/// client never plays more than one step of intents at each step of the world.
+const WAITING: usize = 4;
+
+/// A room, whose world no other room shares.
+pub(crate) struct Room {
+  name: String,
+  mode: Mode,
+  world: World<Seeded>,
+  /// The players of the room, in the order in which they entered it: the first is its creator.
+  players: Vec<Player>,
+  /// What each step since the last state started.
+  starts: Vec<Vec<Start>>,
+}
+
+/// A player of a room, who plays the fighter of his id.
+struct Player {
+  id: Id,
+  name: String,
+  queue: Queue,
+}
+
+/// The steps of intents of a player that wait, the oldest first, with their sequences.
+#[derive(Default)]
+struct Queue {
+  /// The sequence of the last step of intents that the world applied.
+  applied: u32,
+  waiting: VecDeque<(u32, Intents)>,
+}
+
+impl Room {
+  /// The room `name` of the mode [`Mode::DeathMatch`], with no player, whose world places its
+  /// packs as `placing` says.
+  pub(crate) fn new(name: String, placing: Placing) -> Self {
+    let mut world = World::new(FIRST, Seeded::new(SEED));
+    world.place(placing);
+    Self { name, mode: Mode::DeathMatch, world, players: Vec::new(), starts: Vec::new() }
+  }
+
+  pub(crate) fn name(&self) -> &str {
+    &self.name
+  }
+
+  /// Says whether the room holds its limit of players.
+  pub(crate) fn full(&self) -> bool {
+    self.players.len() >= usize::from(LIMIT)
+  }
+
+  pub(crate) fn is_empty(&self) -> bool {
+    self.players.is_empty()
+  }
+
+  /// Adds the player `id`, whose fighter of `role` plays under `name`. The role lies in
+  /// [`ROLES`], and no fighter of the world holds the id, since the hall checks both.
+  ///
+  /// [`ROLES`]: arena_sim::moves::ROLES
+  pub(crate) fn enter(&mut self, id: Id, name: &str, role: u8) {
+    self.world.add(id, role);
+    self.players.push(Player { id, name: name.to_owned(), queue: Queue::default() });
+  }
+
+  /// Takes the player `id` and his fighter out of the room. When he is its creator, the player who
+  /// entered first after him becomes its creator.
+  pub(crate) fn leave(&mut self, id: Id) {
+    self.world.remove(id);
+    self.players.retain(|player| player.id != id);
+  }
+
+  /// Queues the steps of intents of the player `id`, who plays in the room.
+  #[expect(
+    clippy::expect_used,
+    reason = "the hall gives the intents of a player to his room alone"
+  )]
+  pub(crate) fn take(&mut self, id: Id, steps: &Steps) {
+    let player = self.players.iter_mut().find(|player| player.id == id);
+    player.expect("a player of the room").queue.take(steps);
+  }
+
+  /// Plays `steps` steps of the world, and sends its state to each player of the room after each
+  /// [`STATE_EVERY`] steps of the world.
+  pub(crate) fn tick(&mut self, steps: u32, done: &mut Vec<Do>) {
+    for _ in 0..steps {
+      self.play();
+      if self.world.state().step().is_multiple_of(u64::from(STATE_EVERY)) {
+        self.send(done);
+      }
+    }
+  }
+
+  /// The room `id`, as the lobby lists it.
+  #[expect(
+    clippy::expect_used,
+    reason = "the hall ends a room with its last player, and a room holds at most LIMIT players"
+  )]
+  pub(crate) fn listed(&self, id: RoomId) -> protocol::Room {
+    let creator = self.players.first().expect("a room holds a player");
+    protocol::Room {
+      id,
+      name: self.name.clone(),
+      creator: creator.name.clone(),
+      mode: self.mode,
+      players: u8::try_from(self.players.len()).expect("a room holds at most LIMIT players"),
+      limit: LIMIT,
+    }
+  }
+
+  /// Plays one step of the world, with the next step of intents of each player that has one.
+  fn play(&mut self) {
+    for player in &mut self.players {
+      if let Some((sequence, intents)) = player.queue.waiting.pop_front() {
+        player.queue.applied = sequence;
+        self.world.intend(player.id, intents);
+      }
+    }
+    self.starts.push(self.world.frame());
+  }
+
+  /// Encodes the shared part of the state once, and gives the state of each player.
+  fn send(&mut self, done: &mut Vec<Do>) {
+    let starts = mem::take(&mut self.starts);
+    let names = self.players.iter().map(|player| (player.id, player.name.clone())).collect();
+    let shared = Shared { world: self.world.state().clone(), starts, names };
+    let encoded = shared.encode();
+    for player in &self.players {
+      done.push(Do::Send(player.id, encoded.state(player.queue.applied)));
+    }
+  }
+}
+
+impl Queue {
+  /// Takes each step of `steps` after the last that waits or that the world applied, and drops the
+  /// oldest steps past [`WAITING`].
+  fn take(&mut self, steps: &Steps) {
+    let last = self.waiting.back().map_or(self.applied, |&(sequence, _)| sequence);
+    let fresh: Vec<(u32, Intents)> = (0..=steps.sequence)
+      .rev()
+      .zip(steps.intents.iter().rev().copied())
+      .take_while(|&(sequence, _)| sequence > last)
+      .collect();
+    self.waiting.extend(fresh.into_iter().rev());
+    let over = self.waiting.len().saturating_sub(WAITING);
+    self.waiting.drain(..over);
+  }
+}
+
+#[cfg(test)]
+mod tests;

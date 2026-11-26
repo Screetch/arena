@@ -203,11 +203,12 @@ mod tests {
     matches!(heard.last(), Some(Heard::Closed(_)))
   }
 
-  /// Opens a connection, which says hello as soon as it opens.
+  /// Opens a connection, which says hello as soon as it opens, then asks a quick join.
   fn open(socket: &mut Socket, role: u8) {
     socket.open();
     let name = "Player".to_owned();
     socket.send(Client::Hello(Hello { version: VERSION, role, name }).encode());
+    socket.send(Client::QuickJoin.encode());
   }
 
   fn messages(heard: &[Heard]) -> Vec<Server> {
@@ -242,9 +243,9 @@ mod tests {
     let heard = until(socket, |heard| fighters(heard).is_some_and(|ids| done(&ids)));
     assert_eq!(heard[0], Heard::Opened);
     let welcome = &messages(&heard)[0];
-    let joined = Answer::Joined { fighter: me, step: 0, name: "Player".to_owned() };
+    let joined = Answer::Joined { player: me, name: "Player".to_owned() };
     assert!(
-      matches!(welcome, Server::Welcome(Welcome { answer: Answer::Joined { fighter, .. }, .. }) if *fighter == me),
+      matches!(welcome, Server::Welcome(Welcome { answer: Answer::Joined { player, .. }, .. }) if *player == me),
       "{welcome:?} is not {joined:?}"
     );
     fighters(&heard).expect("a state")

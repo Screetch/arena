@@ -4,7 +4,8 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use arena_protocol::{
-  Answer, Client, Hello, Misnamed, Refusal, STATE_EVERY, Server, Shared, Steps, VERSION, Welcome,
+  Answer, Client, Declined, Hello, Lobby, Misnamed, Mode, Refusal, Room, RoomId, STATE_EVERY,
+  Server, Shared, Steps, VERSION, Welcome,
 };
 use arena_sim::clip::{Clip, Effect};
 use arena_sim::map::FIRST;
@@ -36,7 +37,7 @@ fn welcome(version: u16, answer: Answer) -> Heard {
 }
 
 fn joined() -> Heard {
-  welcome(VERSION, Answer::Joined { fighter: Id(4), step: 30, name: "Hello".to_owned() })
+  welcome(VERSION, Answer::Joined { player: Id(4), name: "Hello".to_owned() })
 }
 
 /// A session that joined as `Hello`, and that the server welcomed.
@@ -133,6 +134,7 @@ fn a_session_opens_no_connection_before_the_player_joins_then_says_hello_with_hi
   assert_eq!(session.transport.borrow().sent, [Client::Hello(hello)]);
   assert_eq!(session.title(), "arena: connecting");
   hear(&mut session, joined());
+  assert_eq!(session.transport.borrow().sent[1..], [Client::QuickJoin]);
   assert_eq!((session.connected(), session.title().as_str()), (true, "arena: connected"));
   assert_eq!(session.name(), Some("Hello"));
   assert!(session.me().is_none() && session.scene().is_none());
@@ -140,7 +142,7 @@ fn a_session_opens_no_connection_before_the_player_joins_then_says_hello_with_hi
   session.step(one);
   session.step(two);
   assert_eq!(
-    session.transport.borrow().sent[1..],
+    session.transport.borrow().sent[2..],
     [
       Client::Intents(Steps { sequence: 1, intents: [one; 3] }),
       Client::Intents(Steps { sequence: 2, intents: [one, one, two] }),
@@ -165,6 +167,28 @@ fn a_session_that_loses_its_server_gives_why_once_and_opens_no_connection_again(
 }
 
 #[test]
+fn a_session_in_a_room_reads_past_the_messages_of_the_lobby() {
+  let mut session = welcomed();
+  let room = Room {
+    id: RoomId(1),
+    name: "Quiet Harbor".to_owned(),
+    creator: "Hello".to_owned(),
+    mode: Mode::DeathMatch,
+    players: 1,
+    limit: 16,
+  };
+  for message in [
+    Server::Lobby(Lobby::default()),
+    Server::Chat(Vec::new()),
+    Server::Entered(room),
+    Server::Declined(Declined::Full),
+  ] {
+    hear(&mut session, Heard::Message(message.encode()));
+  }
+  assert_eq!((session.connected(), session.ended()), (true, None));
+}
+
+#[test]
 fn a_session_that_leaves_ends_its_connection_and_hears_it_no_more() {
   let mut session = welcomed();
   session.leave();
@@ -183,7 +207,7 @@ fn a_refusal_gives_its_reason_and_the_session_opens_no_connection_again() {
   let role = format!("{refused}the role lies out of 1 to 3");
   let version = format!("{refused}it speaks another version of the protocol");
   let long = format!("{refused}the name holds more than 12 characters");
-  let other = Answer::Joined { fighter: Id(1), step: 0, name: "Hello".to_owned() };
+  let other = Answer::Joined { player: Id(1), name: "Hello".to_owned() };
   for (answer, why) in [
     (welcome(VERSION, Answer::Refused(Refusal::Role)), role),
     (welcome(VERSION, Answer::Refused(Refusal::Version)), version.clone()),

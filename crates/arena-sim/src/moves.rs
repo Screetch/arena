@@ -34,6 +34,9 @@ pub use shot::{Impact, Shot};
 use crate::clip::{At, Book, Clip, Effect, FIGURE};
 use crate::map::Map;
 
+/// The roles of a fighter.
+pub const ROLES: RangeInclusive<u8> = 1..=3;
+
 /// The point of the map where a fighter starts, at its feet.
 pub const START: [f64; 2] = [200.0, 1750.0];
 
@@ -724,7 +727,7 @@ impl<C: Chance> World<C> {
   /// Adds a fighter of `role`, from 1 to 3, with the first weapon of its role, at [`START`]. Says
   /// whether it came: a role out of 1 to 3, or an id that a fighter holds, adds nothing.
   pub fn add(&mut self, id: Id, role: u8) -> bool {
-    if !(1..=3).contains(&role) || self.state.fighters.contains_key(&id) {
+    if !ROLES.contains(&role) || self.state.fighters.contains_key(&id) {
       return false;
     }
     self.state.fighters.insert(id, Fighter::new(role));
@@ -1149,7 +1152,7 @@ fn sitting(figure: &Clip) -> bool {
 
 /// Reads a role, which lies from 1 to 3.
 fn role<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u8, D::Error> {
-  u8::deserialize(deserializer).and_then(|value| ranged(value, 1..=3))
+  u8::deserialize(deserializer).and_then(|value| ranged(value, ROLES))
 }
 
 /// Reads a weapon, which lies from 0 to 9.

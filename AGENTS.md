@@ -8,12 +8,20 @@ death of a fighter at 0 life and its return after 100 steps at a point of the ma
 the world places and that a fighter takes when he passes over one, and the lines of the log of the fights, which a step
 makes for each kill, each leave of the world and each take of a pack of death;
 `crates/arena-protocol`, the messages between a client and the server and their codec; `crates/arena-server`, the
-server, which runs one game on the first map for each player that connects, with its packs, with no rooms and no modes
-yet, and which keeps the link of a client for as long as its connection lives: it sends the client a ping of WebSocket
-each second, counts each frame of the client as a sign of life, a pong too, and ends the link of a connection that sends
-nothing for 5 seconds, so a player who sends no intents stays in the game; and
+server, which holds a lobby and rooms. A player who signs in enters the lobby, and the server tells each player there
+the rooms, the names of the players of the lobby and the last lines of its chat when he enters it, and the rooms and
+the players again each time they change. From the lobby, a player creates a room, which takes a random name of two
+words that no other room holds, joins a room by its id, unless it is full or does not exist, or quick joins a room with
+a free place, else a new room, and he says lines of at most 200 characters to the players of the lobby. A leave takes
+him back to the lobby. Each room runs one game on the first map, with its packs, in the mode DeathMatch, for at most 16
+players, sends the state of its world to its own players alone, goes to the player who entered it first after its
+creator when the creator leaves, and ends with its last player. The server keeps the link of a client for as long as
+its connection lives: it sends the client a ping of WebSocket each second, counts each frame of the client as a sign of
+life, a pong too, and ends the link of a connection that sends nothing for 5 seconds, so a player who sends no intents
+stays on the server; and
 `crates/arena-client`, the client, which plays a fighter on that server under the name with which its player signs in,
-with the keys and the mouse, and draws the world of the server as characters, with the name of each fighter over its
+in the room that it quick joins at once after the welcome, since it shows no lobby yet, with the keys and the mouse,
+and draws the world of the server as characters, with the name of each fighter over its
 figure, the bar of the life of the player over his own fighter, a red veil over the whole view that fades in a quarter
 of a second each time a shot wounds his own fighter, the word "HIT!" over his own fighter, a short white streak and the
 word with a yellow glow, which shrinks and fades in less than a second, each time a shot of his own fighter strikes
@@ -249,8 +257,10 @@ fix what your change broke, and report what was broken before.
 - `sh script/build-slot.sh cargo build -p arena-server`, then `target/debug/arena-server`: start the server locally. It
   listens for WebSockets on `127.0.0.1:7800`, the port `PORT` of `crates/arena-protocol`, or on the address that
   `--listen <address>` gives. It puts a pack of life on each spot of the map, or, with `--pickups air`, packs of life
-  at random points of the air, or, with `--pickups doom`, packs of death there, so that a person can see each kind. It prints one line when it starts, and one with the name of the player when a player
-  joins or leaves, and it runs until you stop it: `kill <pid>` sends SIGTERM, and the server prints one line and exits
+  at random points of the air, or, with `--pickups doom`, packs of death there, so that a person can see each kind. It
+  prints one line when it starts, one with the name of the player when a player joins or leaves, and one with the names
+  of the player and of the room when a player creates a room or enters one, and it runs until you stop it:
+  `kill <pid>` sends SIGTERM, and the server prints one line and exits
   with 0. Do not start it with `cargo run` through `script/build-slot.sh`: the slot would stay held for as long as the
   server runs, and the builds of the other worktrees would wait for it.
 - To play locally with several players, a person starts the server as the line above says, with `--pickups air` or
@@ -259,7 +269,8 @@ fix what your change broke, and report what was broken before.
   each in a terminal of its own. Each client opens a window on its sign-in screen: the player types his name, from 1 to
   12 letters from A to Z or digits, and sends it with Enter or the button LOGIN !. The client then plays on the server
   at `ws://127.0.0.1:7800`, or at the URL that `--server <url>` gives, under that name, or under that name with `_1`,
-  `_2` and so on when a fighter of the game holds it, which the screen shows first. `--name <name>` signs in at once
+  `_2` and so on when a player of the server holds it, which the screen shows first. Each client quick joins a room, so
+  the clients play in one room until it holds 16 players. `--name <name>` signs in at once
   under that name, as the gate `the window` does. A client on another machine needs a server that listens on its
   network, as `--listen 0.0.0.0:7800`. The title of each window says whether the client signs in, connects or plays. A
   client that the server refuses, that finds no server, or that loses it, shows the sign-in screen again with the
