@@ -9,11 +9,13 @@ use crate::down;
 use crate::feed::{self, Block};
 use crate::font::{Family, Font, Glyphs, Writing, Written};
 use crate::hit;
+use crate::lobby::{Hall, Lobby};
 use crate::login::{Login, SIZE, placed};
 use crate::paint::{Painter, Plan, Tile};
-use crate::picture::Picture;
+use crate::picture::{Mark, Picture};
 use crate::play::{Hit, Named, Shown};
 use crate::sprites::Drawn;
+use crate::stage::{STAGE, fit};
 use crate::veil;
 use crate::view::View;
 
@@ -42,7 +44,13 @@ pub struct Screen<G> {
   /// The message of a kill at full opacity, drawn for its last texts, with the pixel of its top
   /// left corner.
   said: Option<Texts>,
+  /// The lobby, drawn for the size of the target and the marks that showed it last, with the
+  /// pixel of its top left corner.
+  staged: Option<(Staged, (Tile, [i32; 2]))>,
 }
+
+/// The size of a target and the marks of the lobby, for which the lobby draws.
+type Staged = ([u32; 2], Vec<Mark>);
 
 /// A block of texts, and its texture with the pixel of its top left corner, or none when it holds
 /// no text.
@@ -61,7 +69,8 @@ impl<G: Glyphs + Writing> Screen<G> {
   pub fn new(painter: Painter<G>, map: Map) -> Self {
     let (glyphs, kept) = (HashMap::new(), HashMap::new());
     let (veil, down, log, said) = (None, None, None, None);
-    Self { painter, map, grid: None, glyphs, kept, frame: 0, veil, down, log, said }
+    let staged = None;
+    Self { painter, map, grid: None, glyphs, kept, frame: 0, veil, down, log, said, staged }
   }
 
   /// Draws on `target` the part of the map that `view` shows, and over it what the play shows: the
@@ -117,16 +126,40 @@ impl<G: Glyphs + Writing> Screen<G> {
   /// Draws the sign-in box of `login` at the centre of a black target of `size` pixels.
   pub fn login(&mut self, login: &Login, size: [u32; 2], target: &wgpu::TextureView) {
     let (scale, corner) = placed(size);
-    let font = self.painter.font();
-    let width =
-      |text: &str, family: Family, em| font.width(text, family.into(), em * scale) / scale;
-    let marks = login.marks(width);
+    let width = units(self.painter.font(), scale);
+    let marks = login.marks(&width);
+    let tile = self.marked(&marks, (scale, corner), [SIZE[0], login.height(&width)]);
+    self.painter.paint(target, size, [0; 3], &[(&tile.0, tile.1)]);
+  }
+
+  /// Draws the lobby on its stage at the centre of a black target of `size` pixels. The screen
+  /// draws its texture again only for new marks or a new size.
+  pub fn lobby(&mut self, lobby: &Lobby, hall: &Hall, size: [u32; 2], target: &wgpu::TextureView) {
+    let placed = fit(size);
+    let drawn = (size, lobby.marks(hall, units(self.painter.font(), placed.0)));
+    let kept = self.staged.take().filter(|(staged, _)| *staged == drawn);
+    let (_, (tile, corner)) = if let Some(kept) = kept {
+      self.staged.insert(kept)
+    } else {
+      let tile = self.marked(&drawn.1, placed, STAGE);
+      self.staged.insert((drawn, tile))
+    };
+    self.painter.paint(target, size, [0; 3], &[(tile, *corner)]);
+  }
+
+  /// The texture of `marks` on a box of `extent` units, whose units of `scale` pixels start at the
+  /// pixel `corner`, with the pixel of its top left corner.
+  fn marked(
+    &self,
+    marks: &[Mark],
+    (scale, corner): (f64, [f64; 2]),
+    extent: [f64; 2],
+  ) -> (Tile, [i32; 2]) {
     let left = corner.map(f64::floor);
-    let extent = [SIZE[0], login.height(width)].map(|side| whole((side * scale).ceil()) + 1);
+    let extent = extent.map(|side| whole((side * scale).ceil()) + 1);
     let mut picture = Picture::new(extent, scale, [corner[0] - left[0], corner[1] - left[1]]);
-    picture.marks(&marks, font);
-    let tile = self.painter.picture(&picture);
-    self.painter.paint(target, size, [0; 3], &[(&tile, left.map(pixel))]);
+    picture.marks(marks, self.painter.font());
+    (self.painter.picture(&picture), left.map(pixel))
   }
 
   /// The texture of the veil at full opacity on a view of `size` pixels, which the screen draws
@@ -251,6 +284,12 @@ fn texts(block: &Block, writing: &impl Writing) -> Option<(Picture, [i32; 2])> {
   Some((picture, low.map(pixel)))
 }
 
+/// The advance in units of a text in a font of a family and a size in units, as `writing` measures
+/// it at `scale` pixels for each unit.
+fn units(writing: &impl Writing, scale: f64) -> impl Fn(&str, Family, f64) -> f64 {
+  move |text: &str, family: Family, em: f64| writing.width(text, family.into(), em * scale) / scale
+}
+
 #[expect(
   clippy::cast_possible_truncation,
   reason = "a pixel of a patch on the screen is a whole number far under 2^31"
@@ -284,10 +323,28 @@ mod tests {
   use crate::font::SystemFont;
   use crate::gpu::Gpu;
   use crate::hit::Counter;
+  use crate::lobby::{Hall, Lobby};
   use crate::login::Login;
   use crate::play::{Down, Hit, Named, Shown};
   use crate::sprites::Drawn;
   use crate::view::View;
+
+  #[test]
+  fn the_lobby_fills_its_stage_at_the_centre_of_a_black_screen_and_draws_it_again_only_when_it_changes()
+   {
+    let gpu = Gpu::held();
+    let mut screen = Screen::new(gpu.painter(), FIRST);
+    let (lobby, hall) = (Lobby::default(), Hall::default());
+    let pixels = gpu.painted([700, 500], |target| {
+      screen.lobby(&lobby, &hall, [700, 500], target);
+      screen.lobby(&lobby, &hall, [700, 500], target);
+    });
+    let at = |x: usize, y: usize| pixels[y * 700 + x];
+    assert_eq!(
+      [at(0, 0), at(340, 23), at(207, 269)],
+      [[0, 0, 0, 255], [0x22, 0x22, 0x22, 255], [38, 38, 38, 255]]
+    );
+  }
 
   #[test]
   fn the_sign_in_box_stands_at_the_centre_of_a_black_screen() {

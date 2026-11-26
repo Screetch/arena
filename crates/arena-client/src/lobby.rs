@@ -1,0 +1,427 @@
+//! The lobby: the screen after the sign-in, on which the player sees the rooms of the server,
+//! enters one, creates one, and talks with the players of the lobby in its chat. The screen holds
+//! no font and no device: it gives the marks that draw it on the stage, from its top left corner,
+//! in its units. [`Hall`] holds what the server said of the lobby, which the screen shows.
+
+use std::collections::VecDeque;
+use std::mem;
+
+use arena_protocol::{Declined, LINE_MOST, Lobby as Listed, Mode, RoomId, Said};
+use winit::keyboard::{Key, NamedKey};
+
+use crate::font::Family;
+use crate::login::look;
+use crate::picture::{Anchor, Line, Mark};
+use crate::stage::{STAGE, sentence};
+
+/// The lines that the chat keeps.
+pub const CHAT_KEEP: usize = 100;
+
+/// The frames of a blink of the caret: it shows in the first half.
+const BLINK: u32 = 40;
+const RADIUS: f64 = 5.0;
+const BAR: [f64; 4] = [9.95, 9.0, 679.0, 38.45];
+const PANELS: [[f64; 4]; 2] = [[10.5, 53.45, 678.95, 237.0], [10.5, 296.9, 678.95, 193.0]];
+const PANEL_OPACITY: f64 = 0.749;
+const HINT: [f64; 2] = [26.0, 32.4];
+/// The left end, the right end and the height of the arrow after the hint.
+const ARROW: [f64; 3] = [313.0, 343.0, 28.0];
+const QUICK: [f64; 4] = [350.55, 17.07, 156.8, 21.87];
+const CREATE: [f64; 4] = [523.55, 17.07, 156.8, 21.87];
+const HEADS: [(&str, [f64; 2], f64); 3] = [
+  ("Room name:", [28.25, 79.2], 16.0),
+  ("Type:", [488.65, 75.5], 13.5),
+  ("Players:", [570.95, 75.7], 13.5),
+];
+/// The left edge, the top and the width of the rows of the rooms.
+const LIST: [f64; 3] = [24.0, 85.0, 647.95];
+/// The left edge of the name, of the mode and of the count of the players of a row, from its own.
+const COLUMNS: [f64; 3] = [8.0, 492.95, 546.95];
+const ROW_STEP: f64 = 25.0;
+const ROW_H: f64 = 23.0;
+const ROW_RADIUS: f64 = 3.0;
+/// The rows that fit in the panel of the rooms: the height of the panel under the top of the
+/// list, in whole steps of a row.
+const ROWS: usize = 8;
+const CHAT: [f64; 4] = [20.75, 302.0, 503.2, 151.95];
+const CHAT_LINE: f64 = 12.65;
+/// The lines of the chat that fit in its height less 4 units, at least 1.
+const CHAT_LINES: usize = 11;
+/// The x and the two ends in y of the line between the chat and the players.
+const SPLIT: [[f64; 2]; 2] = [[524.95, 305.45], [524.95, 483.25]];
+const IN_LOBBY: [f64; 2] = [534.9, 310.6];
+const PLAYERS: [f64; 4] = [533.5, 317.8, 146.0, 165.45];
+const PLAYER_ROW: f64 = 20.0;
+const FIELD: [f64; 4] = [18.0, 462.2, 497.0, 21.05];
+
+const BLACK: [u8; 3] = [0x00, 0x00, 0x00];
+const WHITE: [u8; 3] = [0xff, 0xff, 0xff];
+const BAR_BACK: [u8; 3] = [0x22, 0x22, 0x22];
+const PANEL: [u8; 3] = [0x33, 0x33, 0x33];
+const HEAD: [u8; 3] = [0xcc, 0xcc, 0xcc];
+const GLOW: [u8; 3] = [0x00, 0xff, 0x00];
+const ROW: [u8; 3] = [0x76, 0x34, 0x34];
+const ROW_OVER: [u8; 3] = [0x80, 0x55, 0x55];
+const SPLIT_INK: [u8; 3] = [0x66, 0x66, 0x66];
+const LIST_BACK: [u8; 3] = [0x1b, 0x1b, 0x1b];
+const LIST_FRAME: [u8; 3] = [0x55, 0x55, 0x55];
+const LIST_INK: [u8; 3] = [0xe6, 0xe6, 0xe6];
+const FIELD_BACK: [u8; 3] = [0x14, 0x14, 0x14];
+const FIELD_FRAME: [u8; 3] = [0x66, 0x66, 0x66];
+
+/// What the server said of the lobby: its rooms, its players, and the lines of its chat, of which
+/// it keeps the last [`CHAT_KEEP`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Hall {
+  listed: Listed,
+  chat: VecDeque<Note>,
+}
+
+/// A line of the chat.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Note {
+  /// A line that a player said.
+  Said(Said),
+  /// The reason for which the server declined a request of the player.
+  Declined(Declined),
+}
+
+/// The screen of the lobby: its field, and the parts of it under the pointer.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Lobby {
+  value: String,
+  hover: Option<Target>,
+  pressed: Option<Target>,
+  blink: u32,
+}
+
+/// A part of the screen that the pointer can press.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Target {
+  Quick,
+  Create,
+  Room(RoomId),
+  Field,
+}
+
+/// What the player asks in the lobby.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Asked {
+  /// He enters a room that the server chooses.
+  Quick,
+  /// He creates a room.
+  Create,
+  /// He enters the room of the id.
+  Join(RoomId),
+  /// He says the line in the chat.
+  Say(String),
+}
+
+/// The pointer of the system over a part of the screen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cursor {
+  /// The arrow, over no part that takes a press.
+  Default,
+  /// The caret of a text, over the field.
+  Text,
+  /// The hand, over a button or a row of a room.
+  Hand,
+}
+
+impl Hall {
+  /// Takes the rooms and the players of the lobby that the server sent.
+  pub fn list(&mut self, listed: Listed) {
+    self.listed = listed;
+  }
+
+  /// Takes the lines of the chat that the server sent. On an `arrival` in the lobby, the server
+  /// sends its last lines first, so the chat adds only those after the last lines that it holds.
+  pub fn hear(&mut self, said: Vec<Said>, arrival: bool) {
+    let heard: Vec<&Said> = self
+      .chat
+      .iter()
+      .filter_map(|note| if let Note::Said(said) = note { Some(said) } else { None })
+      .collect();
+    let most = if arrival { said.len().min(heard.len()) } else { 0 };
+    let known = (0..=most)
+      .rev()
+      .find(|&count| heard[heard.len() - count..].iter().copied().eq(&said[..count]))
+      .unwrap_or_default();
+    for one in said.into_iter().skip(known) {
+      self.note(Note::Said(one));
+    }
+  }
+
+  /// Shows in the chat why the server declined a request of the player.
+  pub fn declined(&mut self, declined: Declined) {
+    self.note(Note::Declined(declined));
+  }
+
+  fn note(&mut self, note: Note) {
+    self.chat.push_back(note);
+    if self.chat.len() > CHAT_KEEP {
+      self.chat.pop_front();
+    }
+  }
+
+  /// The text of each line of the chat, the oldest first.
+  pub(crate) fn lines(&self) -> impl Iterator<Item = String> {
+    self.chat.iter().map(|note| match note {
+      Note::Said(Said { name, line }) => format!("{name}: {line}"),
+      Note::Declined(declined) => sentence(&declined.to_string()),
+    })
+  }
+}
+
+impl Lobby {
+  /// Takes `key`, held with no modifier when `plain`: a character goes into the field while it
+  /// holds fewer than [`LINE_MOST`], Backspace takes the last one out, and Enter says the field
+  /// with no space at its ends, when it holds more, and empties it. Each key restarts the blink
+  /// of the caret.
+  pub fn key(&mut self, key: &Key, plain: bool) -> Option<Asked> {
+    self.blink = 0;
+    match key {
+      Key::Named(NamedKey::Backspace) => {
+        self.value.pop();
+        None
+      }
+      Key::Named(NamedKey::Enter) => {
+        let said = mem::take(&mut self.value).trim().to_owned();
+        (!said.is_empty()).then_some(Asked::Say(said))
+      }
+      Key::Named(NamedKey::Space) if plain => {
+        self.typed(' ');
+        None
+      }
+      Key::Character(text) if plain => {
+        let mut characters = text.chars();
+        if let (Some(character), None) = (characters.next(), characters.next()) {
+          self.typed(character);
+        }
+        None
+      }
+      _ => None,
+    }
+  }
+
+  /// Moves the pointer to `at`, in the units of the stage.
+  pub fn point(&mut self, hall: &Hall, at: [f64; 2]) {
+    self.hover = target(hall, at);
+  }
+
+  /// Presses the button of the pointer at `at`.
+  pub fn press(&mut self, hall: &Hall, at: [f64; 2]) {
+    self.pressed = target(hall, at);
+    self.blink = 0;
+  }
+
+  /// Lets go the button of the pointer at `at`: a press and a release on the same button or row
+  /// ask what it does.
+  pub fn release(&mut self, hall: &Hall, at: [f64; 2]) -> Option<Asked> {
+    let target = target(hall, at);
+    let hit = self.pressed.take().filter(|&pressed| Some(pressed) == target);
+    self.hover = target;
+    match hit? {
+      Target::Quick => Some(Asked::Quick),
+      Target::Create => Some(Asked::Create),
+      Target::Room(room) => Some(Asked::Join(room)),
+      Target::Field => None,
+    }
+  }
+
+  /// The pointer of the system over the part under the pointer.
+  pub fn cursor(&self) -> Cursor {
+    match self.hover {
+      None => Cursor::Default,
+      Some(Target::Field) => Cursor::Text,
+      Some(_) => Cursor::Hand,
+    }
+  }
+
+  /// Plays one frame of the blink of the caret.
+  pub fn tick(&mut self) {
+    self.blink = (self.blink + 1) % BLINK;
+  }
+
+  /// The marks that draw the screen with what `hall` holds, in their order, where `width` gives
+  /// the advance in units of a text in a font of a family and a size in units.
+  pub fn marks(&self, hall: &Hall, width: impl Fn(&str, Family, f64) -> f64) -> Vec<Mark> {
+    let [left, right, y] = ARROW;
+    let arrow = vec![
+      [[left, y], [right, y]],
+      [[right - 7.0, y - 5.5], [right, y]],
+      [[right, y], [right - 7.0, y + 5.5]],
+    ];
+    let panels = PANELS.map(|rect| Mark::Round { rect, radius: RADIUS, colour: PANEL });
+    let mut marks = vec![
+      Mark::Fill { rect: [0.0, 0.0, STAGE[0], STAGE[1]], colour: BLACK },
+      Mark::Round { rect: BAR, radius: RADIUS, colour: BAR_BACK },
+      Mark::Faded { opacity: PANEL_OPACITY, marks: panels.to_vec() },
+      text("No time to choose ? Click QUICK JOIN !", HINT, 15.5, WHITE, Anchor::Baseline),
+      Mark::Stroke { segments: arrow, width: 2.0, colour: WHITE },
+    ];
+    marks.extend(self.buttons());
+    marks.extend(HEADS.map(|(head, at, size)| text(head, at, size, HEAD, Anchor::Baseline)));
+    marks.extend(self.rows(hall));
+    marks.push(chat(hall, &width));
+    marks.push(Mark::Stroke { segments: vec![SPLIT], width: 1.0, colour: SPLIT_INK });
+    marks.push(text("Players in lobby:", IN_LOBBY, 12.0, HEAD, Anchor::Baseline));
+    marks.extend(players(hall));
+    marks.extend(self.field(&width));
+    marks
+  }
+
+  /// The buttons Quick Join, with its green edge, and "Create a new room", each in its look.
+  fn buttons(&self) -> [Mark; 5] {
+    let look = |target| look(self.hover == Some(target), self.pressed == Some(target));
+    let [x, y, w, h] = QUICK;
+    let edge = [x - 0.375, y - 0.375, w + 0.75, h + 0.75];
+    let [top, bottom] = look(Target::Quick);
+    let quick = Mark::Gradient { rect: QUICK, top, bottom };
+    let [top, bottom] = look(Target::Create);
+    let create = Mark::Gradient { rect: CREATE, top, bottom };
+    [
+      Mark::Faded {
+        opacity: 0.45,
+        marks: vec![Mark::Frame { rect: edge, width: 0.75, colour: GLOW }],
+      },
+      quick,
+      label("Quick Join", QUICK, 15.0),
+      Mark::Faded { opacity: 0.4, marks: vec![create] },
+      label("Create a new room", CREATE, 16.0),
+    ]
+  }
+
+  /// The rows of the rooms that fit in their panel, each with its name clipped before the column
+  /// of the mode, the short name of its mode, and its count of players over its limit.
+  fn rows(&self, hall: &Hall) -> Vec<Mark> {
+    let [x, top, w] = LIST;
+    let rooms = hall.listed.rooms.iter().take(ROWS).zip(0_u32..);
+    let row = |(room, row): (&arena_protocol::Room, u32)| {
+      let y = top + f64::from(row) * ROW_STEP;
+      let colour = if self.hover == Some(Target::Room(room.id)) { ROW_OVER } else { ROW };
+      let name = text(&room.name, [x + COLUMNS[0], y + 14.9], 12.0, WHITE, Anchor::Baseline);
+      let count = format!("{}/{}", room.players, room.limit);
+      [
+        Mark::Round { rect: [x, y, w, ROW_H], radius: ROW_RADIUS, colour },
+        Mark::Clipped { rect: [x, y, COLUMNS[1] - 6.0, ROW_H], marks: vec![name] },
+        text(short(room.mode), [x + COLUMNS[1], y + 13.4], 12.0, WHITE, Anchor::Baseline),
+        text(&count, [x + COLUMNS[2], y + 13.4], 12.0, WHITE, Anchor::Baseline),
+      ]
+    };
+    rooms.flat_map(row).collect()
+  }
+
+  /// The field of the chat, with its text pushed left as far as it passes the field, and its
+  /// caret while it blinks on.
+  fn field(&self, width: impl Fn(&str, Family, f64) -> f64) -> [Mark; 3] {
+    let [x, y, w, h] = FIELD;
+    let typed = width(&self.value, Family::Arial, 13.0);
+    let shift = (typed - (w - 8.0)).max(0.0);
+    let mut inside =
+      vec![text(&self.value, [x + 2.0 - shift, y + 2.0 + 11.77], 13.0, WHITE, Anchor::Baseline)];
+    if self.blink < BLINK / 2 {
+      let caret = (x + 2.0 + typed - shift + 1.0).min(x + w - 3.0);
+      inside.push(Mark::Fill { rect: [caret, y + 3.0, 1.0, h - 6.0], colour: WHITE });
+    }
+    [
+      Mark::Fill { rect: FIELD, colour: FIELD_BACK },
+      Mark::Frame { rect: [x + 0.5, y + 0.5, w - 1.0, h - 1.0], width: 1.0, colour: FIELD_FRAME },
+      Mark::Clipped { rect: [x + 1.0, y + 1.0, w - 2.0, h - 2.0], marks: inside },
+    ]
+  }
+
+  fn typed(&mut self, character: char) {
+    if self.value.chars().count() < LINE_MOST {
+      self.value.push(character);
+    }
+  }
+}
+
+/// The last lines of the chat that fit in it, each line of the chat wrapped to its width.
+fn chat(hall: &Hall, width: impl Fn(&str, Family, f64) -> f64) -> Mark {
+  let [x, y, w, _] = CHAT;
+  let fits = |line: &str| width(line, Family::Arial, 11.0) <= w - 4.0;
+  let lines: Vec<String> = hall.lines().flat_map(|said| wrapped(&said, fits)).collect();
+  let shown = lines[lines.len().saturating_sub(CHAT_LINES)..].iter().zip(0_u32..);
+  let at = |row: u32| [x + 2.0, y + 2.0 + 9.95 + f64::from(row) * CHAT_LINE];
+  let marks = shown.map(|(line, row)| text(line, at(row), 11.0, WHITE, Anchor::Baseline)).collect();
+  Mark::Clipped { rect: CHAT, marks }
+}
+
+/// The list of the players of the lobby, each name in its row while the row fits in the list.
+fn players(hall: &Hall) -> [Mark; 3] {
+  let [x, y, w, h] = PLAYERS;
+  let mut names = Vec::new();
+  for (name, row) in hall.listed.players.iter().zip(0_u32..) {
+    let top = y + f64::from(row) * PLAYER_ROW;
+    if top + PLAYER_ROW > y + h + 0.5 {
+      break;
+    }
+    let at = [x + 5.0, top + PLAYER_ROW / 2.0];
+    let (family, colour, anchor) = (Family::Verdana, LIST_INK, Anchor::Middle);
+    names.push(Mark::Text(Line { text: name.clone(), at, family, size: 11.0, colour, anchor }));
+  }
+  [
+    Mark::Fill { rect: PLAYERS, colour: LIST_BACK },
+    Mark::Frame { rect: [x + 0.5, y + 0.5, w - 1.0, h - 1.0], width: 1.0, colour: LIST_FRAME },
+    Mark::Clipped { rect: [x + 1.0, y + 1.0, w - 2.0, h - 2.0], marks: names },
+  ]
+}
+
+/// The part of the screen under `at`: the buttons, then the rows, then the field. Each holds its
+/// edges.
+fn target(hall: &Hall, at: [f64; 2]) -> Option<Target> {
+  let inside =
+    |[x, y, w, h]: [f64; 4]| (x..=x + w).contains(&at[0]) && (y..=y + h).contains(&at[1]);
+  let [x, top, w] = LIST;
+  let row = |row: u32| [x, top + f64::from(row) * ROW_STEP, w, ROW_H];
+  let mut rooms = hall.listed.rooms.iter().take(ROWS).zip(0_u32..);
+  if inside(QUICK) {
+    Some(Target::Quick)
+  } else if inside(CREATE) {
+    Some(Target::Create)
+  } else if let Some((room, _)) = rooms.find(|&(_, at)| inside(row(at))) {
+    Some(Target::Room(room.id))
+  } else {
+    inside(FIELD).then_some(Target::Field)
+  }
+}
+
+/// The lines of `said`: each of its lines, broken at its spaces before each word that does not
+/// fit. A word that does not fit alone stands alone on its line.
+fn wrapped(said: &str, fits: impl Fn(&str) -> bool) -> Vec<String> {
+  let mut lines = Vec::new();
+  for paragraph in said.split('\n') {
+    let mut line = String::new();
+    for word in paragraph.split(' ') {
+      let next = if line.is_empty() { word.to_owned() } else { format!("{line} {word}") };
+      if line.is_empty() || fits(&next) {
+        line = next;
+      } else {
+        lines.push(mem::replace(&mut line, word.to_owned()));
+      }
+    }
+    lines.push(line);
+  }
+  lines
+}
+
+/// The short name of a mode in a row of a room.
+fn short(mode: Mode) -> &'static str {
+  match mode {
+    Mode::DeathMatch => "DM",
+  }
+}
+
+/// The label of a button, at its middle.
+fn label(label: &str, [x, y, w, h]: [f64; 4], size: f64) -> Mark {
+  text(label, [x + w / 2.0, y + h / 2.0 + 0.5], size, WHITE, Anchor::Centre)
+}
+
+fn text(text: &str, at: [f64; 2], size: f64, colour: [u8; 3], anchor: Anchor) -> Mark {
+  Mark::Text(Line { text: text.to_owned(), at, family: Family::Arial, size, colour, anchor })
+}
+
+#[cfg(test)]
+mod tests;

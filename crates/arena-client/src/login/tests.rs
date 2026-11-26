@@ -2,7 +2,7 @@ use winit::keyboard::{Key, NamedKey};
 
 use super::{Fault, Login, Sent, placed, wrap};
 use crate::font::Family;
-use crate::picture::{Line, Mark};
+use crate::picture::{Anchor, Line, Mark};
 
 /// The advance of a text, as the drawing that the expected values come from measures it: 7 pixels
 /// for each character.
@@ -10,8 +10,8 @@ fn width(text: &str, _: Family, _: f64) -> f64 {
   7.0 * f64::from(u8::try_from(text.chars().count()).expect("a text of a field is short"))
 }
 
-fn line(text: &str, at: [f64; 2], size: f64, colour: [u8; 3], centred: bool) -> Mark {
-  Mark::Text(Line { text: text.to_owned(), at, family: Family::Arial, size, colour, centred })
+fn line(text: &str, at: [f64; 2], size: f64, colour: [u8; 3], anchor: Anchor) -> Mark {
+  Mark::Text(Line { text: text.to_owned(), at, family: Family::Arial, size, colour, anchor })
 }
 
 /// The marks of a box that holds `value`, with its caret at `caret` when it shows, the button in
@@ -23,22 +23,22 @@ fn shown(value: &str, caret: Option<f64>, button: [[u8; 3]; 2], fault: Option<&s
   if fault.is_some() {
     marks.push(Mark::Round { rect: [0.0, 112.9, 288.0, 32.0], radius: 4.5, colour: BACK });
   }
-  marks.push(line("Login name :", [15.0, 24.0], 13.0, WHITE, false));
+  marks.push(line("Login name :", [15.0, 24.0], 13.0, WHITE, Anchor::Top));
   marks.push(Mark::Fill { rect: [14.85, 42.5, 256.0, 20.8], colour: WHITE });
   marks.push(if fault.is_some() {
     Mark::Frame { rect: [15.85, 43.5, 254.0, 18.8], width: 2.0, colour: [0xe0, 0x31, 0x31] }
   } else {
     Mark::Frame { rect: [15.35, 43.0, 255.0, 19.8], width: 1.0, colour: [0; 3] }
   });
-  marks.push(line(value, [18.85, 44.5], 15.0, [0; 3], false));
+  marks.push(line(value, [18.85, 44.5], 15.0, [0; 3], Anchor::Top));
   if let Some(x) = caret {
     marks.push(Mark::Fill { rect: [x, 45.5, 1.0, 14.8], colour: [0; 3] });
   }
   let [top, bottom] = button;
   marks.push(Mark::Gradient { rect: [58.25, 86.3, 171.5, 21.0], top, bottom });
-  marks.push(line("LOGIN !", [144.0, 97.3], 16.0, WHITE, true));
+  marks.push(line("LOGIN !", [144.0, 97.3], 16.0, WHITE, Anchor::Centre));
   if let Some(message) = fault {
-    marks.push(line(message, [15.0, 124.9], 12.0, [0xff, 0x6b, 0x6b], false));
+    marks.push(line(message, [15.0, 124.9], 12.0, [0xff, 0x6b, 0x6b], Anchor::Top));
   }
   marks
 }
@@ -166,7 +166,7 @@ fn a_name_that_the_server_changed_shows_as_a_fault_until_enter_accepts_it_or_a_k
 }
 
 fn red(text: &str, y: f64) -> Mark {
-  line(text, [15.0, y], 12.0, [0xff, 0x6b, 0x6b], false)
+  line(text, [15.0, y], 12.0, [0xff, 0x6b, 0x6b], Anchor::Top)
 }
 
 #[test]

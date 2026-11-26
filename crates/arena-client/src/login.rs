@@ -8,7 +8,8 @@ use arena_protocol::{Misnamed, NAME_MOST, named};
 use winit::keyboard::{Key, NamedKey};
 
 use crate::font::Family;
-use crate::picture::{Line, Mark};
+use crate::picture::{Anchor, Line, Mark};
+use crate::stage::{STAGE, fit};
 
 /// The width and the height of the box, with no fault.
 pub const SIZE: [f64; 2] = [288.0, 122.9];
@@ -192,28 +193,25 @@ impl Login {
       let [x, y, w, _] = FAULT_BOX;
       marks.push(Mark::Round { rect: [x, y, w, grown(&lines)], radius: RADIUS, colour: BACK });
     }
-    marks.push(text("Login name :", LABEL, 13.0, WHITE, false));
+    marks.push(text("Login name :", LABEL, 13.0, WHITE, Anchor::Top));
     let [x, y, w, h] = FIELD;
     marks.push(Mark::Fill { rect: FIELD, colour: WHITE });
     let (line, colour) = if faulty { (2.0, FAULT_FRAME) } else { (1.0, BLACK) };
     let half = line / 2.0;
     marks.push(Mark::Frame { rect: [x + half, y + half, w - line, h - line], width: line, colour });
-    marks.push(text(&self.value, [x + 4.0, y + 2.0], 15.0, BLACK, false));
+    marks.push(text(&self.value, [x + 4.0, y + 2.0], 15.0, BLACK, Anchor::Top));
     if self.blink < BLINK / 2 {
       let caret = (x + 4.0 + width(&self.value, Family::Arial, 15.0) + 1.0).min(x + w - 3.0);
       marks.push(Mark::Fill { rect: [caret, y + 3.0, 1.0, h - 6.0], colour: BLACK });
     }
     let [bx, by, bw, bh] = BUTTON;
-    let [top, bottom] = match (self.hover, self.pressed) {
-      (Some(Target::Button), Some(Target::Button)) => DOWN,
-      (Some(Target::Button), _) => OVER,
-      _ => UP,
-    };
+    let button = Some(Target::Button);
+    let [top, bottom] = look(self.hover == button, self.pressed == button);
     marks.push(Mark::Gradient { rect: BUTTON, top, bottom });
-    marks.push(text("LOGIN !", [bx + bw / 2.0, by + bh / 2.0 + 0.5], 16.0, WHITE, true));
+    marks.push(text("LOGIN !", [bx + bw / 2.0, by + bh / 2.0 + 0.5], 16.0, WHITE, Anchor::Centre));
     let mut y = FAULT_TEXT[1];
     for line in &lines {
-      marks.push(text(line, [FAULT_TEXT[0], y], 12.0, FAULT_INK, false));
+      marks.push(text(line, [FAULT_TEXT[0], y], 12.0, FAULT_INK, Anchor::Top));
       y += FAULT_LINE;
     }
     marks
@@ -253,18 +251,22 @@ impl Login {
   }
 }
 
-/// The stage of the box, in units: the box stands at its centre.
-const STAGE: [f64; 2] = [700.0, 500.0];
-
 /// The scale of the box on a window of `window` pixels, in pixels for each unit, and the pixel of
-/// its top left corner. The stage fills 95 percent of the window on its shorter side, at its
-/// centre.
+/// its top left corner: the box stands at the centre of the stage that [`fit`] places.
 pub fn placed(window: [u32; 2]) -> (f64, [f64; 2]) {
-  let [width, height] = window.map(f64::from);
-  let scale = (width / STAGE[0]).min(height / STAGE[1]) * 0.95;
-  let stage = [(width - STAGE[0] * scale) / 2.0, (height - STAGE[1] * scale) / 2.0];
+  let (scale, stage) = fit(window);
   let corner = [(STAGE[0] - SIZE[0]) / 2.0, (STAGE[1] - SIZE[1]) / 2.0];
   (scale, [stage[0] + corner[0] * scale, stage[1] + corner[1] * scale])
+}
+
+/// The top and the bottom colours of the gradient of a button: over it while the pointer stands
+/// `over` it, and down while the pointer also `pressed` it.
+pub(crate) fn look(over: bool, pressed: bool) -> [[u8; 3]; 2] {
+  match (over, pressed) {
+    (true, true) => DOWN,
+    (true, false) => OVER,
+    (false, _) => UP,
+  }
 }
 
 /// The part of the box under `at`: the button first, then the field. Each holds its edges.
@@ -312,8 +314,8 @@ fn wrap(text: &str, fits: impl Fn(&str) -> bool) -> Vec<String> {
   lines
 }
 
-fn text(text: &str, at: [f64; 2], size: f64, colour: [u8; 3], centred: bool) -> Mark {
-  Mark::Text(Line { text: text.to_owned(), at, family: Family::Arial, size, colour, centred })
+fn text(text: &str, at: [f64; 2], size: f64, colour: [u8; 3], anchor: Anchor) -> Mark {
+  Mark::Text(Line { text: text.to_owned(), at, family: Family::Arial, size, colour, anchor })
 }
 
 #[cfg(test)]

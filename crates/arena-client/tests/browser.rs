@@ -1,8 +1,9 @@
 //! What differs in a browser, run in a headless browser by `sh script/web.sh test`: the glyphs
-//! that the 2D text of a canvas draws, the drawing of the client on the WebGL2 of the page, and the
-//! WebSocket of the page, which joins the server of arena that listens at the port of the protocol
-//! on the host of the page, and answers its pings. The other tests of the client build only for a
-//! system, so these stand apart from their modules.
+//! that the 2D text of a canvas draws, the drawing of the client and of its lobby on the WebGL2 of
+//! the page, with the texts of the browser on their baselines, and the WebSocket of the page, which
+//! joins the server of arena that listens at the port of the protocol on the host of the page, and
+//! answers its pings. The other tests of the client build only for a system, so these stand apart
+//! from their modules.
 #![cfg(target_arch = "wasm32")]
 #![expect(
   clippy::expect_used,
@@ -10,10 +11,12 @@
 )]
 
 use std::cell::Cell;
+use std::ops::Range;
 use std::rc::Rc;
 
 use arena_client::cells::{BACK, Glyph, RAMP};
 use arena_client::font::{CanvasFont, Family, Font, Glyphs, PAD, Writing};
+use arena_client::lobby::{Hall, Lobby};
 use arena_client::online::{Heard, Socket, Transport};
 use arena_client::paint::{Painter, Plan};
 use arena_client::play::Shown;
@@ -130,6 +133,24 @@ async fn the_webgl2_of_the_page_draws_the_figure_over_the_map_and_one_frame_the_
     painted(&device, &queue, [320, 200], |target| screen.draw(&view, &shown, target)).await;
   assert_ne!(map, figure);
   assert_eq!(figure, again);
+}
+
+/// The lobby draws its texts with the glyphs of the browser, each on its baseline, over its bar.
+#[wasm_bindgen_test]
+async fn the_webgl2_of_the_page_draws_the_lobby_with_its_texts_on_their_baselines() {
+  let (device, queue) = webgl().await;
+  let font = CanvasFont::new().expect("the page gives a canvas with a 2D context");
+  let mut screen = Screen::new(Painter::new(device.clone(), queue.clone(), FORMAT, font), FIRST);
+  let (lobby, hall) = (Lobby::default(), Hall::default());
+  let pixels =
+    painted(&device, &queue, [700, 500], |target| screen.lobby(&lobby, &hall, [700, 500], target))
+      .await;
+  let at = |x: usize, y: usize| pixels[y * 700 + x];
+  assert_eq!(at(340, 23), [0x22, 0x22, 0x22, 255]);
+  let ink = |rows: Range<usize>| {
+    rows.flat_map(|y| (42..150).map(move |x| (x, y))).filter(|&(x, y)| at(x, y)[0] > 128).count()
+  };
+  assert!(ink(30..44) > 50 && ink(46..52) == 0, "{} {}", ink(30..44), ink(46..52));
 }
 
 #[wasm_bindgen_test]

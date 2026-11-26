@@ -1,13 +1,16 @@
 //! The window of the client: it moves the events of the window to the play, draws each frame at
 //! the time of the window, and says the state of the connection in its title.
 //!
-//! The client opens on its sign-in screen, and connects once the player sends a name. On a system,
+//! The client opens on its sign-in screen, connects once the player sends a name, and shows the
+//! lobby of the server, from which the player enters a room. On a system,
 //! `arena-client [--server <url>] [--name <name>] [--frames <n>]` plays on the server at the URL,
-//! by default `ws://127.0.0.1:7800`, signs in at once under the name when it is given, and ends
-//! after n frames played on the server, as the gate does under a virtual display. In a browser, the
-//! window is a canvas that the page sizes, wgpu draws with WebGPU, else with WebGL2, the client
-//! plays on the server that the page names, signs in at once under the parameter `name` of the
-//! page when it is given, and the text of the page says the state of the connection.
+//! by default `ws://127.0.0.1:7800`, signs in at once under the name when it is given and enters a
+//! room at once, and ends after n frames played in a room, as the gate does under a virtual
+//! display. In a browser, the window is a canvas that the page sizes, wgpu draws with WebGPU, else
+//! with WebGL2, the client plays on the server that the page names, signs in at once under the
+//! parameter `name` of the page when it is given and enters a room at once, and the text of the
+//! page says the state of the connection. The pointer of the system shows over the sign-in screen
+//! and the lobby, as a text cursor over a field and a hand over a button or a row.
 //!
 //! When the window loses the focus or stops to show, the play lets go each key and the button of
 //! the player. A window that does not show draws no frame, so the client wakes each second to play
@@ -17,10 +20,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use arena_client::font;
+use arena_client::lobby::Cursor;
 use arena_client::online::Socket;
 use arena_client::paint::Painter;
 use arena_client::screen::Screen;
-use arena_client::stage::Stage;
+use arena_client::stage::{Showing, Stage};
 use arena_sim::map::FIRST;
 use winit::application::ApplicationHandler;
 use winit::dpi::PhysicalSize;
@@ -28,7 +32,7 @@ use winit::event::{ElementState, Modifiers, MouseButton, MouseScrollDelta, Windo
 use winit::event_loop::{
   ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy, OwnedDisplayHandle,
 };
-use winit::window::{Window, WindowAttributes, WindowId};
+use winit::window::{CursorIcon, Window, WindowAttributes, WindowId};
 
 /// The longest time between two frames of the play, while the window draws none.
 const WAKE: Duration = Duration::from_secs(1);
@@ -89,9 +93,9 @@ struct Open {
   stage: Stage<Socket>,
   /// Says whether the keys of the keyboard are held with no modifier.
   plain: bool,
-  /// Says whether the window shows the pointer of the system, which the pointer of the game
-  /// replaces over the play.
-  system_pointer: bool,
+  /// The pointer of the system that the window shows, which the pointer of the game replaces
+  /// over the play.
+  cursor: Option<Cursor>,
   title: String,
   clock: Clock,
   /// The time of the last frame of the play, in the seconds of the clock.
@@ -233,7 +237,7 @@ impl ApplicationHandler<Opened> for Client {
       WindowEvent::RedrawRequested => {
         open.draw();
         if let Some(left) = self.frames.as_mut()
-          && open.stage.signing().is_none()
+          && open.stage.play().playing()
         {
           *left = left.saturating_sub(1);
           if *left == 0 {
@@ -259,6 +263,15 @@ impl ApplicationHandler<Opened> for Client {
     if let Some(fault) = &self.fault {
       report(fault);
     }
+  }
+}
+
+/// The icon of the pointer of the system for `cursor`.
+fn icon(cursor: Cursor) -> CursorIcon {
+  match cursor {
+    Cursor::Default => CursorIcon::Default,
+    Cursor::Text => CursorIcon::Text,
+    Cursor::Hand => CursorIcon::Pointer,
   }
 }
 
@@ -348,7 +361,7 @@ impl Open {
     let screen =
       Screen::new(Painter::new(device.clone(), queue.clone(), config.format, font), FIRST);
     let stage = Stage::new([config.width, config.height], link, name.as_deref());
-    let (title, plain, system_pointer, clock) = (String::new(), true, true, Clock::new());
+    let (title, plain, cursor, clock) = (String::new(), true, Some(Cursor::Default), Clock::new());
     let played = clock.seconds();
     window.focus_window();
     Ok(Self {
@@ -360,7 +373,7 @@ impl Open {
       screen,
       stage,
       plain,
-      system_pointer,
+      cursor,
       title,
       clock,
       played,
@@ -401,15 +414,19 @@ impl Open {
     let target = frame.texture.create_view(&wgpu::TextureViewDescriptor::default());
     self.played = self.clock.seconds();
     let shown = self.stage.frame(self.played);
-    let signing = self.stage.signing();
-    if signing.is_some() != self.system_pointer {
-      self.system_pointer = signing.is_some();
-      self.window.set_cursor_visible(self.system_pointer);
+    let cursor = self.stage.cursor();
+    if cursor != self.cursor {
+      self.cursor = cursor;
+      self.window.set_cursor_visible(cursor.is_some());
+      if let Some(cursor) = cursor {
+        self.window.set_cursor(icon(cursor));
+      }
     }
-    if let Some(login) = signing {
-      self.screen.login(login, [self.config.width, self.config.height], &target);
-    } else {
-      self.screen.draw(self.stage.play().view(), &shown, &target);
+    let size = [self.config.width, self.config.height];
+    match self.stage.showing() {
+      Showing::Login(login) => self.screen.login(login, size, &target),
+      Showing::Lobby(lobby, hall) => self.screen.lobby(lobby, hall, size, &target),
+      Showing::Play => self.screen.draw(self.stage.play().view(), &shown, &target),
     }
     self.window.pre_present_notify();
     self.queue.present(frame);

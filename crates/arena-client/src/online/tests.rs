@@ -1,10 +1,11 @@
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
+use std::mem;
 use std::ops::Range;
 use std::rc::Rc;
 
 use arena_protocol::{
-  Answer, Client, Declined, Hello, Lobby, Misnamed, Mode, Refusal, Room, RoomId, STATE_EVERY,
+  Answer, Client, Declined, Hello, Lobby, Misnamed, Mode, Refusal, Room, RoomId, STATE_EVERY, Said,
   Server, Shared, Steps, VERSION, Welcome,
 };
 use arena_sim::clip::{Clip, Effect};
@@ -16,6 +17,7 @@ use arena_sim::moves::{
 
 use super::fake::{End, Faults, Net, Script};
 use super::{Heard, Session};
+use crate::lobby::Asked;
 
 /// The fighter of the client of a [`Net`].
 const ME: Id = Id(1);
@@ -40,13 +42,40 @@ fn joined() -> Heard {
   welcome(VERSION, Answer::Joined { player: Id(4), name: "Hello".to_owned() })
 }
 
-/// A session that joined as `Hello`, and that the server welcomed.
-fn welcomed() -> Scripted {
+fn message(message: &Server) -> Heard {
+  Heard::Message(message.encode())
+}
+
+/// The room that the server lists first.
+fn room() -> Room {
+  let (name, creator) = ("Quiet Harbor".to_owned(), "Hello".to_owned());
+  Room { id: RoomId(1), name, creator, mode: Mode::DeathMatch, players: 1, limit: 16 }
+}
+
+/// A session that joined as `Hello`, that the server welcomed in its lobby, and, when `quick`, put
+/// in a room at once.
+fn welcomed(quick: bool) -> Scripted {
   let mut session = Session::new(Script::new());
-  session.join("Hello");
+  session.join("Hello", quick);
   hear(&mut session, Heard::Opened);
   hear(&mut session, joined());
+  if quick {
+    hear(&mut session, message(&Server::Entered(room())));
+  }
   session
+}
+
+fn said(name: &str, line: &str) -> Said {
+  Said { name: name.to_owned(), line: line.to_owned() }
+}
+
+/// The lines of the chat of the lobby of `session`, while it shows.
+fn chat(session: &Scripted) -> Option<Vec<String>> {
+  Some(session.lobby()?.lines().collect())
+}
+
+fn sent(session: &Scripted) -> Vec<Client> {
+  mem::take(&mut session.transport.borrow_mut().sent)
 }
 
 fn idle() -> Intents {
@@ -89,18 +118,19 @@ fn server(net: &Rc<RefCell<Net>>, id: Id) -> Fighter {
 }
 
 /// The world of the last state at the shown step of `session`.
-fn state_of<T>(session: &Session<T>) -> &World<Seeded> {
-  let joined = match &session.link {
-    super::Link::Joined(joined) => Some(joined),
-    _ => None,
-  };
-  joined.and_then(|joined| joined.seen.as_ref()).expect("the client got a state").timeline.state()
+fn state_of<T: super::Transport>(session: &Session<T>) -> &World<Seeded> {
+  session
+    .room()
+    .and_then(|(_, playing)| playing.seen.as_ref())
+    .expect("the client got a state")
+    .timeline
+    .state()
 }
 
 /// A session on `net` that joined.
 fn connected(net: &Rc<RefCell<Net>>) -> Session<End> {
   let mut session = Session::new(Net::end(net));
-  session.join("Player");
+  session.join("Player", true);
   session
 }
 
@@ -121,7 +151,10 @@ fn a_session_opens_no_connection_before_the_player_joins_then_says_hello_with_hi
     (opens(&session), session.open(), session.title().as_str()),
     (0, false, "arena: sign in")
   );
-  session.join("Hello");
+  session.ask(Asked::Quick);
+  session.back();
+  assert!(session.transport.borrow().sent.is_empty() && session.lobby().is_none());
+  session.join("Hello", true);
   assert_eq!(
     (opens(&session), session.open(), session.title().as_str()),
     (1, true, "arena: connecting")
@@ -135,9 +168,13 @@ fn a_session_opens_no_connection_before_the_player_joins_then_says_hello_with_hi
   assert_eq!(session.title(), "arena: connecting");
   hear(&mut session, joined());
   assert_eq!(session.transport.borrow().sent[1..], [Client::QuickJoin]);
-  assert_eq!((session.connected(), session.title().as_str()), (true, "arena: connected"));
+  assert_eq!((session.connected(), session.title().as_str()), (true, "arena: lobby"));
   assert_eq!(session.name(), Some("Hello"));
-  assert!(session.me().is_none() && session.scene().is_none());
+  session.step(idle());
+  assert_eq!(session.transport.borrow().sent.len(), 2);
+  hear(&mut session, message(&Server::Entered(room())));
+  assert_eq!((session.playing(), session.title().as_str()), (true, "arena: connected"));
+  assert!(session.me().is_none() && session.scene().is_none() && session.lobby().is_none());
   let (one, two) = (idle(), holding(Key::Right));
   session.step(one);
   session.step(two);
@@ -152,7 +189,7 @@ fn a_session_opens_no_connection_before_the_player_joins_then_says_hello_with_hi
 
 #[test]
 fn a_session_that_loses_its_server_gives_why_once_and_opens_no_connection_again() {
-  let mut session = welcomed();
+  let mut session = welcomed(true);
   hear(&mut session, Heard::Closed("reset".to_owned()));
   assert_eq!(
     (session.connected(), session.open(), session.title().as_str()),
@@ -167,30 +204,70 @@ fn a_session_that_loses_its_server_gives_why_once_and_opens_no_connection_again(
 }
 
 #[test]
-fn a_session_in_a_room_reads_past_the_messages_of_the_lobby() {
-  let mut session = welcomed();
-  let room = Room {
-    id: RoomId(1),
-    name: "Quiet Harbor".to_owned(),
-    creator: "Hello".to_owned(),
-    mode: Mode::DeathMatch,
-    players: 1,
-    limit: 16,
-  };
-  for message in [
-    Server::Lobby(Lobby::default()),
-    Server::Chat(Vec::new()),
-    Server::Entered(room),
-    Server::Declined(Declined::Full),
+fn the_welcome_leads_to_the_lobby_whose_requests_wait_for_the_answer_of_the_server() {
+  let mut session = welcomed(false);
+  assert_eq!((sent(&session).len(), session.title().as_str()), (1, "arena: lobby"));
+  let listed = Lobby { rooms: vec![room()], players: vec!["Hello".to_owned()] };
+  hear(&mut session, message(&Server::Lobby(listed)));
+  hear(&mut session, message(&Server::Chat(vec![said("Bob", "hi")])));
+  session.ask(Asked::Say("hello".to_owned()));
+  assert_eq!(sent(&session), [Client::Chat("hello".to_owned())]);
+  assert_eq!(chat(&session), Some(vec!["Bob: hi".to_owned()]));
+  hear(&mut session, message(&Server::Chat(vec![said("Hello", "hello")])));
+  assert_eq!(chat(&session), Some(vec!["Bob: hi".to_owned(), "Hello: hello".to_owned()]));
+  for (asked, request) in [
+    (Asked::Quick, Client::QuickJoin),
+    (Asked::Create, Client::Create),
+    (Asked::Join(RoomId(1)), Client::Join(RoomId(1))),
   ] {
-    hear(&mut session, Heard::Message(message.encode()));
+    session.ask(asked);
+    session.ask(Asked::Create);
+    session.ask(Asked::Say("lost".to_owned()));
+    assert_eq!(sent(&session), [request]);
+    hear(&mut session, message(&Server::Declined(Declined::Full)));
   }
-  assert_eq!((session.connected(), session.ended()), (true, None));
+  let full = "The room is full.".to_owned();
+  let lines = chat(&session).expect("the lobby shows");
+  assert_eq!(lines[2..], [full.clone(), full.clone(), full]);
+  session.ask(Asked::Join(RoomId(1)));
+  hear(&mut session, message(&Server::Entered(room())));
+  session.ask(Asked::Create);
+  assert_eq!((session.playing(), session.lobby(), sent(&session).len()), (true, None, 1));
+  hear(&mut session, message(&Server::Lobby(Lobby::default())));
+  let order = "the server sent a message out of the order of the protocol";
+  assert_eq!(session.ended().as_deref(), Some(order));
+}
+
+#[test]
+fn escape_in_a_room_sends_one_leave_and_the_lobby_shows_again_with_its_chat() {
+  let mut session = welcomed(false);
+  hear(&mut session, message(&Server::Lobby(Lobby::default())));
+  hear(&mut session, message(&Server::Chat(vec![said("Bob", "hi"), said("Bob", "hi")])));
+  session.ask(Asked::Quick);
+  hear(&mut session, message(&Server::Entered(room())));
+  sent(&session);
+  session.step(idle());
+  session.back();
+  session.back();
+  session.step(idle());
+  let steps = Steps { sequence: 1, intents: [idle(); 3] };
+  assert_eq!(sent(&session), [Client::Intents(steps), Client::Leave]);
+  let world = World::new(FIRST, Seeded::new(1)).state().clone();
+  let state = Shared { world, starts: Vec::new(), names: BTreeMap::default() }.encode().state(1);
+  hear(&mut session, Heard::Message(state));
+  assert!(session.playing() && session.scene().is_some() && session.lobby().is_none());
+  hear(&mut session, message(&Server::Lobby(Lobby::default())));
+  let history = vec![said("Bob", "hi"), said("Bob", "hi"), said("Ann", "yo")];
+  hear(&mut session, message(&Server::Chat(history)));
+  hear(&mut session, message(&Server::Chat(vec![said("Ann", "yo")])));
+  let lines = ["Bob: hi", "Bob: hi", "Ann: yo", "Ann: yo"].map(str::to_owned);
+  assert_eq!((session.playing(), chat(&session)), (false, Some(lines.to_vec())));
+  assert_eq!(session.title(), "arena: lobby");
 }
 
 #[test]
 fn a_session_that_leaves_ends_its_connection_and_hears_it_no_more() {
-  let mut session = welcomed();
+  let mut session = welcomed(true);
   session.leave();
   assert_eq!(session.transport.borrow().closes, 1);
   assert_eq!(
@@ -215,7 +292,7 @@ fn a_refusal_gives_its_reason_and_the_session_opens_no_connection_again() {
     (welcome(VERSION, Answer::Refused(Refusal::Name(Misnamed::Long))), long),
   ] {
     let mut session = Session::new(Script::new());
-    session.join("Hello");
+    session.join("Hello", true);
     hear(&mut session, Heard::Opened);
     hear(&mut session, answer);
     hear(&mut session, joined());
@@ -227,13 +304,13 @@ fn a_refusal_gives_its_reason_and_the_session_opens_no_connection_again() {
 #[test]
 fn a_message_out_of_the_protocol_ends_the_link_with_its_reason() {
   let mut session = Session::new(Script::new());
-  session.join("Hello");
+  session.join("Hello", true);
   hear(&mut session, Heard::Opened);
   hear(&mut session, Heard::Message(vec![0xff, 0xff]));
   let broken = "the server sent bytes that are no message: ";
   let why = session.ended().expect("the link ended");
   assert!(why.starts_with(broken), "{why}");
-  session.join("Hello");
+  session.join("Hello", true);
   hear(&mut session, Heard::Opened);
   let world = World::new(FIRST, Seeded::new(1)).state().clone();
   let state = Shared { world, starts: Vec::new(), names: BTreeMap::default() }.encode().state(0);
@@ -361,7 +438,7 @@ fn doom(id: u32, by: Id) -> Start {
 /// step 1, then a state of the step 9 whose steps from 2 to 9 started `starts`, which names the
 /// fighters of `kept` alone. Each step of the session then shows the next step of the server.
 fn started(starts: Vec<Vec<Start>>, kept: &[u32]) -> Scripted {
-  let mut session = welcomed();
+  let mut session = welcomed(true);
   let mut world = World::new(FIRST, Seeded::new(1));
   assert!(world.add(Id(4), 1) && world.add(Id(5), 2));
   let names = BTreeMap::from([(Id(4), "Hello".to_owned()), (Id(5), "Other".to_owned())]);
@@ -527,7 +604,7 @@ fn a_stunned_fighter_shows_the_same_side_label_and_arm_on_each_client() {
   let net = Net::new(Faults::default());
   assert!(net.borrow_mut().world().add(THROWER, 1));
   let (mut mine, mut other) = (connected(&net), Session::new(Net::end(&net)));
-  other.join("Other");
+  other.join("Other", true);
   let (mut poses, mut stun, mut thrown) = (Vec::new(), Vec::new(), None);
   let (mut seen, mut states) = (BTreeSet::new(), BTreeSet::new());
   for step in 0..200 {
@@ -587,7 +664,7 @@ fn a_stunned_fighter_shows_the_same_side_label_and_arm_on_each_client() {
 /// counter of the hit of the player at that step, and no effect of the hit of the step 100.
 #[test]
 fn a_step_after_a_long_gap_shows_the_last_state_with_no_old_veil_or_effect() {
-  let mut session = welcomed();
+  let mut session = welcomed(true);
   let mut world = World::new(FIRST, Seeded::new(1));
   assert!(world.add(Id(4), 1) && world.add(Id(5), 2));
   let names = BTreeMap::from([(Id(4), "Hello".to_owned()), (Id(5), "Other".to_owned())]);
@@ -777,10 +854,7 @@ fn route(step: u32, pause: Range<u32>) -> Intents {
 
 /// The sequence of the last step of intents of `session`.
 fn sequence(session: &Session<End>) -> u32 {
-  match &session.link {
-    super::Link::Joined(joined) => joined.sequence,
-    _ => 0,
-  }
+  session.room().map_or(0, |(_, playing)| playing.sequence)
 }
 
 /// The player runs to the heal of the spot at x 700 and takes it at his 48th step, with a delay of
@@ -835,10 +909,10 @@ fn warp(session: &mut Session<End>, net: &Rc<RefCell<Net>>) -> (u32, Option<u32>
   play(session, net, holding(Key::Special));
   let (mut lasted, mut shown) = (0, None);
   for step in 0..60 {
-    let show = match &session.link {
-      super::Link::Joined(joined) => joined.seen.as_ref().map(|seen| seen.timeline.show()),
-      _ => None,
-    };
+    let show = session
+      .room()
+      .and_then(|(_, playing)| playing.seen.as_ref())
+      .map(|seen| seen.timeline.show());
     let theirs = show.expect("the client got a state").effects().iter().any(|spawn| spawn.by == ME);
     if theirs {
       shown.get_or_insert(step);
@@ -870,11 +944,11 @@ fn a_warp_of_the_player_shows_at_the_step_of_its_key_and_ends_when_the_server_di
 
 /// The world that `session` predicts.
 fn predicted(session: &Session<End>) -> &World<Seeded> {
-  let joined = match &session.link {
-    super::Link::Joined(joined) => Some(joined),
-    _ => None,
-  };
-  &joined.and_then(|joined| joined.seen.as_ref()).expect("the client got a state").predicted
+  &session
+    .room()
+    .and_then(|(_, playing)| playing.seen.as_ref())
+    .expect("the client got a state")
+    .predicted
 }
 
 /// The fighter that the lightning of [`ME`] strikes.
