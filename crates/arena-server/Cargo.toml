@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
-description = "The server of arena, the one authority of its game, which runs one world of the shared simulation for each client that joins it over WebSockets."
+description = "The server of arena, the one authority of the game of each of its rooms, which holds a lobby and rooms of the shared simulation for the clients that join it over WebSockets."
 
 [dependencies]
 arena-protocol = { path = "../arena-protocol" }

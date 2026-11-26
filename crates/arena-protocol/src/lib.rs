@@ -1,7 +1,10 @@
 //! The messages between a client and the server of arena, and their codec.
 //!
 //! The server is the one authority of each game. A client sends the intents of its player, never a
-//! fact of the world, and the server sends the state of the world. The messages travel as the
+//! fact of the world, and the server sends the state of the world. A player who signs in enters
+//! the lobby of the server, where he reads the [`Lobby`] and its chat. From there he creates a
+//! room, joins one or quick joins one, and the server sends him the state of the world of his room
+//! alone until he leaves it. The messages travel as the
 //! binary messages of a WebSocket, the same for the native client and for the web client, and this
 //! crate holds no socket.
 //!
@@ -23,10 +26,13 @@ use serde::{Deserialize, Serialize};
 
 /// The version of the protocol. It comes first in a hello and in a welcome, and a side that
 /// decodes one of another version gives [`Error::Version`].
-pub const VERSION: u16 = 8;
+pub const VERSION: u16 = 9;
 
 /// The most characters of a name.
 pub const NAME_MOST: usize = 12;
+
+/// The most characters of a line of the chat.
+pub const LINE_MOST: usize = 200;
 
 /// The port on which the server listens.
 pub const PORT: u16 = 7800;
@@ -48,8 +54,19 @@ const STATE: u32 = 1;
 pub enum Client {
   /// The first message of a client.
   Hello(Hello),
-  /// The intents of its player.
+  /// The intents of its player, in a room.
   Intents(Steps),
+  /// The player in the lobby creates a room, which he enters at once.
+  Create,
+  /// The player in the lobby enters the room of the id.
+  Join(RoomId),
+  /// The player in the lobby enters a room with a free place, which the server chooses at random,
+  /// else a room that the server creates for him.
+  QuickJoin,
+  /// The player in a room goes back to the lobby.
+  Leave,
+  /// The player in the lobby says a line in its chat, which [`spoken`] checks.
+  Chat(String),
 }
 
 /// The first message of a client: the version of its protocol, the role that its player
@@ -81,8 +98,18 @@ pub struct Steps {
 pub enum Server {
   /// The answer to a hello.
   Welcome(Welcome),
-  /// The state of the world.
+  /// The state of the world of the room of the player.
   State(State),
+  /// The rooms and the players of the lobby, which each player in the lobby gets when he enters it
+  /// and each time it changes.
+  Lobby(Lobby),
+  /// Lines of the chat of the lobby, the oldest first: the last lines when the player enters the
+  /// lobby, then each new line while he stays there.
+  Chat(Vec<Said>),
+  /// The player entered the room, which the lobby listed as this when he entered it.
+  Entered(Room),
+  /// The server refuses a request of the player in the lobby, who stays there.
+  Declined(Declined),
 }
 
 /// The answer of the server to a hello: the version of its protocol, then its answer.
@@ -97,16 +124,13 @@ pub struct Welcome {
 /// What the server answers to a hello.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Answer {
-  /// The player plays the fighter `fighter` under the name `name`, and the world stands at the
-  /// step `step`.
+  /// The player `player` enters the lobby under the name `name`.
   Joined {
-    /// The fighter of the player.
-    fighter: Id,
-    /// The step of the world.
-    step: u64,
-    /// The name of the hello, or, when a fighter of the game holds that name with no regard to
-    /// the case of its letters, the first of the name of that fighter with `_1`, `_2` and so on
-    /// at its end that no fighter holds.
+    /// The player, whose fighter takes this id in each room that he enters.
+    player: Id,
+    /// The name of the hello, or, when a player of the server holds that name with no regard to
+    /// the case of its letters, the first of the name of that player with `_1`, `_2` and so on
+    /// at its end that no player holds.
     name: String,
   },
   /// The server refuses the player.
@@ -150,6 +174,80 @@ pub fn named(name: &str) -> Result<(), Misnamed> {
   } else {
     Ok(())
   }
+}
+
+/// Checks the rules of a line of the chat: 1 to [`LINE_MOST`] characters.
+pub fn spoken(line: &str) -> Result<(), Declined> {
+  if line.is_empty() {
+    Err(Declined::EmptyLine)
+  } else if line.chars().count() > LINE_MOST {
+    Err(Declined::LongLine)
+  } else {
+    Ok(())
+  }
+}
+
+/// The id of a room, which the server gives to each room that it creates, counting up from 1.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub struct RoomId(pub u64);
+
+/// The set of rules of the game of a room.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Mode {
+  /// Each fighter fights each other one.
+  DeathMatch,
+}
+
+/// A room, as the lobby lists it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Room {
+  /// The id of the room.
+  pub id: RoomId,
+  /// The name of the room, which no other room holds.
+  pub name: String,
+  /// The name of the creator of the room.
+  pub creator: String,
+  /// The mode of the room.
+  pub mode: Mode,
+  /// The players in the room.
+  pub players: u8,
+  /// The most players that the room holds.
+  pub limit: u8,
+}
+
+/// What a player in the lobby sees of the server.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Lobby {
+  /// Each room, in the order in which the server created them.
+  pub rooms: Vec<Room>,
+  /// The name of each player in the lobby, in the order in which they entered it.
+  pub players: Vec<String>,
+}
+
+/// A line of the chat of the lobby.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Said {
+  /// The name of the player who said it.
+  pub name: String,
+  /// The line, which [`spoken`] checks.
+  pub line: String,
+}
+
+/// Why the server refuses a request of a player in the lobby.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, thiserror::Error)]
+pub enum Declined {
+  /// The room to join holds its limit of players.
+  #[error("the room is full")]
+  Full,
+  /// No room holds the id to join.
+  #[error("the room does not exist")]
+  Unknown,
+  /// The line of the chat holds no character.
+  #[error("the line is empty")]
+  EmptyLine,
+  /// The line of the chat holds more than [`LINE_MOST`] characters.
+  #[error("the line holds more than {LINE_MOST} characters")]
+  LongLine,
 }
 
 /// The state of the world for one client: the part that differs for each client, then the part

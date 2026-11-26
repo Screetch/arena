@@ -103,7 +103,7 @@ fn a_play_shows_the_map_alone_until_the_server_gives_its_fighter() {
 #[test]
 fn the_time_of_the_window_plays_40_steps_a_second_and_at_most_5_in_a_frame() {
   let script = Script::new();
-  let answer = Answer::Joined { fighter: Id(1), step: 0, name: "Player".to_owned() };
+  let answer = Answer::Joined { player: Id(1), name: "Player".to_owned() };
   let welcome = Server::Welcome(Welcome { version: VERSION, answer }).encode();
   script.borrow_mut().heard.push_back(vec![Heard::Opened, Heard::Message(welcome)]);
   let mut play = Play::new([1600, 1000], Rc::clone(&script));

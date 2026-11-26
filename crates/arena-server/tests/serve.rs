@@ -17,7 +17,8 @@ use std::process::Command;
 use std::time::Duration;
 
 use arena_protocol::{
-  Answer, Client, Hello, REPEATS, Refusal, Server, Shared, State, Steps, VERSION, Welcome,
+  Answer, Client, Declined, Hello, Lobby, Mode, REPEATS, Refusal, Room, RoomId, Said, Server,
+  Shared, State, Steps, VERSION, Welcome,
 };
 use arena_server::{Error, run, serve};
 use arena_sim::map::FIRST;
@@ -81,11 +82,19 @@ async fn hello(socket: &mut Socket, version: u16, role: u8) -> Answer {
   }
 }
 
-/// The fighter of a player that joins with `role`.
+/// The fighter of a player that signs in with `role` and quick joins a room.
 async fn joined(socket: &mut Socket, role: u8) -> Id {
-  match hello(socket, VERSION, role).await {
-    Answer::Joined { fighter, .. } => fighter,
+  let player = match hello(socket, VERSION, role).await {
+    Answer::Joined { player, .. } => player,
     Answer::Refused(refusal) => panic!("{refusal:?}"),
+  };
+  send(socket, &Client::QuickJoin).await;
+  loop {
+    match received(socket).await {
+      Server::Entered(_) => return player,
+      Server::Lobby(_) => {}
+      other => panic!("{other:?}"),
+    }
   }
 }
 
@@ -93,8 +102,69 @@ async fn joined(socket: &mut Socket, role: u8) -> Id {
 async fn state(socket: &mut Socket) -> State {
   match received(socket).await {
     Server::State(state) => state,
-    Server::Welcome(welcome) => panic!("{welcome:?}"),
+    other => panic!("{other:?}"),
   }
+}
+
+/// The next message that `socket` receives that is no state.
+async fn told(socket: &mut Socket) -> Server {
+  let waited = async {
+    loop {
+      let message = received(socket).await;
+      if !matches!(message, Server::State(_)) {
+        return message;
+      }
+    }
+  };
+  timeout(LIMIT, waited).await.expect("the message comes in time")
+}
+
+/// A client whose player signs in as `name`, and his id.
+async fn signed(address: SocketAddr, name: &str) -> (Socket, Id) {
+  let mut socket = connected(address).await;
+  let hello = Hello { version: VERSION, role: 1, name: name.to_owned() };
+  send(&mut socket, &Client::Hello(hello)).await;
+  match received(&mut socket).await {
+    Server::Welcome(Welcome { answer: Answer::Joined { player, .. }, .. }) => (socket, player),
+    other => panic!("{other:?}"),
+  }
+}
+
+/// The next message that `socket` receives, which is the lobby.
+async fn lobby(socket: &mut Socket) -> Lobby {
+  match received(socket).await {
+    Server::Lobby(lobby) => lobby,
+    other => panic!("{other:?}"),
+  }
+}
+
+/// The room that the player of `socket` enters when he sends `request` from the lobby.
+async fn entered(socket: &mut Socket, request: &Client) -> Room {
+  send(socket, request).await;
+  match received(socket).await {
+    Server::Entered(room) => room,
+    other => panic!("{other:?}"),
+  }
+}
+
+/// The room `id`, as the lobby lists it.
+fn room(id: u64, name: &str, creator: &str, players: u8) -> Room {
+  let (name, creator) = (name.to_owned(), creator.to_owned());
+  Room { id: RoomId(id), name, creator, mode: Mode::DeathMatch, players, limit: 16 }
+}
+
+fn listed(rooms: Vec<Room>, players: &[&str]) -> Lobby {
+  Lobby { rooms, players: players.iter().map(|&name| name.to_owned()).collect() }
+}
+
+fn said(name: &str, line: &str) -> Said {
+  Said { name: name.to_owned(), line: line.to_owned() }
+}
+
+/// Reads `socket` until the test ends, so that it answers each ping of the server and its player
+/// stays.
+fn kept(mut socket: Socket) {
+  tokio::spawn(async move { while let Some(Ok(_)) = socket.next().await {} });
 }
 
 /// The first state that `socket` receives for which `done` holds.
@@ -143,6 +213,123 @@ async fn two_clients_join_and_each_sees_the_fighter_of_the_other() {
     let names = BTreeMap::from([(Id(1), "Player".to_owned()), (Id(2), "Player_1".to_owned())]);
     assert_eq!(state.shared.names, names);
   }
+}
+
+/// Two players create rooms, whose names come from the seeded source of the server, and another
+/// joins the first by its id. The lobby tells each change to each player in it, and each room
+/// sends the state of its own world to its own players alone.
+#[tokio::test]
+async fn players_create_rooms_with_seeded_names_and_join_one_by_its_id_and_each_room_is_apart() {
+  let address = started().await;
+  let (mut one, _) = signed(address, "One").await;
+  assert_eq!(lobby(&mut one).await, listed(Vec::new(), &["One"]));
+  let (mut two, _) = signed(address, "Two").await;
+  let both = listed(Vec::new(), &["One", "Two"]);
+  assert_eq!((lobby(&mut one).await, lobby(&mut two).await), (both.clone(), both));
+  let first = room(1, "Misty Harbor", "One", 1);
+  assert_eq!(entered(&mut one, &Client::Create).await, first);
+  assert_eq!(lobby(&mut two).await, listed(vec![first], &["Two"]));
+  let first = room(1, "Misty Harbor", "One", 2);
+  assert_eq!(entered(&mut two, &Client::Join(RoomId(1))).await, first);
+  let (mut three, _) = signed(address, "Three").await;
+  assert_eq!(lobby(&mut three).await, listed(vec![first], &["Three"]));
+  assert_eq!(entered(&mut three, &Client::Create).await, room(2, "Quiet Harbor", "Three", 1));
+  let names = |state: &State| state.shared.names.values().cloned().collect::<Vec<_>>();
+  for socket in [&mut one, &mut two] {
+    let state = until(socket, |state| ids(state).len() == 2).await;
+    assert_eq!(names(&state), ["One", "Two"]);
+  }
+  until(&mut three, |state| {
+    assert_eq!((ids(state), names(state)), (BTreeSet::from([Id(3)]), vec!["Three".to_owned()]));
+    state.shared.world.step() > 10
+  })
+  .await;
+}
+
+/// A quick join takes a room with a free place, else creates one. A join of a full room or of an
+/// unknown room is declined, and the player stays in the lobby.
+#[tokio::test]
+async fn a_quick_join_takes_a_free_place_else_creates_a_room_and_a_full_or_unknown_room_is_declined()
+ {
+  let address = started().await;
+  for number in 1..=16 {
+    let (mut socket, _) = signed(address, &format!("Player{number}")).await;
+    lobby(&mut socket).await;
+    let joined = room(1, "Misty Harbor", "Player1", number);
+    assert_eq!(entered(&mut socket, &Client::QuickJoin).await, joined);
+    kept(socket);
+  }
+  let (mut late, _) = signed(address, "Late").await;
+  let full = room(1, "Misty Harbor", "Player1", 16);
+  assert_eq!(lobby(&mut late).await, listed(vec![full], &["Late"]));
+  for (id, declined) in [(1, Declined::Full), (2, Declined::Unknown)] {
+    send(&mut late, &Client::Join(RoomId(id))).await;
+    assert_eq!(received(&mut late).await, Server::Declined(declined));
+  }
+  let made = entered(&mut late, &Client::QuickJoin).await;
+  assert_eq!(made, room(2, "Hidden Quarry", "Late", 1));
+}
+
+/// A player leaves his room for the lobby, the room passes to the player who entered it after its
+/// creator, and a room ends with its last player, when his connection ends and when he leaves.
+#[tokio::test]
+async fn a_player_leaves_for_the_lobby_the_room_passes_on_and_ends_with_its_last_player() {
+  let address = started().await;
+  let (mut one, _) = signed(address, "One").await;
+  lobby(&mut one).await;
+  let name = entered(&mut one, &Client::Create).await.name;
+  let (mut two, _) = signed(address, "Two").await;
+  lobby(&mut two).await;
+  entered(&mut two, &Client::Join(RoomId(1))).await;
+  let (mut three, _) = signed(address, "Three").await;
+  assert_eq!(lobby(&mut three).await, listed(vec![room(1, &name, "One", 2)], &["Three"]));
+  send(&mut one, &Client::Leave).await;
+  let passed = listed(vec![room(1, &name, "Two", 1)], &["Three", "One"]);
+  assert_eq!(told(&mut one).await, Server::Lobby(passed.clone()));
+  assert_eq!(lobby(&mut three).await, passed);
+  two.close(None).await.expect("the client closes");
+  let ended = listed(Vec::new(), &["Three", "One"]);
+  assert_eq!((lobby(&mut one).await, lobby(&mut three).await), (ended.clone(), ended.clone()));
+  let made = entered(&mut one, &Client::Create).await;
+  assert_eq!(lobby(&mut three).await, listed(vec![room(2, &made.name, "One", 1)], &["Three"]));
+  send(&mut one, &Client::Leave).await;
+  assert_eq!(told(&mut one).await, Server::Lobby(ended.clone()));
+  assert_eq!(lobby(&mut three).await, ended);
+}
+
+/// A line of the chat goes to each player in the lobby and to no player in a room, who gets the
+/// last lines when he enters the lobby. An empty line and a long line are declined.
+#[tokio::test]
+async fn a_line_of_the_chat_goes_to_each_player_of_the_lobby_and_to_no_player_in_a_room() {
+  let address = started().await;
+  let (mut one, _) = signed(address, "One").await;
+  let (mut two, _) = signed(address, "Two").await;
+  let (mut three, _) = signed(address, "Three").await;
+  for (socket, changes) in [(&mut one, 3), (&mut two, 2), (&mut three, 1)] {
+    for _ in 0..changes {
+      lobby(socket).await;
+    }
+  }
+  entered(&mut three, &Client::Create).await;
+  for socket in [&mut one, &mut two] {
+    lobby(socket).await;
+  }
+  send(&mut one, &Client::Chat("Hello all".to_owned())).await;
+  let hello = Server::Chat(vec![said("One", "Hello all")]);
+  assert_eq!((received(&mut one).await, received(&mut two).await), (hello.clone(), hello));
+  for line in [String::new(), "a".repeat(201)] {
+    send(&mut two, &Client::Chat(line)).await;
+  }
+  assert_eq!(received(&mut two).await, Server::Declined(Declined::EmptyLine));
+  assert_eq!(received(&mut two).await, Server::Declined(Declined::LongLine));
+  send(&mut two, &Client::Chat("Bye".to_owned())).await;
+  let bye = Server::Chat(vec![said("Two", "Bye")]);
+  assert_eq!((received(&mut one).await, received(&mut two).await), (bye.clone(), bye));
+  send(&mut three, &Client::Leave).await;
+  let lobby = listed(Vec::new(), &["One", "Two", "Three"]);
+  assert_eq!(told(&mut three).await, Server::Lobby(lobby));
+  let lines = vec![said("One", "Hello all"), said("Two", "Bye")];
+  assert_eq!(received(&mut three).await, Server::Chat(lines));
 }
 
 #[tokio::test]
@@ -230,6 +417,9 @@ async fn one_kills_the_other_which_rises_100_steps_later_and_both_see_the_same_s
   let aim = [START[0] + 100.0, START[1] - 60.0];
   let firing = Intents { keys: [false; 5], aim, button: true, slot: 2, role: 3 };
   let still = Intents { button: false, slot: 1, role: 1, ..firing };
+  for socket in [&mut one, &mut two] {
+    until(socket, |state| ids(state).len() == 2).await;
+  }
   let (shot, dead) =
     tokio::join!(mourned(&mut one, firing, target), mourned(&mut two, still, target));
   let common: Vec<u64> = shot.keys().filter(|step| dead.contains_key(step)).copied().collect();

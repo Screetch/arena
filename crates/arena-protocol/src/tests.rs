@@ -6,8 +6,8 @@ use arena_sim::moves::{
 };
 
 use super::{
-  Answer, Client, Error, Hello, Misnamed, Refusal, STATE_EVERY, Server, Shared, State, Steps,
-  VERSION, Welcome, named,
+  Answer, Client, Declined, Error, Hello, Lobby, Misnamed, Mode, Refusal, Room, RoomId,
+  STATE_EVERY, Said, Server, Shared, State, Steps, VERSION, Welcome, named, spoken,
 };
 
 /// The fighters of a brawl.
@@ -89,14 +89,34 @@ fn messages() -> (Vec<Client>, Vec<Server>) {
   let clients = vec![
     Client::Hello(Hello { version: VERSION, role: 2, name: "Hello".to_owned() }),
     Client::Intents(Steps { sequence: 7, intents: [5, 6, 7].map(|step| intents(4, step)) }),
+    Client::Create,
+    Client::Join(RoomId(3)),
+    Client::QuickJoin,
+    Client::Leave,
+    Client::Chat("Hello all".to_owned()),
   ];
   let welcome = |answer| Server::Welcome(Welcome { version: VERSION, answer });
+  let room = |id, players| Room {
+    id: RoomId(id),
+    name: format!("Quiet Harbor {id}"),
+    creator: "Hello".to_owned(),
+    mode: Mode::DeathMatch,
+    players,
+    limit: 16,
+  };
+  let lobby = Lobby { rooms: vec![room(1, 16), room(4, 1)], players: vec!["Other".to_owned()] };
+  let said = |name: &str, line: &str| Said { name: name.to_owned(), line: line.to_owned() };
   let servers = vec![
-    welcome(Answer::Joined { fighter: Id(3), step: 200, name: "Hello_1".to_owned() }),
+    welcome(Answer::Joined { player: Id(3), name: "Hello_1".to_owned() }),
     welcome(Answer::Refused(Refusal::Version)),
     welcome(Answer::Refused(Refusal::Role)),
     welcome(Answer::Refused(Refusal::Name(Misnamed::Long))),
     Server::State(State { applied: 9, shared }),
+    Server::Lobby(lobby),
+    Server::Chat(vec![said("Hello", "Hi"), said("Other", &"é".repeat(200))]),
+    Server::Entered(room(2, 3)),
+    Server::Declined(Declined::Full),
+    Server::Declined(Declined::LongLine),
   ];
   (clients, servers)
 }
@@ -248,6 +268,27 @@ fn a_name_holds_1_to_12_characters_each_a_letter_from_a_to_z_or_a_digit() {
       "the name is empty",
       "the name holds a character that is not a letter from A to Z or a digit",
       "the name holds more than 12 characters",
+    ]
+  );
+}
+
+#[test]
+fn a_line_of_the_chat_holds_1_to_200_characters() {
+  let most = "é".repeat(200);
+  assert_eq!((spoken("Hi"), spoken(&most)), (Ok(()), Ok(())));
+  assert_eq!(
+    (spoken(""), spoken(&format!("{most}a"))),
+    (Err(Declined::EmptyLine), Err(Declined::LongLine))
+  );
+  let said = [Declined::Full, Declined::Unknown, Declined::EmptyLine, Declined::LongLine]
+    .map(|fault| fault.to_string());
+  assert_eq!(
+    said,
+    [
+      "the room is full",
+      "the room does not exist",
+      "the line is empty",
+      "the line holds more than 200 characters",
     ]
   );
 }

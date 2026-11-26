@@ -43,6 +43,7 @@ async fn the_socket_of_the_page_joins_the_server_and_sees_its_fighter_in_a_state
   assert_eq!(until(&mut socket, |heard| !heard.is_empty()).await, [Heard::Opened]);
   let name = "Page".to_owned();
   socket.send(Client::Hello(Hello { version: VERSION, role: 1, name }).encode());
+  socket.send(Client::QuickJoin.encode());
   until(&mut socket, joined).await;
 }
 
@@ -57,6 +58,7 @@ async fn the_socket_of_the_page_answers_the_pings_and_stays_in_the_game_with_no_
   until(&mut socket, |heard| !heard.is_empty()).await;
   let name = "Quiet".to_owned();
   socket.send(Client::Hello(Hello { version: VERSION, role: 1, name }).encode());
+  socket.send(Client::QuickJoin.encode());
   let start = clock.now();
   let heard = until(&mut socket, |heard| joined(heard) && clock.now() > start + 8_000.0).await;
   let messages: Vec<&Heard> =
@@ -267,16 +269,16 @@ fn joined(heard: &[Heard]) -> bool {
     Heard::Closed(why) => panic!("the connection ended: {why}"),
   });
   let Some(welcome) = messages.next() else { return false };
-  let Server::Welcome(Welcome { version: VERSION, answer: Answer::Joined { fighter, .. } }) =
+  let Server::Welcome(Welcome { version: VERSION, answer: Answer::Joined { player, .. } }) =
     welcome
   else {
     panic!("{welcome:?} does not let the player join");
   };
   messages.any(|message| match message {
     Server::State(state) => {
-      World::from_state(FIRST, state.shared.world).fighters().contains_key(&fighter)
+      World::from_state(FIRST, state.shared.world).fighters().contains_key(&player)
     }
-    Server::Welcome(_) => false,
+    _ => false,
   })
 }
 

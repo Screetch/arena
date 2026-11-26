@@ -298,8 +298,9 @@ impl<T: Transport> Session<T> {
     match (&mut self.link, Server::decode(bytes)) {
       (Link::Greeting, Ok(Server::Welcome(Welcome { answer, .. }))) => {
         self.link = match answer {
-          Answer::Joined { fighter, name, .. } => {
-            Link::Joined(Box::new(Joined::new(fighter, name)))
+          Answer::Joined { player, name } => {
+            self.transport.send(Client::QuickJoin.encode());
+            Link::Joined(Box::new(Joined::new(player, name)))
           }
           Answer::Refused(refusal) => Link::Ended(Fault::Refused(refusal)),
         };
@@ -308,11 +309,16 @@ impl<T: Transport> Session<T> {
         self.link = Link::Ended(Fault::Refused(Refusal::Version));
       }
       (Link::Joined(joined), Ok(Server::State(state))) => joined.take(state),
+      // The client shows no lobby yet: it plays in the room of the quick join that it sends with
+      // the welcome, which the server never declines. A message after an end, or before the
+      // connection opens, belongs to a connection that the client left.
+      (
+        Link::Joined(_),
+        Ok(Server::Lobby(_) | Server::Chat(_) | Server::Entered(_) | Server::Declined(_)),
+      )
+      | (Link::Idle | Link::Connecting | Link::Ended(_), _) => {}
       (Link::Greeting | Link::Joined(_), Err(fault)) => self.link = Link::Ended(fault.into()),
       (Link::Greeting | Link::Joined(_), Ok(_)) => self.link = Link::Ended(Fault::Order),
-      // A message after an end, or before the connection opens, belongs to a connection that the
-      // client left.
-      (Link::Idle | Link::Connecting | Link::Ended(_), _) => {}
     }
   }
 

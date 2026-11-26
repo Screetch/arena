@@ -1,22 +1,25 @@
-//! The server of arena, the one authority of its game.
+//! The server of arena, the one authority of the game of each of its rooms.
 //!
-//! It runs one game: one world of the shared simulation on the first map, which steps at [`FPS`]
-//! steps a second, for each player that connects, and places packs on the spots of the map or in
-//! its air. A client speaks to it with the messages of
-//! `arena_protocol`, each in a binary message of a WebSocket. A client that sends a hello of the
-//! version of the server gets a welcome and a fighter. The server applies one step of intents of
-//! each player at each step of the world, and sends each player the state of the world after each
+//! A client speaks to it with the messages of `arena_protocol`, each in a binary message of a
+//! WebSocket. A client that sends a hello of the version of the server gets a welcome, and its
+//! player enters the lobby, which tells him the rooms, the players of the lobby and its chat. From
+//! there he creates a room, joins one, or quick joins one, and leaves it again for the lobby. Each
+//! room runs one world of the shared simulation on the first map, which steps at [`FPS`] steps a
+//! second and places packs on the spots of the map or in its air, with a fighter for each of its
+//! players, and ends with its last player. The server applies one step of intents of each player
+//! at each step of the world of his room, and sends him the state of that world after each
 //! `STATE_EVERY` steps.
 //!
 //! The life of a connection stands apart from the intents of its player. The server sends each
 //! client a ping of WebSocket each second, and counts each frame of the client as a sign of life,
 //! a pong too, since a browser answers a ping even for a tab that draws no frame. So a player that
-//! sends no intents, as one whose window does not show, stays in the game for as long as his
+//! sends no intents, as one whose window does not show, stays on the server for as long as his
 //! connection answers, and the link of a connection that sends nothing for 5 seconds ends.
 //!
 //! [`FPS`]: arena_sim::clip::FPS
 
-mod game;
+mod hall;
+mod room;
 
 use std::collections::BTreeMap;
 use std::convert::Infallible;
@@ -36,7 +39,7 @@ use tokio::time::{Instant, Interval, MissedTickBehavior, interval_at, sleep_unti
 use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::{Bytes, Message};
 
-use game::{Do, Game};
+use hall::{Do, Hall};
 
 /// The time after which the link of a client whose connection sends nothing, not even a pong,
 /// ends.
@@ -46,7 +49,7 @@ const SILENCE: Duration = Duration::from_secs(5);
 /// connection that lives answers several before its link ends.
 const PULSE: Duration = Duration::from_secs(1);
 
-/// The messages of the connections that wait for the game.
+/// The messages of the connections that wait for the hall.
 const EVENTS: usize = 1024;
 
 /// The messages that wait for a client. A client that reads more slowly misses a state, and the
@@ -72,7 +75,7 @@ pub enum Error {
   },
 }
 
-/// An event of a connection, which the game hears.
+/// An event of a connection, which the hall hears.
 enum Event {
   /// The client sent a message.
   Heard(Id, Bytes),
@@ -80,9 +83,9 @@ enum Event {
   Left(Id),
 }
 
-/// The game and the outbox of each client.
+/// The hall and the outbox of each client.
 struct Hub {
-  game: Game,
+  hall: Hall,
   outboxes: BTreeMap<Id, mpsc::Sender<Vec<u8>>>,
 }
 
@@ -107,11 +110,12 @@ pub async fn run(arguments: &[OsString]) -> Result<Infallible, Error> {
   Ok(serve(listener, placing).await)
 }
 
-/// Serves the game to each client that connects to `listener`, with packs that its world places as
-/// `placing` says. It never ends, as [`Infallible`] says: it serves as long as its runtime runs.
+/// Serves the lobby and the rooms to each client that connects to `listener`, with packs that the
+/// world of each room places as `placing` says. It never ends, as [`Infallible`] says: it serves
+/// as long as its runtime runs.
 pub async fn serve(listener: TcpListener, placing: Placing) -> Infallible {
   let (events, mut heard) = mpsc::channel(EVENTS);
-  let mut hub = Hub { game: Game::new(placing), outboxes: BTreeMap::new() };
+  let mut hub = Hub { hall: Hall::new(placing), outboxes: BTreeMap::new() };
   let step = Duration::from_secs(1) / FPS;
   let mut due = Instant::now() + step;
   let mut accepting = true;
@@ -163,7 +167,7 @@ fn owed(due: Instant, step: Duration) -> u32 {
 
 impl Hub {
   fn open(&mut self, stream: TcpStream, events: &mpsc::Sender<Event>) {
-    let id = self.game.open();
+    let id = self.hall.open();
     let (outbox, letters) = mpsc::channel(OUTBOX);
     self.outboxes.insert(id, outbox);
     tokio::spawn(connect(stream, id, events.clone(), letters));
@@ -171,26 +175,26 @@ impl Hub {
 
   fn hear(&mut self, event: Event) {
     let done = match event {
-      Event::Heard(id, bytes) => self.game.hear(id, &bytes),
-      Event::Left(id) => self.game.close(id),
+      Event::Heard(id, bytes) => self.hall.hear(id, &bytes),
+      Event::Left(id) => self.hall.close(id),
     };
     self.apply(done);
   }
 
   fn tick(&mut self, owed: u32) {
-    let done = self.game.tick(owed);
+    let done = self.hall.tick(owed);
     self.apply(done);
   }
 
   #[expect(
     clippy::expect_used,
-    reason = "the game sends only to a link that it did not end, whose outbox stays until it ends"
+    reason = "the hall sends only to a link that it did not end, whose outbox stays until it ends"
   )]
   fn apply(&mut self, done: Vec<Do>) {
     for one in done {
       match one {
         Do::Send(id, bytes) => {
-          let outbox = self.outboxes.get(&id).expect("the game sends only to a link that it holds");
+          let outbox = self.outboxes.get(&id).expect("the hall sends only to a link that it holds");
           // A full outbox misses this state, and a closed one belongs to a client that leaves.
           outbox.try_send(bytes).unwrap_or_default();
         }
@@ -203,9 +207,9 @@ impl Hub {
   }
 }
 
-/// Plays the connection of the link `id`: the messages of the client go to the game until the
-/// client closes, fails or sends nothing for [`SILENCE`], and the letters of the game and a ping
-/// at each [`PULSE`] go to the client until the game ends the link.
+/// Plays the connection of the link `id`: the messages of the client go to the hall until the
+/// client closes, fails or sends nothing for [`SILENCE`], and the letters of the hall and a ping
+/// at each [`PULSE`] go to the client until the hall ends the link.
 async fn connect(
   stream: TcpStream,
   id: Id,
@@ -217,7 +221,7 @@ async fn connect(
     let (sink, mut messages) = socket.split();
     tokio::spawn(write(sink, letters));
     while let Ok(Some(Ok(message))) = timeout(SILENCE, messages.next()).await {
-      // A pong, or a ping, only says that the connection lives, and the game never hears it.
+      // A pong, or a ping, only says that the connection lives, and the hall never hears it.
       if !matches!(message, Message::Ping(_) | Message::Pong(_)) {
         tell(&events, Event::Heard(id, message.into_data())).await;
       }
@@ -226,13 +230,13 @@ async fn connect(
   tell(&events, Event::Left(id)).await;
 }
 
-/// Gives `event` to the game.
+/// Gives `event` to the hall.
 async fn tell(events: &mpsc::Sender<Event>, event: Event) {
-  // The send fails only when the server stopped, and then no game is left to tell.
+  // The send fails only when the server stopped, and then no hall is left to tell.
   events.send(event).await.unwrap_or_default();
 }
 
-/// Writes the letters of the game to a client, and a ping at each [`PULSE`], until the game ends
+/// Writes the letters of the hall to a client, and a ping at each [`PULSE`], until the hall ends
 /// its link or the client fails.
 async fn write(
   mut sink: SplitSink<WebSocketStream<TcpStream>, Message>,
@@ -247,7 +251,7 @@ async fn write(
   sink.close().await.unwrap_or_default();
 }
 
-/// The next letter of the game, or a ping at the next tick of `pulse`. It gives none once the game
+/// The next letter of the hall, or a ping at the next tick of `pulse`. It gives none once the hall
 /// ends the link.
 async fn next(letters: &mut mpsc::Receiver<Vec<u8>>, pulse: &mut Interval) -> Option<Message> {
   tokio::select! {

@@ -119,8 +119,7 @@ impl Net {
             self.world.add(id, hello.role);
             link.joined = true;
             self.names.insert(id, hello.name.clone());
-            let step = self.world.state().step();
-            let answer = Answer::Joined { fighter: id, step, name: hello.name };
+            let answer = Answer::Joined { player: id, name: hello.name };
             let welcome = Server::Welcome(Welcome { version: VERSION, answer }).encode();
             link.down.push((tick, Heard::Message(welcome)));
           }
@@ -183,10 +182,10 @@ impl Transport for End {
     let net = &mut *self.net.borrow_mut();
     let tick = net.world.state().step();
     let link = net.links.get_mut(&self.link).expect("a client sends after it opened");
-    if matches!(Client::decode(&bytes), Ok(Client::Hello(_))) {
-      link.up.push((tick, bytes));
-    } else {
+    if matches!(Client::decode(&bytes), Ok(Client::Intents(_))) {
       post(&mut link.up, bytes, tick, net.faults, &mut net.chance);
+    } else {
+      link.up.push((tick, bytes));
     }
   }
 
