@@ -11,6 +11,7 @@ use winit::keyboard::{Key, NamedKey};
 use crate::feed::Feed;
 use crate::hit;
 use crate::hud::{self, Pointer, health};
+use crate::lobby::{Asked, Hall};
 use crate::online::{Scene, Session, Transport};
 use crate::sample::mul;
 use crate::sprites::{Drawn, effect, figure, pack};
@@ -134,9 +135,25 @@ impl<T: Transport> Play<T> {
     self.session.connected()
   }
 
-  /// Connects to the server, with a hello that asks `name`.
-  pub fn join(&mut self, name: &str) {
-    self.session.join(name);
+  /// Connects to the server, with a hello that asks `name`. The player enters the lobby, and a
+  /// room at once when `quick`.
+  pub fn join(&mut self, name: &str, quick: bool) {
+    self.session.join(name, quick);
+  }
+
+  /// What the server said of the lobby, while the player is there.
+  pub fn lobby(&self) -> Option<&Hall> {
+    self.session.lobby()
+  }
+
+  /// Sends what the player asks in the lobby.
+  pub fn ask(&mut self, asked: Asked) {
+    self.session.ask(asked);
+  }
+
+  /// Says whether the player is in a room.
+  pub fn playing(&self) -> bool {
+    self.session.playing()
   }
 
   /// Ends the connection to the server.
@@ -187,9 +204,16 @@ impl<T: Transport> Play<T> {
 
   /// Holds or lets go `key`: the arrows or W A S D move, Space or Shift plays the special of the
   /// role, 1, 2 and 3 take a weapon, C takes the next role, and + and - zoom. The fighter heeds
-  /// each at its next step. Says whether the key is one of these.
+  /// each at its next step. Escape asks to go back to the lobby. Says whether the key is one of
+  /// these.
   pub fn key(&mut self, key: &Key, pressed: bool) -> bool {
     let moved = match key {
+      Key::Named(NamedKey::Escape) => {
+        if pressed {
+          self.session.back();
+        }
+        return true;
+      }
       Key::Named(NamedKey::ArrowUp) => Move::Up,
       Key::Named(NamedKey::ArrowDown) => Move::Down,
       Key::Named(NamedKey::ArrowLeft) => Move::Left,

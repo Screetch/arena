@@ -8,7 +8,9 @@ use std::collections::{BTreeMap, VecDeque};
 use std::mem;
 use std::rc::Rc;
 
-use arena_protocol::{Answer, Client, STATE_EVERY, Server, Shared, Steps, VERSION, Welcome};
+use arena_protocol::{
+  Answer, Client, Mode, Room, RoomId, STATE_EVERY, Server, Shared, Steps, VERSION, Welcome,
+};
 use arena_sim::map::FIRST;
 use arena_sim::moves::{Chance, Id, Intents, Seeded, Start, State, World};
 
@@ -25,8 +27,10 @@ pub(crate) struct Faults {
   pub(crate) loss: f64,
 }
 
-/// The server of the tests: one world, which applies one step of intents of each player at each of
-/// its steps, and sends a state after each [`STATE_EVERY`] steps.
+/// The server of the tests: one room, which each player enters at his hello, as when his client
+/// asks a quick join with the welcome, or with a quick join when the server holds him in the lobby.
+/// Its world applies one step of intents of each player at each of its steps, and the server sends
+/// a state after each [`STATE_EVERY`] steps.
 pub(crate) struct Net {
   world: World<Seeded>,
   links: BTreeMap<Id, Link>,
@@ -36,6 +40,8 @@ pub(crate) struct Net {
   chance: Seeded,
   /// Says whether the server drops each message of intents.
   pub(crate) deaf: bool,
+  /// Says whether the server holds each player in the lobby until he asks a quick join.
+  pub(crate) lobby: bool,
   /// The name of the fighter of each client, as its hello asked it.
   names: BTreeMap<Id, String>,
   /// What each step played, from the step 1.
@@ -58,6 +64,7 @@ struct Link {
   up: Vec<(u64, Vec<u8>)>,
   down: Vec<(u64, Heard)>,
   joined: bool,
+  role: u8,
   applied: u32,
   waiting: VecDeque<(u32, Intents)>,
 }
@@ -78,6 +85,7 @@ impl Net {
       faults,
       chance: Seeded::new(7),
       deaf: false,
+      lobby: false,
       names: BTreeMap::new(),
       played: Vec::new(),
     }))
@@ -116,13 +124,16 @@ impl Net {
       for bytes in due(&mut link.up, tick) {
         match Client::decode(&bytes) {
           Ok(Client::Hello(hello)) => {
-            self.world.add(id, hello.role);
-            link.joined = true;
+            link.role = hello.role;
             self.names.insert(id, hello.name.clone());
             let answer = Answer::Joined { player: id, name: hello.name };
             let welcome = Server::Welcome(Welcome { version: VERSION, answer }).encode();
             link.down.push((tick, Heard::Message(welcome)));
+            if !self.lobby {
+              enter(&mut self.world, id, link, tick);
+            }
           }
+          Ok(Client::QuickJoin) if !link.joined => enter(&mut self.world, id, link, tick),
           Ok(Client::Intents(steps)) if !self.deaf => link.take(&steps),
           _ => {}
         }
@@ -195,6 +206,15 @@ impl Transport for End {
     // A client hears nothing of a connection that it closed.
     net.links.get_mut(&self.link).map_or_else(Vec::new, |link| due(&mut link.down, tick))
   }
+}
+
+/// Puts the player of the link `id` in the room of the world, and tells him.
+fn enter(world: &mut World<Seeded>, id: Id, link: &mut Link, tick: u64) {
+  world.add(id, link.role);
+  link.joined = true;
+  let (name, mode) = ("Quiet Harbor".to_owned(), Mode::DeathMatch);
+  let room = Room { id: RoomId(1), name, creator: String::new(), mode, players: 1, limit: 16 };
+  link.down.push((tick, Heard::Message(Server::Entered(room).encode())));
 }
 
 /// Takes each item of `line` that is due at `tick`, in the order of their times.

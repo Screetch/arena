@@ -12,6 +12,7 @@ pub mod font;
 mod gpu;
 mod hit;
 mod hud;
+pub mod lobby;
 pub mod login;
 pub mod online;
 pub mod paint;

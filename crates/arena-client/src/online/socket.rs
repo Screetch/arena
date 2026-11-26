@@ -156,7 +156,10 @@ mod tests {
   use tokio_tungstenite::tungstenite::{Bytes, Message};
 
   use super::Socket;
-  use crate::online::{Heard, Link, Seen, Session, Transport};
+  use crate::font::Family;
+  use crate::lobby::{Asked, Lobby};
+  use crate::online::{Heard, Seen, Session, Transport};
+  use crate::picture::Mark;
 
   /// The longest wait of a test for the network, which a loaded machine does not cross.
   const LIMIT: Duration = Duration::from_secs(60);
@@ -276,19 +279,62 @@ mod tests {
   fn two_players_of_one_name_play_under_it_and_under_it_with_1_and_each_sees_the_other() {
     let (_server, url) = server(Placing::Spots);
     let mut sessions = [Session::new(Socket::new(&url)), Session::new(Socket::new(&url))];
-    sessions[0].join("Hello");
+    sessions[0].join("Hello", true);
     heeded(&mut sessions, |sessions| sessions[0].name().is_some());
-    sessions[1].join("hello");
+    sessions[1].join("hello", true);
     heeded(&mut sessions, |sessions| sessions.iter().all(|session| names(session).len() == 2));
     let both = BTreeMap::from([(Id(1), "Hello".to_owned()), (Id(2), "Hello_1".to_owned())]);
     assert_eq!((names(&sessions[0]), names(&sessions[1])), (both.clone(), both));
     assert_eq!(sessions.each_ref().map(|session| session.name()), [Some("Hello"), Some("Hello_1")]);
   }
 
+  /// Says whether the lobby that `session` shows holds the text `wanted`.
+  fn shows(session: &Session<Socket>, wanted: &str) -> bool {
+    fn holds(marks: &[Mark], wanted: &str) -> bool {
+      marks.iter().any(|mark| match mark {
+        Mark::Text(line) => line.text == wanted,
+        Mark::Clipped { marks, .. } | Mark::Faded { marks, .. } => holds(marks, wanted),
+        _ => false,
+      })
+    }
+    let width = |text: &str, _: Family, _: f64| f64::from(u16::try_from(text.len()).unwrap_or(0));
+    session.lobby().is_some_and(|hall| holds(&Lobby::default().marks(hall, width), wanted))
+  }
+
+  /// Presses and lets go the button of the pointer at the point `at` of the lobby of `session`, and
+  /// sends what the click asks.
+  fn click(session: &mut Session<Socket>, at: [f64; 2]) {
+    let mut lobby = Lobby::default();
+    let hall = session.lobby().expect("the lobby shows");
+    lobby.press(hall, at);
+    let asked = lobby.release(hall, at).expect("a click on a button or a row asks");
+    session.ask(asked);
+  }
+
+  #[test]
+  fn two_players_talk_in_the_lobby_and_one_enters_the_room_of_the_other_with_a_click_and_leaves_it()
+  {
+    let (_server, url) = server(Placing::Spots);
+    let mut sessions = [Session::new(Socket::new(&url)), Session::new(Socket::new(&url))];
+    sessions[0].join("Ann", false);
+    heeded(&mut sessions, |sessions| shows(&sessions[0], "Ann"));
+    sessions[1].join("Bob", false);
+    heeded(&mut sessions, |sessions| shows(&sessions[0], "Bob") && shows(&sessions[1], "Ann"));
+    sessions[1].ask(Asked::Say("hi all".to_owned()));
+    heeded(&mut sessions, |sessions| sessions.iter().all(|session| shows(session, "Bob: hi all")));
+    click(&mut sessions[0], [601.95, 28.5]);
+    heeded(&mut sessions, |sessions| sessions[0].playing() && shows(&sessions[1], "1/16"));
+    click(&mut sessions[1], [300.0, 96.0]);
+    heeded(&mut sessions, |sessions| sessions[1].playing());
+    sessions[1].back();
+    heeded(&mut sessions, |sessions| shows(&sessions[1], "1/16"));
+    assert!(sessions[0].playing() && shows(&sessions[1], "Bob: hi all"));
+  }
+
   /// Says whether fewer than 3 steps of intents of `session` wait for the server, as of its last
   /// state.
   fn ready(session: &Session<Socket>) -> bool {
-    matches!(&session.link, Link::Joined(joined) if joined.pending.len() < 3)
+    session.room().is_some_and(|(_, playing)| playing.pending.len() < 3)
   }
 
   /// A line of the log as a player sees it: its names, its verb and its colour.
@@ -336,8 +382,8 @@ mod tests {
   ) -> [(Vec<Logged>, Option<String>); 2] {
     let (_server, url) = server(placing);
     let mut sessions = [Session::new(Socket::new(&url)), Session::new(Socket::new(&url))];
-    sessions[0].join(players[0]);
-    sessions[1].join(players[1]);
+    sessions[0].join(players[0], true);
+    sessions[1].join(players[1], true);
     heeded(&mut sessions, |sessions| sessions.iter().all(|session| names(session).len() == 2));
     let end = Instant::now() + LIMIT;
     while sessions.iter().any(|session| log(session).0.is_empty()) {
@@ -493,8 +539,8 @@ mod tests {
 
   /// The fighter of `session` and what it shows, from its first state.
   fn seen(session: &Session<Socket>) -> Option<(Id, &Seen)> {
-    let Link::Joined(joined) = &session.link else { return None };
-    Some((joined.me, joined.seen.as_ref()?))
+    let (me, playing) = session.room()?;
+    playing.seen.as_ref().map(|seen| (me, seen))
   }
 
   /// The life of each fighter but the fighter of `session` in the world that it predicts, from its
@@ -538,8 +584,8 @@ mod tests {
   fn a_hit_shows_the_veil_to_the_player_that_it_wounds_and_hit_to_its_shooter_alone() {
     let (_server, url) = server(Placing::Spots);
     let mut sessions = [Session::new(Socket::new(&url)), Session::new(Socket::new(&url))];
-    sessions[0].join("Shooter");
-    sessions[1].join("Target");
+    sessions[0].join("Shooter", true);
+    sessions[1].join("Target", true);
     heeded(&mut sessions, |sessions| sessions.iter().all(|session| lives(session).len() == 1));
     let aim = [START[0] + 100.0, START[1] - 60.0];
     let firing = Intents { keys: [false; 5], aim, button: true, slot: 2, role: 3 };

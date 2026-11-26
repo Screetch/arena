@@ -47,6 +47,7 @@ pub use socket::Socket;
 use timeline::Timeline;
 
 use crate::feed::Feed;
+use crate::lobby::{Asked, Hall};
 use crate::veil::Veil;
 
 /// The steps of intents that wait for the server at most: a second. Past them, the client drops the
@@ -111,19 +112,54 @@ enum Link {
   Connecting,
   /// The connection opened, and the client sent its hello.
   Greeting,
-  /// The player plays a fighter on the server.
+  /// The player signed in on the server.
   Joined(Box<Joined>),
   /// The link ended for the reason of the fault. The client opens no connection again before the
   /// player signs in again.
   Ended(Fault),
 }
 
-/// A player in the game of the server.
+/// A player who signed in on the server.
 struct Joined {
   /// The fighter of the player.
   me: Id,
   /// The name that the player plays under.
   name: String,
+  /// What the server said of the lobby.
+  hall: Hall,
+  place: Place,
+  arrival: Arrival,
+}
+
+/// Where the player is on the server, as the client knows it. The server closes the link of a
+/// client that asks what the place of its player does not allow, so the client asks nothing
+/// while it waits for an answer.
+enum Place {
+  /// In the lobby.
+  Lobby,
+  /// In the lobby, and the client asked to enter a room.
+  Asking,
+  /// In a room.
+  Room(Box<Playing>),
+  /// In a room, and the client asked to go back to the lobby, so it sends no more intents.
+  Leaving(Box<Playing>),
+}
+
+/// The first messages of the arrival of the player in the lobby: the lobby, then the last lines
+/// of its chat, when it holds one.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Arrival {
+  /// The lobby comes next.
+  Lobby,
+  /// The last lines of the chat come next, if any.
+  Chat,
+  /// The arrival is over.
+  Done,
+}
+
+/// A player in a room, and his play of its world.
+#[derive(Default)]
+struct Playing {
   /// The sequence of the last step of intents.
   sequence: u32,
   /// The intents of the last steps, the oldest first.
@@ -168,6 +204,8 @@ pub(crate) struct Session<T> {
   link: Link,
   /// The name that the hello asks.
   name: String,
+  /// Says whether the client asks a quick join with the welcome.
+  quick: bool,
 }
 
 /// What a frame draws of the world of the server: what the fighter of the player starts from the
@@ -209,12 +247,14 @@ pub(crate) struct Scene<'a> {
 impl<T: Transport> Session<T> {
   /// The session that opens no connection before the player signs in.
   pub(crate) fn new(transport: T) -> Self {
-    Self { transport, link: Link::Idle, name: String::new() }
+    Self { transport, link: Link::Idle, name: String::new(), quick: false }
   }
 
-  /// Opens a connection to the server, whose hello asks `name`, and ends the one before it.
-  pub(crate) fn join(&mut self, name: &str) {
+  /// Opens a connection to the server, whose hello asks `name`, and ends the one before it. The
+  /// player enters the lobby, and a room at once when `quick`.
+  pub(crate) fn join(&mut self, name: &str, quick: bool) {
     name.clone_into(&mut self.name);
+    self.quick = quick;
     self.transport.open();
     self.link = Link::Connecting;
   }
@@ -249,9 +289,52 @@ impl<T: Transport> Session<T> {
   /// Plays one step of the player with `intents`: it sends them, and plays them on the fighter
   /// that it predicts.
   pub(crate) fn step(&mut self, intents: Intents) {
-    if let Link::Joined(joined) = &mut self.link {
-      joined.step(intents, &mut self.transport);
+    if let Link::Joined(joined) = &mut self.link
+      && let Place::Room(playing) = &mut joined.place
+    {
+      playing.step(joined.me, intents, &mut self.transport);
     }
+  }
+
+  /// Sends what the player asks in the lobby, while the client waits for no answer there.
+  pub(crate) fn ask(&mut self, asked: Asked) {
+    let Link::Joined(joined) = &mut self.link else { return };
+    if !matches!(joined.place, Place::Lobby) {
+      return;
+    }
+    let message = match asked {
+      Asked::Say(line) => Client::Chat(line),
+      Asked::Quick => Client::QuickJoin,
+      Asked::Create => Client::Create,
+      Asked::Join(room) => Client::Join(room),
+    };
+    if !matches!(message, Client::Chat(_)) {
+      joined.place = Place::Asking;
+    }
+    self.transport.send(message.encode());
+  }
+
+  /// Asks to take the player in a room back to the lobby, once.
+  pub(crate) fn back(&mut self) {
+    let Link::Joined(joined) = &mut self.link else { return };
+    if let Place::Room(_) = joined.place
+      && let Place::Room(playing) = mem::replace(&mut joined.place, Place::Asking)
+    {
+      joined.place = Place::Leaving(playing);
+      joined.arrival = Arrival::Lobby;
+      self.transport.send(Client::Leave.encode());
+    }
+  }
+
+  /// What the server said of the lobby, while the player is there.
+  pub(crate) fn lobby(&self) -> Option<&Hall> {
+    let Link::Joined(joined) = &self.link else { return None };
+    matches!(joined.place, Place::Lobby | Place::Asking).then_some(&joined.hall)
+  }
+
+  /// Says whether the player is in a room.
+  pub(crate) fn playing(&self) -> bool {
+    self.room().is_some()
   }
 
   /// The title of the window, which says the state of the link.
@@ -259,7 +342,8 @@ impl<T: Transport> Session<T> {
     match &self.link {
       Link::Idle | Link::Ended(_) => "arena: sign in",
       Link::Connecting | Link::Greeting => "arena: connecting",
-      Link::Joined(_) => "arena: connected",
+      Link::Joined(_) if self.playing() => "arena: connected",
+      Link::Joined(_) => "arena: lobby",
     }
     .to_owned()
   }
@@ -284,14 +368,21 @@ impl<T: Transport> Session<T> {
 
   /// The fighter of the player, as the client predicts it.
   pub(crate) fn me(&self) -> Option<&Fighter> {
-    let Link::Joined(joined) = &self.link else { return None };
-    joined.seen.as_ref()?.predicted.fighters().get(&joined.me)
+    let (me, playing) = self.room()?;
+    playing.seen.as_ref()?.predicted.fighters().get(&me)
   }
 
   /// What a frame draws, from the first state that the client got.
   pub(crate) fn scene(&self) -> Option<Scene<'_>> {
+    let (me, playing) = self.room()?;
+    Some(playing.seen.as_ref()?.scene(me))
+  }
+
+  /// The fighter of the player and his play, while he is in a room.
+  fn room(&self) -> Option<(Id, &Playing)> {
     let Link::Joined(joined) = &self.link else { return None };
-    Some(joined.seen.as_ref()?.scene(joined.me))
+    let (Place::Room(playing) | Place::Leaving(playing)) = &joined.place else { return None };
+    Some((joined.me, playing))
   }
 
   fn read(&mut self, bytes: &[u8]) {
@@ -299,8 +390,12 @@ impl<T: Transport> Session<T> {
       (Link::Greeting, Ok(Server::Welcome(Welcome { answer, .. }))) => {
         self.link = match answer {
           Answer::Joined { player, name } => {
-            self.transport.send(Client::QuickJoin.encode());
-            Link::Joined(Box::new(Joined::new(player, name)))
+            if self.quick {
+              self.transport.send(Client::QuickJoin.encode());
+            }
+            let place = if self.quick { Place::Asking } else { Place::Lobby };
+            let (hall, arrival) = (Hall::default(), Arrival::Lobby);
+            Link::Joined(Box::new(Joined { me: player, name, hall, place, arrival }))
           }
           Answer::Refused(refusal) => Link::Ended(Fault::Refused(refusal)),
         };
@@ -308,17 +403,16 @@ impl<T: Transport> Session<T> {
       (Link::Greeting, Err(Error::Version(_))) => {
         self.link = Link::Ended(Fault::Refused(Refusal::Version));
       }
-      (Link::Joined(joined), Ok(Server::State(state))) => joined.take(state),
-      // The client shows no lobby yet: it plays in the room of the quick join that it sends with
-      // the welcome, which the server never declines. A message after an end, or before the
-      // connection opens, belongs to a connection that the client left.
-      (
-        Link::Joined(_),
-        Ok(Server::Lobby(_) | Server::Chat(_) | Server::Entered(_) | Server::Declined(_)),
-      )
-      | (Link::Idle | Link::Connecting | Link::Ended(_), _) => {}
+      (Link::Joined(joined), Ok(message)) => {
+        if let Err(fault) = joined.read(message) {
+          self.link = Link::Ended(fault);
+        }
+      }
+      // A message after an end, or before the connection opens, belongs to a connection that the
+      // client left.
+      (Link::Idle | Link::Connecting | Link::Ended(_), _) => {}
       (Link::Greeting | Link::Joined(_), Err(fault)) => self.link = Link::Ended(fault.into()),
-      (Link::Greeting | Link::Joined(_), Ok(_)) => self.link = Link::Ended(Fault::Order),
+      (Link::Greeting, Ok(_)) => self.link = Link::Ended(Fault::Order),
     }
   }
 
@@ -331,11 +425,42 @@ impl<T: Transport> Session<T> {
 }
 
 impl Joined {
-  fn new(me: Id, name: String) -> Self {
-    Self { me, name, sequence: 0, recent: None, pending: VecDeque::new(), seen: None }
+  /// Takes a message of the server, or gives the fault of one that the place of the player does
+  /// not allow.
+  fn read(&mut self, message: Server) -> Result<(), Fault> {
+    let arrival = self.arrival;
+    if arrival == Arrival::Chat {
+      self.arrival = Arrival::Done;
+    }
+    match (&mut self.place, message) {
+      (Place::Room(playing) | Place::Leaving(playing), Server::State(state)) => {
+        playing.take(self.me, state);
+      }
+      (Place::Lobby | Place::Asking | Place::Leaving(_), Server::Lobby(listed)) => {
+        if let Place::Leaving(_) = self.place {
+          self.place = Place::Lobby;
+        }
+        self.hall.list(listed);
+        if arrival == Arrival::Lobby {
+          self.arrival = Arrival::Chat;
+        }
+      }
+      (Place::Lobby | Place::Asking, Server::Chat(said)) => {
+        self.hall.hear(said, arrival == Arrival::Chat);
+      }
+      (Place::Asking, Server::Entered(_)) => self.place = Place::Room(Box::default()),
+      (Place::Lobby | Place::Asking, Server::Declined(declined)) => {
+        self.hall.declined(declined);
+        self.place = Place::Lobby;
+      }
+      _ => return Err(Fault::Order),
+    }
+    Ok(())
   }
+}
 
-  fn step(&mut self, intents: Intents, transport: &mut impl Transport) {
+impl Playing {
+  fn step(&mut self, me: Id, intents: Intents, transport: &mut impl Transport) {
     self.sequence += 1;
     let mut recent = self.recent.unwrap_or([intents; REPEATS]);
     recent.rotate_left(1);
@@ -348,10 +473,9 @@ impl Joined {
       self.pending.pop_front();
     }
     if let Some(seen) = &mut self.seen {
-      seen.predicted.intend(self.me, intents);
+      seen.predicted.intend(me, intents);
       let foreseen = seen.predicted.frame();
-      let me = Some(self.me);
-      let wounded = |start: &Start| matches!(start, Start::Effect(cue) if cue.wounded == me);
+      let wounded = |start: &Start| matches!(start, Start::Effect(cue) if cue.wounded == Some(me));
       let mut shown = seen.timeline.advance(&mut seen.forecast);
       let (step, at) = (seen.predicted.state().step(), seen.timeline.state().state().step());
       // A step of the client that shows no step of the server still ages the message of a kill,
@@ -362,18 +486,18 @@ impl Joined {
         shown.push(Vec::new());
       }
       for started in &shown {
-        seen.log(self.me, started);
+        seen.log(me, started);
         seen.veil.step(started.iter().any(wounded));
       }
       seen.forecast.age(shown.len() - 1);
       seen.forecast.step(step, &foreseen, at);
-      seen.mourn(self.me);
+      seen.mourn(me);
     }
   }
 
   /// Takes a state of the server: the client predicts its fighter again from it, with each step of
   /// intents that the server did not apply yet. A state older than the last one changes nothing.
-  fn take(&mut self, state: State) {
+  fn take(&mut self, me: Id, state: State) {
     let State { applied, mut shared } = state;
     let names = mem::take(&mut shared.names);
     if self.seen.as_ref().is_some_and(|seen| shared.world.step() <= seen.timeline.latest()) {
@@ -383,7 +507,7 @@ impl Joined {
     let mut predicted = World::from_state(FIRST, shared.world.clone());
     let mut replayed = Vec::new();
     for &(_, intents) in &self.pending {
-      predicted.intend(self.me, intents);
+      predicted.intend(me, intents);
       let started = predicted.frame();
       replayed.push((predicted.state().step(), started));
     }
@@ -394,7 +518,7 @@ impl Joined {
       seen.timeline.take(shared);
     } else {
       let (timeline, feed, veil) = (Timeline::new(shared), Feed::default(), Veil::default());
-      let forecast = Forecast::new(self.me);
+      let forecast = Forecast::new(me);
       let seen = Seen { predicted, forecast, timeline, names, feed, veil, death: None };
       self.seen = Some(seen);
     }

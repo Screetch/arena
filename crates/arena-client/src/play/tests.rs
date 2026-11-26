@@ -2,7 +2,7 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-use arena_protocol::{Answer, Client, Server, VERSION, Welcome};
+use arena_protocol::{Answer, Client, Mode, Room, RoomId, Server, VERSION, Welcome};
 use arena_sim::clip::Clip;
 use arena_sim::map::FIRST;
 use arena_sim::moves::{Burst, Fighter, Id, Intents, Key as Move, PackKind, Placing, START, Spray};
@@ -30,7 +30,7 @@ fn letter(text: &str) -> Key {
 fn online(size: [u32; 2]) -> (Play<End>, Shared<Net>) {
   let net = Net::new(Faults::default());
   let mut play = Play::new(size, Net::end(&net));
-  play.join("Player");
+  play.join("Player", true);
   (play, net)
 }
 
@@ -105,9 +105,12 @@ fn the_time_of_the_window_plays_40_steps_a_second_and_at_most_5_in_a_frame() {
   let script = Script::new();
   let answer = Answer::Joined { player: Id(1), name: "Player".to_owned() };
   let welcome = Server::Welcome(Welcome { version: VERSION, answer }).encode();
-  script.borrow_mut().heard.push_back(vec![Heard::Opened, Heard::Message(welcome)]);
+  let (name, mode) = ("Quiet Harbor".to_owned(), Mode::DeathMatch);
+  let room = Room { id: RoomId(1), name, creator: String::new(), mode, players: 1, limit: 16 };
+  let entered = Heard::Message(Server::Entered(room).encode());
+  script.borrow_mut().heard.push_back(vec![Heard::Opened, Heard::Message(welcome), entered]);
   let mut play = Play::new([1600, 1000], Rc::clone(&script));
-  play.join("Player");
+  play.join("Player", true);
   let steps = |script: &Shared<Script>| match script.borrow().sent.last() {
     Some(Client::Intents(steps)) => steps.sequence,
     _ => 0,
@@ -151,6 +154,10 @@ fn the_arrows_and_w_a_s_d_move_the_fighter() {
     play.key(&key, false);
     play_steps(&mut play, &net, 4);
   }
+  let escape = named(NamedKey::Escape);
+  assert!(play.key(&escape, true) && play.key(&escape, false));
+  play_steps(&mut play, &net, 4);
+  assert!(play.playing());
 }
 
 #[test]
@@ -336,8 +343,8 @@ fn two_clients_that_get_the_same_messages_show_the_same_cells() {
   let mut one = Play::new([1600, 1000], Tape { end: Net::end(&net), heard: Rc::clone(&heard) });
   let script = Script::new();
   let mut two = Play::new([1600, 1000], Rc::clone(&script));
-  one.join("One");
-  two.join("Two");
+  one.join("One", true);
+  two.join("Two", true);
   let (mut figures, mut effects) = (0, 0);
   for step in 0..300 {
     let mut keys = [false; 5];
