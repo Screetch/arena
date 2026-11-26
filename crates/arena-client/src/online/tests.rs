@@ -889,13 +889,14 @@ enum Mishap {
 }
 
 /// Plays 60 steps of the client on `net`, whose player of the role 3 stands beside [`TARGET`] and
-/// fires his lightning at it in the steps 10 to 12, as `mishap` says. Gives, for each step, the
+/// fires his lightning at it in the steps of `firing`, as `mishap` says. Gives, for each step, the
 /// frame of the counter and, when the predicted world struck another fighter at that step, its
 /// step.
 fn strike(
   session: &mut Session<End>,
   net: &Rc<RefCell<Net>>,
   mishap: Mishap,
+  firing: Range<u32>,
 ) -> Vec<(Option<u16>, Option<u64>)> {
   let lives = |session: &Session<End>| -> Vec<u32> {
     let fighters = predicted(session).fighters().iter();
@@ -904,7 +905,7 @@ fn strike(
   let aim = [START[0] + 100.0, START[1] - 60.0];
   let mut shown = Vec::new();
   for step in 0..60 {
-    let button = (10..13).contains(&step);
+    let button = firing.contains(&step);
     if mishap == Mishap::Leaves && step == 10 {
       net.borrow_mut().leave(TARGET);
     }
@@ -941,7 +942,7 @@ fn a_predicted_hit_shows_the_counter_at_its_step_and_once() {
   let net = Net::new(Faults { delay: 4, spread: 0, loss: 0.0 });
   assert!(net.borrow_mut().world().add(TARGET, 1));
   let mut session = seen(&net, 40);
-  let shown = strike(&mut session, &net, Mishap::None);
+  let shown = strike(&mut session, &net, Mishap::None, 10..13);
   let struck: Vec<(usize, u64)> =
     shown.iter().enumerate().filter_map(|(at, (_, step))| Some((at, (*step)?))).collect();
   let [(at, step)] = struck[..] else { panic!("one strike: {struck:?}") };
@@ -961,7 +962,7 @@ fn a_predicted_hit_that_the_server_did_not_make_ends_the_counter() {
   let net = Net::new(Faults { delay: 4, spread: 0, loss: 0.0 });
   assert!(net.borrow_mut().world().add(TARGET, 1));
   let mut session = seen(&net, 40);
-  let shown = strike(&mut session, &net, Mishap::Leaves);
+  let shown = strike(&mut session, &net, Mishap::Leaves, 10..13);
   let strikes: Vec<(usize, u64)> =
     shown.iter().enumerate().filter_map(|(at, (_, step))| Some((at, (*step)?))).collect();
   let [(at, _)] = strikes[..] else { panic!("one strike: {strikes:?}") };
@@ -969,4 +970,38 @@ fn a_predicted_hit_that_the_server_did_not_make_ends_the_counter() {
   let played = (2..14).map(Some).collect::<Vec<_>>();
   assert_eq!(frames, [vec![None; at], played, vec![None; 48 - at]].concat(), "{strikes:?}");
   assert_eq!(hits(&net), []);
+}
+/// With a delay of 2 steps, a spread of 6 and a loss of 30 percent, the player fires his lightning
+/// at another fighter from the step 10, and the server strikes it each 4 steps. A step of intents
+/// that comes late or never lets the server play a step with no new intents of the player, so a
+/// new state moves the predicted world ahead: it jumps over the hit of the server at the step 77,
+/// and it strikes the step 85 at two steps of the client. "HIT!" plays from its first frame at each
+/// step of the client at which the predicted world strikes a step that it did not strike before,
+/// and at the step 29 of the client, whose state brings the hit 77, which the client did not
+/// predict at a step of its own.
+#[test]
+fn a_late_step_of_intents_plays_hit_with_the_state_of_a_hit_that_the_client_jumped_over() {
+  let net = Net::new(Faults { delay: 2, spread: 6, loss: 0.3 });
+  assert!(net.borrow_mut().world().add(TARGET, 1));
+  let mut session = seen(&net, 40);
+  let shown = strike(&mut session, &net, Mishap::None, 10..60);
+  let strikes: Vec<(usize, u64)> =
+    shown.iter().enumerate().filter_map(|(at, (_, step))| Some((at, (*step)?))).collect();
+  let played = shown.iter().enumerate().filter(|(_, (frame, _))| *frame == Some(2));
+  let starts: Vec<usize> = played.map(|(at, _)| at).collect();
+  assert_eq!(hits(&net), [61, 65, 69, 73, 77, 81, 85, 89, 93, 97]);
+  let predicted = [
+    (13, 61),
+    (17, 65),
+    (21, 69),
+    (26, 73),
+    (34, 81),
+    (37, 85),
+    (38, 85),
+    (42, 89),
+    (46, 93),
+    (50, 97),
+  ];
+  assert_eq!(strikes, predicted);
+  assert_eq!(starts, [13, 17, 21, 26, 29, 34, 37, 42, 46, 50]);
 }
