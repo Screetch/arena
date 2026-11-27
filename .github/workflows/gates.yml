@@ -119,9 +119,7 @@ jobs:
       # The tests that draw need a graphics adapter, and a runner of Linux has none: Mesa gives lavapipe, an adapter
       # of Vulkan that runs on the processor. A runner of Windows has WARP, and a runner of macOS has Metal. The test of
       # the font needs a monospace font of the system, which DejaVu gives.
-      - run: |
-          sudo apt-get update -q
-          sudo apt-get install -y -q --no-install-recommends mesa-vulkan-drivers fonts-dejavu-core
+      - run: sh script/apt-install.sh mesa-vulkan-drivers fonts-dejavu-core
       - run: cargo coverage
       - uses: ./.github/actions/clear
 
@@ -168,10 +166,9 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup
-      - run: |
-          sudo apt-get update -q
-          sudo apt-get install -y -q --no-install-recommends mesa-vulkan-drivers xvfb xauth libxkbcommon-x11-0 \
-            libxcursor1 libxrandr2 libxi6 libx11-xcb1 fonts-dejavu-core
+      - run: >-
+          sh script/apt-install.sh mesa-vulkan-drivers xvfb xauth libxkbcommon-x11-0 libxcursor1 libxrandr2 libxi6
+          libx11-xcb1 fonts-dejavu-core
       - run: cargo build --locked -p arena-server -p arena-client --bins
       # The client signs in at once under the name of --name, and connects once: the step waits until the server
       # listens, for 30 seconds at most. The client needs a few seconds, so a bound of 120 seconds ends a hang.
@@ -216,9 +213,7 @@ jobs:
           -- -D warnings
       - run: sh script/web.sh
       # Chrome draws the glyphs of the tests from the monospace font of the system, which DejaVu gives.
-      - run: |
-          sudo apt-get update -q
-          sudo apt-get install -y -q --no-install-recommends fonts-dejavu-core
+      - run: sh script/apt-install.sh fonts-dejavu-core
       - run: cargo build --locked -p arena-server --bins
       - run: |
           target/debug/arena-server > "$RUNNER_TEMP/server.log" &
