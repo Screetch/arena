@@ -198,11 +198,12 @@ pub fn spoken(line: &str) -> Result<(), Declined> {
   }
 }
 
-/// Checks the settings of a room, and gives them with no space at the two ends of the name: a name
-/// of 1 to [`ROOM_NAME_MOST`] characters with no control character, a limit of players of
+/// Checks the settings of a room, and gives them with the white space at the two ends of the name
+/// cut, unless it is a control character: a name of 1 to [`ROOM_NAME_MOST`] characters with no
+/// control character anywhere, a tab or a new line at an end too, a limit of players of
 /// [`LIMITS`], a limit of kills of [`KILLS`], and a map of the game.
 pub fn settled(mut settings: Settings) -> Result<Settings, Declined> {
-  settings.name = settings.name.trim().into();
+  settings.name = settings.name.trim_matches(|c: char| c.is_whitespace() && !c.is_control()).into();
   let name = &settings.name;
   if name.is_empty() {
     Err(Declined::EmptyRoomName)
