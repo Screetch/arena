@@ -285,15 +285,15 @@ impl Lobby {
     [Part { rect: reach, marks: quick }, dim("Create a new room", look(Target::Create))]
   }
 
-  /// The rows of the rooms that fit in their panel, each in the colour of a row under the pointer
-  /// while it is.
+  /// The parts of the rows of the rooms that fit in their panel, the back of each in the colour of
+  /// a row under the pointer while it is.
   fn rows(&self, hall: &Hall) -> Vec<Part> {
     let rooms = hall.listed.rooms.iter().take(ROWS).zip(0_u32..);
     let shown = |(room, at): (&arena_protocol::Room, u32)| {
       let colour = if self.hover == Some(Target::Room(room.id)) { ROW_OVER } else { ROW };
       row(LIST[1] + f64::from(at) * ROW_STEP, &room.settings, room.players, colour)
     };
-    rooms.map(shown).collect()
+    rooms.flat_map(shown).collect()
   }
 
   /// The text of the field of the chat, pushed left as far as it passes the field, and its caret
@@ -369,28 +369,34 @@ pub(crate) fn dim(words: &str, [top, bottom]: [[u8; 3]; 2]) -> Part {
   Part { rect: CREATE, marks }
 }
 
-/// The row of a room of `settings` with `players` players in `colour` at the height `top`, as the
-/// lists of the rooms show it: its name clipped before the column of the mode, the short name of
-/// its mode, its count of players over its limit, and the name of its map clipped before the end
-/// of the row.
-pub(crate) fn row(top: f64, settings: &Settings, players: u8, colour: [u8; 3]) -> Part {
+/// The parts of the row of a room of `settings` with `players` players in `colour` at the height
+/// `top`, as the lists of the rooms show it: its back, its name clipped before the column of the
+/// mode, the short name of its mode, its count of players over its limit, and the name of its map
+/// clipped before the end of the row. Each is a part of its own, so that a new colour, a new name
+/// or a new count draws only its part.
+pub(crate) fn row(top: f64, settings: &Settings, players: u8, colour: [u8; 3]) -> [Part; 5] {
   let [x, w] = [LIST[0], LIST[2]];
-  let at = |column: usize, down: f64| [x + COLUMNS[column], top + down];
-  let name = text(&settings.name, at(0, 14.9), 12.0, WHITE, Anchor::Baseline);
+  let white = |words: &str, column: usize, down: f64| {
+    text(words, [x + COLUMNS[column], top + down], 12.0, WHITE, Anchor::Baseline)
+  };
+  let clipped = |right: f64, mark: Mark| {
+    let rect = [x, top, right, ROW_H];
+    Part { rect, marks: vec![Mark::Clipped { rect, marks: vec![mark] }] }
+  };
+  let alone = |column: usize, mark: Mark| {
+    let rect = [x + COLUMNS[column], top, COLUMNS[column + 1] - COLUMNS[column], ROW_H];
+    Part { rect, marks: vec![mark] }
+  };
+  let rect = [x, top, w, ROW_H];
   let count = format!("{players}/{}", settings.limit);
   let map = settings.map.map().map_or("", |(map, _)| map);
-  let rect = [x, top, w, ROW_H];
-  let marks = vec![
-    Mark::Round { rect, radius: ROW_RADIUS, colour },
-    Mark::Clipped { rect: [x, top, COLUMNS[1] - 6.0, ROW_H], marks: vec![name] },
-    text(short(settings.mode), at(1, 13.4), 12.0, WHITE, Anchor::Baseline),
-    text(&count, at(2, 13.4), 12.0, WHITE, Anchor::Baseline),
-    Mark::Clipped {
-      rect: [x, top, w - 6.0, ROW_H],
-      marks: vec![text(map, at(3, 13.4), 12.0, WHITE, Anchor::Baseline)],
-    },
-  ];
-  Part { rect, marks }
+  [
+    Part { rect, marks: vec![Mark::Round { rect, radius: ROW_RADIUS, colour }] },
+    clipped(COLUMNS[1] - 6.0, white(&settings.name, 0, 14.9)),
+    alone(1, white(short(settings.mode), 1, 13.4)),
+    alone(2, white(&count, 2, 13.4)),
+    clipped(w - 6.0, white(map, 3, 13.4)),
+  ]
 }
 
 /// The last lines of the chat that fit in it, each line of the chat wrapped to its width, each a

@@ -246,8 +246,8 @@ impl Creation {
     };
     parts.push(alone(help, &width));
     parts.extend(self.field(width));
-    parts.extend(List::ALL.map(|list| self.list(list)));
-    parts.extend(self.open.map(|(list, light)| self.values(list, light)));
+    parts.extend(List::ALL.into_iter().flat_map(|list| self.list(list)));
+    parts.extend(self.open.into_iter().flat_map(|(list, light)| self.values(list, light)));
     parts
   }
 
@@ -341,8 +341,10 @@ impl Creation {
     Part { rect: [x - reach, y - reach, w + 2.0 * reach, h + 2.0 * reach], marks }
   }
 
-  /// The field of the name, framed in red while START found it empty, with its text pushed left
-  /// as far as it passes the field, and its caret while it blinks on, a part of its own.
+  /// The frame of the field of the name, red while START found it empty, the text of the field
+  /// pushed left as far as it passes the field, and its caret while it blinks on, each a part of
+  /// its own, so that a key draws only the text and the caret. The back of the field lies in the
+  /// ground.
   fn field(&self, width: impl Fn(&str, Family, f64) -> f64) -> Vec<Part> {
     let [x, y, w, h] = FIELD;
     let (edge, colour) = if self.empty { (2.0, ERROR) } else { (1.0, FIELD_FOCUS) };
@@ -350,16 +352,15 @@ impl Creation {
     let shift = (typed - (w - 8.0)).max(0.0);
     let inside = [x + 1.0, y + 1.0, w - 2.0, h - 2.0];
     let name = text(&self.name, [x + 3.0 - shift, y + h / 2.0 + 0.5], 13.0, WHITE, Anchor::Middle);
-    let marks = vec![
-      Mark::Fill { rect: FIELD, colour: FIELD_BACK },
-      Mark::Frame {
-        rect: [x + edge / 2.0, y + edge / 2.0, w - edge, h - edge],
-        width: edge,
-        colour,
-      },
-      Mark::Clipped { rect: inside, marks: vec![name] },
+    let frame = Mark::Frame {
+      rect: [x + edge / 2.0, y + edge / 2.0, w - edge, h - edge],
+      width: edge,
+      colour,
+    };
+    let mut parts = vec![
+      Part { rect: FIELD, marks: vec![frame] },
+      Part { rect: inside, marks: vec![Mark::Clipped { rect: inside, marks: vec![name] }] },
     ];
-    let mut parts = vec![Part { rect: FIELD, marks }];
     if self.blink < BLINK / 2 {
       let rect = [(x + 3.0 + typed - shift + 1.0).min(x + w - 3.0), y + 3.0, 1.0, h - 6.0];
       let caret = Mark::Fill { rect, colour: WHITE };
@@ -368,9 +369,11 @@ impl Creation {
     parts
   }
 
-  /// The box of `list` in its look, with its chosen value, the line and the arrow at its right
-  /// end, grey for a list that holds one value alone.
-  fn list(&self, list: List) -> Part {
+  /// The parts of `list`: its box, with the line and the arrow at its right end, faded for a list
+  /// that holds one value alone, its edge in its look, and its chosen value, grey for a list that
+  /// holds one value alone. Each is a part of its own, so that a look draws only the edge and a
+  /// choice only the value. The line and the arrow lie apart from the edge.
+  fn list(&self, list: List) -> [Part; 3] {
     let rect @ [x, y, w, h] = list.rect();
     let target = Some(Target::List(list));
     let (fixed, open) = (list.fixed(), self.open.is_some_and(|(shown, _)| shown == list));
@@ -393,26 +396,30 @@ impl Creation {
     ];
     let value = &list.values()[self.chosen[list as usize]];
     let ink = if fixed { FIXED_INK } else { LIST_INK };
-    let marks = vec![
+    let back = vec![
       Mark::Gradient { rect, radius: LIST_RADIUS, top: LIST_TOP, bottom: LIST_BOTTOM },
-      Mark::Stroke {
-        segments: outline([x + 0.5, y + 0.5, w - 1.0, h - 1.0], LIST_RADIUS),
-        width: edge,
-        colour,
-      },
       Mark::Faded { opacity: if fixed { 0.3 } else { 1.0 }, marks: opener },
-      Mark::Clipped {
-        rect: [x + 1.0, y, w - 24.0, h],
-        marks: vec![text(value, [x + 6.0, y + h / 2.0 + 0.5], 12.0, ink, Anchor::Middle)],
-      },
     ];
-    Part { rect: [x - 0.25, y - 0.25, w + 0.5, h + 0.5], marks }
+    let line = Mark::Stroke {
+      segments: outline([x + 0.5, y + 0.5, w - 1.0, h - 1.0], LIST_RADIUS),
+      width: edge,
+      colour,
+    };
+    let shown = [x + 1.0, y, w - 24.0, h];
+    let value = text(value, [x + 6.0, y + h / 2.0 + 0.5], 12.0, ink, Anchor::Middle);
+    [
+      Part { rect, marks: back },
+      Part { rect: [x - 0.25, y - 0.25, w + 0.5, h + 0.5], marks: vec![line] },
+      Part { rect: shown, marks: vec![Mark::Clipped { rect: shown, marks: vec![value] }] },
+    ]
   }
 
-  /// The values of the open `list`, its chosen value in its own colour and the value `light` lit.
-  fn values(&self, list: List, light: usize) -> Part {
+  /// The parts of the values of the open `list`: their back, each value in its row, the chosen
+  /// value in its own colour and the value `light` lit, and their frame over the rows. Each row is
+  /// a part of its own, so that a move of the light draws only the two rows that it changes.
+  fn values(&self, list: List, light: usize) -> Vec<Part> {
     let rect @ [x, top, w, h] = list.dropped();
-    let mut marks = vec![Mark::Fill { rect, colour: VALUES_BACK }];
+    let mut parts = vec![Part { rect, marks: vec![Mark::Fill { rect, colour: VALUES_BACK }] }];
     for ((index, value), row) in list.values().iter().enumerate().zip(0_u32..) {
       let y = top + VALUE_ROW * f64::from(row);
       let back = if index == light {
@@ -420,16 +427,17 @@ impl Creation {
       } else {
         (index == self.chosen[list as usize]).then_some(CHOSEN)
       };
-      marks.extend(back.map(|colour| Mark::Fill { rect: [x, y, w, VALUE_ROW], colour }));
+      let shown = [x, y, w, VALUE_ROW];
+      let mut marks: Vec<Mark> =
+        back.map(|colour| Mark::Fill { rect: shown, colour }).into_iter().collect();
       let ink = if index == light { WHITE } else { LIST_INK };
       marks.push(text(value, [x + 6.0, y + VALUE_ROW / 2.0 + 0.5], 12.0, ink, Anchor::Middle));
+      parts.push(Part { rect: shown, marks });
     }
-    marks.push(Mark::Frame {
-      rect: [x + 0.5, top + 0.5, w - 1.0, h - 1.0],
-      width: 1.0,
-      colour: LIST_EDGE,
-    });
-    Part { rect, marks }
+    let frame =
+      Mark::Frame { rect: [x + 0.5, top + 0.5, w - 1.0, h - 1.0], width: 1.0, colour: LIST_EDGE };
+    parts.push(Part { rect, marks: vec![frame] });
+    parts
   }
 }
 
@@ -488,8 +496,8 @@ fn dropped([x, y, w, h]: [f64; 4], count: usize) -> [f64; 4] {
   [x, if y + h + tall <= STAGE[1] - 4.0 { y + h } else { y - tall }, w, tall]
 }
 
-/// The marks that no state changes: the stage, the labels, the commands, the note, and the
-/// heads of the preview.
+/// The marks that no state changes: the stage, the labels, the commands, the note, the heads of
+/// the preview, and the back of the field.
 fn ground() -> Part {
   let mut marks = backdrop("Set up your room, then click START !");
   marks.extend(LABELS.map(|(words, at, size)| text(words, at, size, HEAD, Anchor::Baseline)));
@@ -497,20 +505,23 @@ fn ground() -> Part {
   marks.push(text("One mode and one map for now.", NOTE, 12.0, NOTE_INK, Anchor::Baseline));
   marks.push(text("Your room in the list:", PREVIEW, 13.5, HEAD, Anchor::Baseline));
   marks.extend(HEADS.map(|(words, at)| text(words, at, 13.5, HEAD, Anchor::Baseline)));
+  marks.push(Mark::Fill { rect: FIELD, colour: FIELD_BACK });
   Part { rect: [0.0, 0.0, STAGE[0], STAGE[1]], marks }
 }
 
-/// The rows of the preview: the room of `settings`, with its player alone and its own look and
-/// edge, then the first rooms of `hall`.
+/// The parts of the rows of the preview: the room of `settings`, with its player alone and its own
+/// look and edge on its back, then the first rooms of `hall`.
 fn preview(settings: &Settings, hall: &Hall) -> Vec<Part> {
   let mut mine = row(ROWS_TOP, settings, 1, MINE);
-  let [x, y, w, h] = mine.rect;
+  let back = &mut mine[0];
+  let [x, y, w, h] = back.rect;
   let edge = outline([x + 0.5, y + 0.5, w - 1.0, h - 1.0], 3.0);
-  mine.marks.insert(1, Mark::Stroke { segments: edge, width: 1.0, colour: MINE_EDGE });
+  back.marks.push(Mark::Stroke { segments: edge, width: 1.0, colour: MINE_EDGE });
   let rooms = hall.rooms().iter().take(SHOWN - 1).zip(1_u32..);
-  let others = rooms
-    .map(|(room, at)| row(ROWS_TOP + ROW_STEP * f64::from(at), &room.settings, room.players, ROW));
-  [mine].into_iter().chain(others).collect()
+  let others = rooms.flat_map(|(room, at)| {
+    row(ROWS_TOP + ROW_STEP * f64::from(at), &room.settings, room.players, ROW)
+  });
+  mine.into_iter().chain(others).collect()
 }
 
 /// The rule of `mode` with its limit of `kills`.

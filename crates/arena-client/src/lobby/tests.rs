@@ -179,22 +179,26 @@ fn the_panel_shows_8_rows_each_with_its_name_clipped_its_mode_count_and_map_and_
   for (row, name) in [long].into_iter().chain(names.into_iter().take(7)).enumerate() {
     let (top, colour) = (tops[row], if row == 2 { [0x80, 0x55, 0x55] } else { [0x76, 0x34, 0x34] });
     let rect = [24.0, top, 647.95, 23.0];
-    let marks = vec![
-      Mark::Round { rect, radius: 3.0, colour },
-      Mark::Clipped {
-        rect: [24.0, top, 406.95, 23.0],
-        marks: vec![white(name, [32.0, names_at[row]], 12.0)],
+    let clipped = |right: f64, mark: Mark| {
+      let rect = [24.0, top, right, 23.0];
+      Part { rect, marks: vec![Mark::Clipped { rect, marks: vec![mark] }] }
+    };
+    let count = format!("{}/16", row + 1);
+    expected.extend([
+      Part { rect, marks: vec![Mark::Round { rect, radius: 3.0, colour }] },
+      clipped(406.95, white(name, [32.0, names_at[row]], 12.0)),
+      Part {
+        rect: [436.95, top, 54.0, 23.0],
+        marks: vec![white("DM", [436.95, texts_at[row]], 12.0)],
       },
-      white("DM", [436.95, texts_at[row]], 12.0),
-      white(&format!("{}/16", row + 1), [490.95, texts_at[row]], 12.0),
-      Mark::Clipped {
-        rect: [24.0, top, 641.95, 23.0],
-        marks: vec![white("Grey map", [570.95, texts_at[row]], 12.0)],
+      Part {
+        rect: [490.95, top, 80.000_000_000_000_06, 23.0],
+        marks: vec![white(&count, [490.95, texts_at[row]], 12.0)],
       },
-    ];
-    expected.push(Part { rect, marks });
+      clipped(641.95, white("Grey map", [570.95, texts_at[row]], 12.0)),
+    ]);
   }
-  assert_eq!(parts[3..11], expected);
+  assert_eq!(parts[3..43], expected);
   assert_eq!(lobby.cursor(), Cursor::Hand);
   lobby.press(&hall, [30.0, 280.0]);
   assert_eq!(lobby.release(&hall, [670.0, 260.0]), Some(Choice::Ask(Asked::Join(RoomId(8)))));

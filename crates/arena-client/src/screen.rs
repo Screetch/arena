@@ -232,16 +232,9 @@ impl<G: Glyphs + Writing> Screen<G> {
 
   /// The texture of `marks` on the rectangle `[x, y, width, height]` of units, whose units of
   /// `scale` pixels start at the pixel `corner`, with the pixel of its top left corner.
-  fn marked(
-    &self,
-    marks: &[Mark],
-    (scale, corner): (f64, [f64; 2]),
-    rect: [f64; 4],
-  ) -> (Tile, [i32; 2]) {
-    let edge = |axis: usize, end: f64| corner[axis] + (rect[axis] + end * rect[axis + 2]) * scale;
-    let left = [0, 1].map(|axis| edge(axis, 0.0).floor());
-    let extent = [0, 1].map(|axis| whole(edge(axis, 1.0).ceil() - left[axis]));
-    let mut picture = Picture::new(extent, scale, [corner[0] - left[0], corner[1] - left[1]]);
+  fn marked(&self, marks: &[Mark], placed: Placed, rect: [f64; 4]) -> (Tile, [i32; 2]) {
+    let ((scale, corner), (left, size)) = (placed, extent(placed, rect));
+    let mut picture = Picture::new(size, scale, [corner[0] - left[0], corner[1] - left[1]]);
     picture.marks(marks, self.painter.font());
     (self.painter.picture(&picture), left.map(pixel))
   }
@@ -389,6 +382,14 @@ fn texts(block: &Block, writing: &impl Writing) -> Option<(Picture, [i32; 2])> {
   Some((picture, low.map(pixel)))
 }
 
+/// The pixel of the top left corner and the size in pixels of the texture of the rectangle `rect`
+/// of units, whose units of `scale` pixels start at the pixel `corner`.
+fn extent((scale, corner): Placed, rect: [f64; 4]) -> ([f64; 2], [u32; 2]) {
+  let edge = |axis: usize, end: f64| corner[axis] + (rect[axis] + end * rect[axis + 2]) * scale;
+  let left = [0, 1].map(|axis| edge(axis, 0.0).floor());
+  (left, [0, 1].map(|axis| whole(edge(axis, 1.0).ceil() - left[axis])))
+}
+
 /// The advance in units of a text in a font of a family and a size in units, as `writing` measures
 /// it at `scale` pixels for each unit.
 fn units(writing: &impl Writing, scale: f64) -> impl Fn(&str, Family, f64) -> f64 {
@@ -421,7 +422,7 @@ mod tests {
   use arena_sim::moves::{Id, Line};
   use winit::keyboard::Key;
 
-  use super::{Map, Pen, Placed, Screen, units};
+  use super::{Map, Pen, Placed, Screen, extent, units};
   use crate::cells::{Glyph, Look, Patch};
   use crate::creation::Creation;
   use crate::feed::Feed;
@@ -466,11 +467,13 @@ mod tests {
     hall
   }
 
-  /// Each part of the lobby but the caret writes at least one text, so the texts that a frame
-  /// writes count the parts that it draws again: 20 at first, 6 of them on the ground, then none
-  /// for a frame with no change, the field for a key, the button under the pointer, the row under
-  /// it with the button that it left, and the new line of the chat. The caret hides with no
-  /// drawing. Then 9 new lines fill the chat, and a 10th moves each line up and draws only itself.
+  /// Each part of the lobby but the caret and the back of a row writes at least one text, so the
+  /// texts that a frame writes count the parts that it draws again: 18 at first, 6 of them on the
+  /// ground and none twice for the mode and the count that the two rows share, then none for a
+  /// frame with no change, the field for a key, the button under the pointer, the button that the
+  /// pointer left for the back of the row under it, and the new line of the chat. The caret hides
+  /// with no drawing. Then 9 new lines fill the chat, and a 10th moves each line up and draws only
+  /// itself.
   #[test]
   fn the_lobby_draws_again_only_the_parts_that_change() {
     let gpu = Gpu::held();
@@ -498,7 +501,7 @@ mod tests {
     counts.push(written(&mut screen, &lobby, &hall));
     hall.hear(lines(10..11), false);
     counts.push(written(&mut screen, &lobby, &hall));
-    assert_eq!(counts, [20, 0, 1, 1, 5, 1, 0, 9, 1]);
+    assert_eq!(counts, [18, 0, 1, 1, 1, 1, 0, 9, 1]);
   }
 
   /// The lines of the chat that Ann says, each its number in `numbers`.
@@ -533,58 +536,107 @@ mod tests {
     creation
   }
 
-  /// Each frame of the screen that creates a room draws again only the parts that change, as the
-  /// parts and the texts alone that the screen keeps count them: 15 at first, then none for a
-  /// frame with no change, the field, its caret and the row of the room of the player for a key,
-  /// none when the caret blinks off and the caret alone when it blinks on, START alone when the
-  /// pointer lights it and again when the pointer leaves it, the box of the list and its values
-  /// when the list opens, the values alone when the light moves, the box, the row of the room of
-  /// the player and the summary for a new setting, and none for a frame with no change.
+  /// An event of the screen that creates a room, of the server or of the window.
+  type Event = fn(&mut Creation, &mut Hall, &mut [u32; 2]);
+
+  /// The events that the test of the parts that the screen that creates a room draws again plays,
+  /// in their order.
+  fn events() -> [Event; 20] {
+    let blink: Event = |creation, _, _| (0..20).for_each(|_| creation.tick());
+    [
+      |_, _, _| {},
+      |creation, _, _| {
+        creation.key(&Key::Character("a".into()), true);
+      },
+      blink,
+      blink,
+      |creation, _, _| creation.point([428.95, 28.0]),
+      |creation, _, _| creation.point([601.95, 28.0]),
+      |creation, _, _| creation.point([205.0, 115.0]),
+      |creation, _, _| creation.point([205.0, 151.0]),
+      |creation, _, _| creation.point([205.0, 187.0]),
+      |creation, _, _| creation.point([575.0, 115.0]),
+      |creation, _, _| creation.point([575.0, 151.0]),
+      |creation, _, _| creation.point([205.0, 115.0]),
+      |creation, _, _| creation.press([205.0, 115.0]),
+      |creation, _, _| {
+        creation.release([205.0, 115.0]);
+      },
+      |creation, _, _| creation.point([205.0, 150.0]),
+      |creation, _, _| {
+        creation.press([205.0, 150.0]);
+        creation.release([205.0, 150.0]);
+      },
+      |creation, _, _| creation.refuse(Declined::Full),
+      |_, hall, _| {
+        let settings = Settings::new("Room 3".to_owned());
+        let room = Room { id: RoomId(3), settings, creator: String::new(), players: 2 };
+        hall.list(Listed { rooms: vec![room], players: Vec::new() });
+      },
+      |_, _, size| *size = [2878, 1800],
+      |_, _, _| {},
+    ]
+  }
+
+  /// The parts and the texts alone that `draw` draws again on `screen` at `placed`, as the screen
+  /// keeps them, with the pixels of their textures.
+  fn redrawn(
+    screen: &mut Screen<Halves>,
+    placed: Placed,
+    draw: impl FnOnce(&mut Screen<Halves>),
+  ) -> (usize, u32) {
+    let kept = screen.staged.iter().filter(|(at, _)| *at == placed);
+    let mut parts: Vec<Part> =
+      kept.flat_map(|(_, staged)| staged).map(|(part, _)| part.clone()).collect();
+    let pens: Vec<Pen> = screen.writs.keys().cloned().collect();
+    draw(screen);
+    let mut new = |part: &Part| {
+      let at = parts.iter().position(|one| one == part);
+      at.map(|at| parts.swap_remove(at)).is_none()
+    };
+    let staged = screen.staged.iter().flat_map(|(_, staged)| staged);
+    let mut drawn: Vec<[u32; 2]> =
+      staged.filter(|(part, _)| new(part)).map(|(part, _)| extent(placed, part.rect).1).collect();
+    let writs = screen.writs.iter().filter(|(pen, _)| !pens.contains(pen));
+    drawn.extend(writs.map(|(_, (_, written))| written.size));
+    (drawn.len(), drawn.iter().map(|[width, height]| width * height).sum())
+  }
+
+  /// Each event of the screen that creates a room, at the scale 3.42 of a window of 1440 by 900
+  /// points at a density of 2, draws again only the parts that it changes, as the parts and the
+  /// texts alone that the screen keeps count them, each with the pixels of its texture: 27 parts
+  /// and 6 texts at first, two rows sharing their mode, then none for a frame with no change; the
+  /// text of the field, its caret and the name in the row of the room of the player for a key;
+  /// none when the caret blinks off and the caret when it blinks on; START when the pointer comes
+  /// over it, START and Cancel when it moves to Cancel, then the edge of a list and the part that
+  /// the pointer left for each list that opens, and the edge of Packs alone for the fixed list
+  /// Mode, which keeps its look, and none for Map; the edge of Players when the pointer comes over
+  /// it and when it presses it; the back, the frame and the 7 rows of the values when the list
+  /// opens; the two rows that the light leaves and takes; the edge and the value of the list, the
+  /// count of the row and the summary for a new value; the refusal; the name and the count of the
+  /// new room of the server; each part but the texts, which move, for a new size of the window;
+  /// and none for a frame with no change.
   #[test]
-  fn the_screen_that_creates_a_room_draws_again_only_the_parts_that_change() {
+  fn each_event_of_the_screen_that_creates_a_room_draws_again_only_the_parts_that_it_changes() {
     let gpu = Gpu::held();
     let mut screen = Screen::new(gpu.painter(), FIRST);
-    let (hall, size) = (hall(), [700, 500]);
-    let held = |screen: &Screen<Halves>| -> (Vec<Part>, Vec<Pen>) {
-      let staged = screen.staged.iter().flat_map(|(_, staged)| staged);
-      (staged.map(|(part, _)| part.clone()).collect(), screen.writs.keys().cloned().collect())
-    };
-    let drawn = |screen: &mut Screen<Halves>, creation: &Creation| {
-      let (mut parts, pens) = held(screen);
-      gpu.painted(size, |target| screen.creation(creation, &hall, size, target));
-      let (now, writs) = held(screen);
-      let mut kept = |part: &Part| {
-        let at = parts.iter().position(|one| one == part);
-        at.map(|at| parts.swap_remove(at)).is_some()
-      };
-      now.iter().filter(|part| !kept(part)).count()
-        + writs.iter().filter(|pen| !pens.contains(pen)).count()
-    };
-    let mut creation = Creation::default();
-    let mut counts = vec![drawn(&mut screen, &creation)];
-    counts.push(drawn(&mut screen, &creation));
-    creation.key(&Key::Character("a".into()), true);
-    counts.push(drawn(&mut screen, &creation));
-    for _ in 0..2 {
-      for _ in 0..20 {
-        creation.tick();
-      }
-      counts.push(drawn(&mut screen, &creation));
+    let (mut creation, mut hall, mut size) = (Creation::default(), hall(), [2880, 1800]);
+    let mut counts = Vec::new();
+    for event in [(|_, _, _| {}) as Event].into_iter().chain(events()) {
+      event(&mut creation, &mut hall, &mut size);
+      counts.push(redrawn(&mut screen, fit(size), |screen| {
+        gpu.painted(size, |target| screen.creation(&creation, &hall, size, target));
+      }));
     }
-    for at in [[428.95, 28.0], [20.0, 480.0]] {
-      creation.point(at);
-      counts.push(drawn(&mut screen, &creation));
-    }
-    creation.press([200.0, 115.0]);
-    creation.release([200.0, 115.0]);
-    counts.push(drawn(&mut screen, &creation));
-    creation.point([200.0, 240.0]);
-    counts.push(drawn(&mut screen, &creation));
-    creation.press([200.0, 240.0]);
-    creation.release([200.0, 240.0]);
-    counts.push(drawn(&mut screen, &creation));
-    counts.push(drawn(&mut screen, &creation));
-    assert_eq!(counts, [15, 0, 3, 0, 1, 1, 1, 2, 1, 3, 0]);
+    let (parts, pixels): (Vec<usize>, Vec<u32>) = counts.into_iter().unzip();
+    assert_eq!(parts, [33, 0, 3, 0, 1, 1, 2, 2, 2, 2, 1, 0, 1, 1, 9, 2, 4, 1, 2, 27, 0]);
+    assert_eq!(
+      pixels,
+      [
+        6_009_056, 0, 234_314, 0, 260, 49_500, 90_312, 81_060, 80_496, 80_496, 40_248, 0, 40_248,
+        40_248, 529_392, 70_932, 73_166, 81, 110_049, 6_008_622, 0
+      ]
+    );
   }
 
   /// The parts of the screen that creates a room with an open list, a refusal and START under
