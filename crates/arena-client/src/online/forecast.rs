@@ -7,7 +7,7 @@
 
 use arena_sim::clip::{Clip, Effect};
 use arena_sim::map::FIRST;
-use arena_sim::moves::{Id, Seeded, Spawn, Start, Take, Taking, World};
+use arena_sim::moves::{Id, Line, Seeded, Spawn, Start, Take, Taking, World};
 
 use crate::hit::Counter;
 
@@ -93,7 +93,8 @@ impl Forecast {
   /// client lost stays. A predicted start that the server made at that step by the same fighter, of
   /// the same kind, stays, and any other ends, as does a take of a pack that the server gives to
   /// another fighter or at another step. A hit that ends ends the counter, unless another hit that
-  /// the server made or that waits for its decision plays it. Gives what the client did not
+  /// the server made or that waits for its decision plays it. The end of a round ends the effects
+  /// and the takes of each predicted start of its step or before. Gives what the client did not
   /// predict, and each hit, which the shown world plays.
   pub(super) fn decide(&mut self, step: u64, starts: Option<&[Start]>) -> Vec<Start> {
     let Some(starts) = starts else {
@@ -115,6 +116,11 @@ impl Forecast {
         }
       }
       fresh.push(*start);
+    }
+    for won in starts.iter().filter(|start| matches!(start, Start::Line(Line::Won(_)))) {
+      for foreseen in self.foreseen.iter_mut().filter(|foreseen| foreseen.step <= step) {
+        foreseen.world.start(won);
+      }
     }
     let given =
       |id: u32| fresh.iter().any(|start| matches!(start, Start::Take(take) if take.pack.id == id));

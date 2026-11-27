@@ -11,8 +11,8 @@ use arena_protocol::{
 use arena_sim::clip::{Clip, Effect};
 use arena_sim::map::FIRST;
 use arena_sim::moves::{
-  Cue, Fighter, Id, Impact, Intents, Key, Line, Pack, PackKind, Placing, START, Seeded, Shot,
-  Spawn, Start, Take, Taking, World,
+  Cue, Fighter, Id, Impact, Intents, Key, Line, Pack, PackKind, Placing, SPAWNS, START, Seeded,
+  Shot, Spawn, Start, Take, Taking, World,
 };
 
 use super::fake::{End, Faults, Net, Script};
@@ -418,6 +418,61 @@ fn the_other_fighters_move_between_two_states_about_100_ms_in_the_past_and_jump_
   play(&mut session, &net, idle());
   let shown = state_of(&session).state().step();
   assert_eq!(shown, last - 4, "a client far behind catches up at once");
+}
+
+/// The player kills the other fighter with lightnings in a world that ends its rounds at 1 kill:
+/// the shown step of the end logs his kill and his win in yellow, and shows the other fighter at
+/// once at the point where it rose, never as a slide.
+#[test]
+fn the_end_of_a_round_logs_the_win_and_shows_each_fighter_at_once_where_it_rose() {
+  const OTHER: Id = Id(9);
+  let net = Net::new(Faults::default());
+  {
+    let mut server = net.borrow_mut();
+    server.world().end_rounds_at(1);
+    assert!(server.world().add(OTHER, 1));
+    server.name(OTHER, "Other");
+  }
+  let mut session = connected(&net);
+  let aim = [START[0] + 100.0, START[1] - 60.0];
+  let firing = Intents { keys: [false; 5], aim, button: true, slot: 2, role: 3 };
+  for _ in 0..400 {
+    play(&mut session, &net, firing);
+    let Some(scene) = session.scene() else { continue };
+    let lines = scene.feed.lines();
+    if lines.back().is_none_or(|line| line.verb != "won the round") {
+      continue;
+    }
+    let ended: Vec<_> =
+      lines.iter().map(|line| (line.subject.clone(), line.verb, line.colour)).collect();
+    let player = || "Player".to_owned();
+    assert_eq!(ended, [(player(), "killed", MINE), (player(), "won the round", MINE)]);
+    let shown = &scene.fighters[&OTHER];
+    assert!(SPAWNS.iter().any(|&[x, _]| shown.x.to_bits() == x.to_bits()), "{}", shown.x);
+    return;
+  }
+  panic!("the round ends");
+}
+
+/// An effect that the fighter of the player starts.
+fn air_jump(by: Id) -> Start {
+  let at = [START[0], START[1]];
+  let (rotation, scale_y, wounded, early, impact) = (0.0, 1.0, None, false, None);
+  Start::Effect(Cue { effect: Effect::AirJump, at, rotation, scale_y, by, wounded, early, impact })
+}
+
+/// A predicted effect of the player that the server confirms plays on, unless the server ends a
+/// round at its step, which ends it.
+#[test]
+fn the_end_of_a_round_ends_each_effect_that_the_client_predicted_before_it() {
+  for (end, plays) in [(Vec::new(), true), (vec![Start::Line(Line::Won(Id(9)))], false)] {
+    let mut forecast = super::forecast::Forecast::new(ME);
+    forecast.step(1, &[air_jump(ME)], 0);
+    let mut starts = vec![air_jump(ME)];
+    starts.extend(end);
+    assert_eq!(forecast.decide(1, Some(&starts)).len(), starts.len() - 1);
+    assert_eq!(forecast.effects().next().is_some(), plays);
+  }
 }
 
 #[test]

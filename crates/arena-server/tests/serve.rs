@@ -23,8 +23,8 @@ use arena_protocol::{
 use arena_server::{Error, run, serve};
 use arena_sim::map::FIRST;
 use arena_sim::moves::{
-  Fighter, Id, Impact, Intents, Key, Pack, PackKind, Placing, SPAWNS, START, Spray, Start, Take,
-  World,
+  Fighter, Id, Impact, Intents, Key, Line, Pack, PackKind, Placing, SPAWNS, START, Spray, Start,
+  Take, World,
 };
 use futures_util::{SinkExt, StreamExt};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -601,6 +601,75 @@ async fn one_walks_over_a_heal_and_both_see_the_same_take() {
   assert_eq!(fighters(&first.shared)[&walker].life, 100);
   let world = World::from_state(FIRST, first.shared.world);
   assert!(world.packs().iter().all(|standing| standing.id != 0));
+}
+
+/// The next state of `socket` that holds the end of a round, while `seen` keeps the most kills that
+/// each fighter held in a state before it.
+async fn ended(socket: &mut Socket, seen: &mut BTreeMap<Id, u32>) -> State {
+  until(socket, |state| {
+    let won =
+      state.shared.starts.iter().flatten().any(|start| matches!(start, Start::Line(Line::Won(_))));
+    if !won {
+      for (id, fighter) in fighters(&state.shared) {
+        let most = seen.entry(id).or_default();
+        *most = (*most).max(fighter.kills);
+      }
+    }
+    won
+  })
+  .await
+}
+
+/// In a room with the limit of 10 kills and no packs, one kills the other with lightnings. The
+/// other leaves for the lobby at each death and enters the room again, so that his new fighter
+/// stands at once before the first, with no protection. The tenth kill ends the round: both see
+/// the same state, whose last line is the win of the first, with each fighter at one of the
+/// [`SPAWNS`] with its full life and no kill, one step later when the state holds a step after the
+/// end, and the first held 9 kills before it.
+#[tokio::test]
+#[expect(clippy::float_cmp, reason = "a point of the spawns and a step of fall are whole units")]
+async fn a_fighter_that_reaches_the_limit_of_kills_of_the_room_wins_the_round() {
+  let address = started().await;
+  let (mut one, shooter) = signed(address, "One").await;
+  lobby(&mut one).await;
+  let settings = Settings { kills: 10, packs: false, ..Settings::new("Ten".to_owned()) };
+  entered(&mut one, &Client::Create(settings)).await;
+  let (mut two, target) = signed(address, "Two").await;
+  lobby(&mut two).await;
+  entered(&mut two, &Client::Join(RoomId(1))).await;
+  let aim = [START[0] + 100.0, START[1] - 60.0];
+  let firing = Intents { keys: [false; 5], aim, button: true, slot: 2, role: 3 };
+  send(&mut one, &Client::Intents(Steps { sequence: 1, intents: [firing; REPEATS] })).await;
+  let mut seen = BTreeMap::new();
+  let dying = async {
+    for _ in 0..9 {
+      until(&mut two, |state| fighters(&state.shared).get(&target).is_some_and(Fighter::downed))
+        .await;
+      send(&mut two, &Client::Leave).await;
+      assert!(matches!(told(&mut two).await, Server::Lobby(_)));
+      entered(&mut two, &Client::Join(RoomId(1))).await;
+    }
+    ended(&mut two, &mut BTreeMap::new()).await
+  };
+  let (first, second) = tokio::join!(ended(&mut one, &mut seen), dying);
+  assert_eq!(first.shared, second.shared);
+  let lines: Vec<Line> = first
+    .shared
+    .starts
+    .iter()
+    .flatten()
+    .filter_map(|start| if let Start::Line(line) = start { Some(*line) } else { None })
+    .collect();
+  assert_eq!(
+    lines[lines.len() - 2..],
+    [Line::Killed { by: shooter, of: target }, Line::Won(shooter)]
+  );
+  assert_eq!((seen[&shooter], seen[&target]), (9, 0));
+  for fighter in fighters(&first.shared).values() {
+    assert_eq!((fighter.life, fighter.kills, fighter.down_time), (fighter.most(), 0, 0));
+    let spawned = |&[x, y]: &[f64; 2]| fighter.x == x && (fighter.y == y || fighter.y == y + 1.0);
+    assert!(SPAWNS.iter().any(spawned), "{:?}", [fighter.x, fighter.y]);
+  }
 }
 
 #[tokio::test]

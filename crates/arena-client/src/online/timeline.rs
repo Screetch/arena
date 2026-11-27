@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, VecDeque};
 use arena_protocol::Shared;
 use arena_sim::clip::Effect;
 use arena_sim::map::FIRST;
-use arena_sim::moves::{Fighter, Id, Seeded, Start, World};
+use arena_sim::moves::{Fighter, Id, Line, Seeded, Start, World};
 
 use super::forecast::Forecast;
 
@@ -23,7 +23,7 @@ pub(super) struct Timeline {
   /// What each step after the shown step started.
   starts: BTreeMap<u64, Vec<Start>>,
   /// The step of the last warp of each fighter of the last state, which the simulation makes in one
-  /// step.
+  /// step, or of the last end of a round, at which each fighter rises at once.
   jumped: BTreeMap<Id, u64>,
   /// A world with no fighter, which plays the effects and the drops of each shown step. Its
   /// chance never draws, since it throws no shot and asks no burst.
@@ -52,20 +52,23 @@ impl Timeline {
   /// Takes a state that is newer than the last one.
   pub(super) fn take(&mut self, shared: Shared) {
     let last = shared.world.step();
+    let world = World::from_state(FIRST, shared.world);
     for (step, started) in (0..=last).rev().zip(shared.starts.into_iter().rev()) {
+      let mut jump = |id: Id| {
+        let at = self.jumped.entry(id).or_insert(step);
+        *at = (*at).max(step);
+      };
       for start in &started {
-        if let Start::Effect(cue) = start
-          && cue.effect == Effect::WarpTrail
-        {
-          let at = self.jumped.entry(cue.by).or_insert(step);
-          *at = (*at).max(step);
+        match start {
+          Start::Effect(cue) if cue.effect == Effect::WarpTrail => jump(cue.by),
+          Start::Line(Line::Won(_)) => world.fighters().keys().copied().for_each(&mut jump),
+          _ => {}
         }
       }
       if step > self.step {
         self.starts.insert(step, started);
       }
     }
-    let world = World::from_state(FIRST, shared.world);
     self.jumped.retain(|id, _| world.fighters().contains_key(id));
     self.states.push_back(world);
   }

@@ -1,6 +1,6 @@
 //! A room of the server: one game of the shared simulation on the map of its settings, with its
-//! packs when its settings ask for them, the fighter of each of its players, the queue of the
-//! intents of each player, and the states to send.
+//! packs when its settings ask for them, its rounds to the limit of kills of its settings, the
+//! fighter of each of its players, the queue of the intents of each player, and the states to send.
 
 use std::collections::VecDeque;
 use std::mem;
@@ -46,7 +46,8 @@ struct Queue {
 
 impl Room {
   /// The room of `settings`, which [`settled`] checked, with no player. Its world places its packs
-  /// as `placing` says when the settings ask for packs, and else no pack.
+  /// as `placing` says when the settings ask for packs, and else no pack, and ends a round when a
+  /// fighter reaches the limit of kills of the settings.
   ///
   /// [`settled`]: arena_protocol::settled
   #[expect(clippy::expect_used, reason = "settled checks that the game holds the map")]
@@ -56,6 +57,7 @@ impl Room {
     if settings.packs {
       world.place(placing);
     }
+    world.end_rounds_at(settings.kills.into());
     Self { settings, map, world, players: Vec::new(), starts: Vec::new() }
   }
 

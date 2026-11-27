@@ -1,5 +1,5 @@
 //! The lines of the log of the fights, which a step of the world makes as [`Start::Line`] for
-//! each kill, each leave of the world and each take of a doom.
+//! each kill, each leave of the world, each take of a doom and each end of a round.
 //!
 //! [`Start::Line`]: super::Start::Line
 
@@ -24,6 +24,8 @@ pub enum Line {
   FlewTooNearTheSun(Id),
   /// The fighter took a doom.
   Doomed(Id),
+  /// The kill of the fighter brought it to the limit of kills of its world, and ended the round.
+  Won(Id),
 }
 
 impl Line {
@@ -32,7 +34,8 @@ impl Line {
     let (Self::Killed { by: id, .. }
     | Self::FellOffMap(id)
     | Self::FlewTooNearTheSun(id)
-    | Self::Doomed(id)) = self;
+    | Self::Doomed(id)
+    | Self::Won(id)) = self;
     id
   }
 
@@ -43,6 +46,7 @@ impl Line {
       Self::FellOffMap(_) => "fell off map",
       Self::FlewTooNearTheSun(_) => "flew too near the sun",
       Self::Doomed(_) => "may R.I.P",
+      Self::Won(_) => "won the round",
     }
   }
 
@@ -50,7 +54,7 @@ impl Line {
   pub fn object(self) -> Option<Id> {
     match self {
       Self::Killed { of, .. } => Some(of),
-      Self::FellOffMap(_) | Self::FlewTooNearTheSun(_) | Self::Doomed(_) => None,
+      Self::FellOffMap(_) | Self::FlewTooNearTheSun(_) | Self::Doomed(_) | Self::Won(_) => None,
     }
   }
 }

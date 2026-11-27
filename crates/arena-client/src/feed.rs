@@ -3,10 +3,10 @@
 //!
 //! The server decides each line, and the log keeps the last 4 lines, each with the names that its
 //! fighters had at its step and the colour that it has for the player: yellow when his fighter
-//! killed another, red when his fighter is the second fighter of the line, or the first with no
-//! second, and grey else. The log and the message stand on stages of 700 by 500 units at one scale,
-//! the least of the two stretches of the view: the stage of the log at the top right of the view,
-//! and the stage of the message at its top, in its middle.
+//! killed another or won the round, red when his fighter is the second fighter of the line, or the
+//! first with no second, and grey else. The log and the message stand on stages of 700 by 500
+//! units at one scale, the least of the two stretches of the view: the stage of the log at the
+//! top right of the view, and the stage of the message at its top, in its middle.
 
 use std::collections::{BTreeMap, VecDeque};
 
@@ -144,6 +144,7 @@ impl Feed {
         self.said = Some(Said { name: name(object), age: 0 });
         MINE
       }
+      _ if line == Line::Won(me) => MINE,
       _ if object.unwrap_or(subject) == me => HURT,
       _ => OTHER,
     };

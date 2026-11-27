@@ -17,8 +17,8 @@ use std::collections::BTreeMap;
 
 use super::shot::{Kind, Launch};
 use super::{
-  Burst, Drop, Drops, Fighter, Id, Intents, Key, Line, Placing, START, Seeded, Shot, Spawn, Spray,
-  Start, State, World,
+  Burst, Drop, Drops, Fighter, Id, Intents, Key, Line, Placing, SPAWNS, START, Seeded, Shot, Spawn,
+  Spray, Start, State, World,
 };
 use crate::clip::{Clip, Effect};
 use crate::map::{Block, FIRST, Map};
@@ -549,6 +549,111 @@ fn a_fighter_with_no_life_takes_no_hit() {
   let (mut world, started) = struck(0);
   assert_eq!((target(&mut world, Id(2)).life, hits(&started)), (0, 0));
   assert_eq!(lines(&started), []);
+}
+
+/// A step of a bout in which the fighter strikes the target 1 with lightnings: a hand puts that
+/// target back before the fighter with no protection at each of its rises, and puts the target 3
+/// out of the world at the step 1.
+fn bout(world: &mut World<Seeded>, firing: Intents, step: u32) -> Vec<Start> {
+  if step == 1 {
+    target(world, Id(4)).y = 99_999.0;
+  }
+  let foe = target(world, Id(2));
+  if foe.safe != 0 {
+    (foe.x, foe.y, foe.safe) = (900.0, 1749.0, 0);
+  }
+  assert!(world.intend(ME, firing));
+  world.frame()
+}
+
+/// A bout to the end of its round: the step of the end, each line of the log with the kills of
+/// each fighter after its step, and what the step of the end started.
+struct Round {
+  step: u32,
+  lines: Vec<(Line, Vec<u32>)>,
+  started: Vec<Start>,
+}
+
+/// Plays a bout until the fighter wins the round, while a world from a copy of the state at the
+/// step 100 gives the same steps and the same state, and asserts that shots fly at the end.
+fn round(world: &mut World<Seeded>, firing: Intents) -> Round {
+  let (mut copy, mut lines, mut step) = (None, Vec::new(), 0);
+  loop {
+    step += 1;
+    assert!(step < 2000, "the round ends");
+    let flying = !world.shots().is_empty();
+    let started = bout(world, firing, step);
+    if let Some(copy) = &mut copy {
+      assert_eq!(bout(copy, firing, step), started, "step {step}");
+      assert_eq!(copy.state(), world.state(), "step {step}");
+    } else if step == 100 {
+      copy = Some(World::from_state(FIRST, world.state().clone()));
+    }
+    let kills: Vec<u32> = world.fighters().values().map(|fighter| fighter.kills).collect();
+    for start in &started {
+      if let Start::Line(line) = start {
+        lines.push((*line, kills.clone()));
+      }
+    }
+    if started.contains(&Start::Line(Line::Won(ME))) {
+      assert!(copy.is_some() && flying);
+      return Round { step, lines, started };
+    }
+  }
+}
+
+/// In a world with the limit of 3 kills and packs on its spots, the fighter kills the target 1
+/// three times, and the target 3 falls out of the world, which counts for nobody. The third kill
+/// ends the round at its step with the line of the end last: each fighter rises at one of the
+/// [`SPAWNS`] with its full life and no kill, the shots, the effects, the drops in flight and the
+/// takes end, no pack stands, and the next sync places the packs of a new world. A world from a
+/// copy of the state at the step 100 gives the same steps and the same state to that point.
+#[test]
+fn a_round_ends_at_the_kill_that_brings_a_fighter_to_the_limit() {
+  let (mut world, intents, _) = arena(&["3", "820", "1750", "1"]);
+  world.place(Placing::Spots);
+  world.end_rounds_at(3);
+  let firing = Intents { slot: 2, button: true, aim: [950.0, 1700.0], ..intents };
+  let Round { step, lines, started } = round(&mut world, firing);
+  let killed = Line::Killed { by: ME, of: Id(2) };
+  let none = vec![0; 4];
+  assert_eq!(
+    lines,
+    [
+      (Line::FellOffMap(Id(4)), none.clone()),
+      (killed, vec![1, 0, 0, 0]),
+      (killed, vec![2, 0, 0, 0]),
+      (killed, none.clone()),
+      (Line::Won(ME), none),
+    ]
+  );
+  assert_eq!(started.last(), Some(&Start::Line(Line::Won(ME))));
+  let won = Line::Won(ME);
+  assert_eq!((won.subject(), won.verb(), won.object()), (ME, "won the round", None));
+  for fighter in world.fighters().values() {
+    let risen = (fighter.life, fighter.kills, fighter.down_time, fighter.safe, fighter.last_hit);
+    assert_eq!(risen, (fighter.most(), 0, 0, 10, None), "{fighter:?}");
+    assert!(SPAWNS.contains(&[fighter.x, fighter.y]), "{fighter:?}");
+  }
+  assert!(world.shots().is_empty() && world.state().bursts.is_empty());
+  assert!(world.effects().is_empty() && world.drops().live().is_empty());
+  assert!(world.takes().is_empty() && world.packs().is_empty());
+  let mut fresh = World::new(FIRST, Seeded::new(1));
+  fresh.place(Placing::Spots);
+  for _ in 0..40 {
+    fresh.frame();
+  }
+  let points = |world: &World<Seeded>| -> Vec<_> {
+    world.packs().iter().map(|pack| (pack.kind, pack.x, pack.y)).collect()
+  };
+  let mut waited = 0;
+  while world.packs().is_empty() {
+    waited += 1;
+    bout(&mut world, firing, step + waited);
+  }
+  assert!(waited <= 4, "{waited}");
+  assert_eq!(points(&world), points(&fresh));
+  assert!(!points(&fresh).is_empty());
 }
 
 /// A fighter that goes down with the button held throws no shot, takes no role and no weapon
