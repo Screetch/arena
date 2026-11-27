@@ -421,7 +421,7 @@ mod tests {
   use arena_sim::moves::{Id, Line};
   use winit::keyboard::Key;
 
-  use super::{Map, Placed, Screen, units};
+  use super::{Map, Pen, Placed, Screen, units};
   use crate::cells::{Glyph, Look, Patch};
   use crate::creation::Creation;
   use crate::feed::Feed;
@@ -533,37 +533,58 @@ mod tests {
     creation
   }
 
-  /// The texts that each frame of the screen that creates a room writes count the parts that it
-  /// draws again: 34 at first, then none for a frame with no change, the field and the row of the
-  /// room of the player, with its 4 texts, for a key, none for the blink of the caret, the box of
-  /// the list and its 7 values when the list opens, the 7 values alone when the light moves, and
-  /// none when the pointer leaves the list.
+  /// Each frame of the screen that creates a room draws again only the parts that change, as the
+  /// parts and the texts alone that the screen keeps count them: 15 at first, then none for a
+  /// frame with no change, the field, its caret and the row of the room of the player for a key,
+  /// none when the caret blinks off and the caret alone when it blinks on, START alone when the
+  /// pointer lights it and again when the pointer leaves it, the box of the list and its values
+  /// when the list opens, the values alone when the light moves, the box, the row of the room of
+  /// the player and the summary for a new setting, and none for a frame with no change.
   #[test]
   fn the_screen_that_creates_a_room_draws_again_only_the_parts_that_change() {
     let gpu = Gpu::held();
     let mut screen = Screen::new(gpu.painter(), FIRST);
     let (hall, size) = (hall(), [700, 500]);
-    let written = |screen: &mut Screen<Halves>, creation: &Creation| {
+    let held = |screen: &Screen<Halves>| -> (Vec<Part>, Vec<Pen>) {
+      let staged = screen.staged.iter().flat_map(|(_, staged)| staged);
+      (staged.map(|(part, _)| part.clone()).collect(), screen.writs.keys().cloned().collect())
+    };
+    let drawn = |screen: &mut Screen<Halves>, creation: &Creation| {
+      let (mut parts, pens) = held(screen);
       gpu.painted(size, |target| screen.creation(creation, &hall, size, target));
-      screen.painter.font().written.take()
+      let (now, writs) = held(screen);
+      let mut kept = |part: &Part| {
+        let at = parts.iter().position(|one| one == part);
+        at.map(|at| parts.swap_remove(at)).is_some()
+      };
+      now.iter().filter(|part| !kept(part)).count()
+        + writs.iter().filter(|pen| !pens.contains(pen)).count()
     };
     let mut creation = Creation::default();
-    let mut counts = vec![written(&mut screen, &creation)];
-    counts.push(written(&mut screen, &creation));
+    let mut counts = vec![drawn(&mut screen, &creation)];
+    counts.push(drawn(&mut screen, &creation));
     creation.key(&Key::Character("a".into()), true);
-    counts.push(written(&mut screen, &creation));
-    for _ in 0..20 {
-      creation.tick();
+    counts.push(drawn(&mut screen, &creation));
+    for _ in 0..2 {
+      for _ in 0..20 {
+        creation.tick();
+      }
+      counts.push(drawn(&mut screen, &creation));
     }
-    counts.push(written(&mut screen, &creation));
+    for at in [[428.95, 28.0], [20.0, 480.0]] {
+      creation.point(at);
+      counts.push(drawn(&mut screen, &creation));
+    }
     creation.press([200.0, 115.0]);
     creation.release([200.0, 115.0]);
-    counts.push(written(&mut screen, &creation));
+    counts.push(drawn(&mut screen, &creation));
     creation.point([200.0, 240.0]);
-    counts.push(written(&mut screen, &creation));
-    creation.point([20.0, 480.0]);
-    counts.push(written(&mut screen, &creation));
-    assert_eq!(counts, [34, 0, 5, 0, 8, 7, 0]);
+    counts.push(drawn(&mut screen, &creation));
+    creation.press([200.0, 240.0]);
+    creation.release([200.0, 240.0]);
+    counts.push(drawn(&mut screen, &creation));
+    counts.push(drawn(&mut screen, &creation));
+    assert_eq!(counts, [15, 0, 3, 0, 1, 1, 1, 2, 1, 3, 0]);
   }
 
   /// The parts of the screen that creates a room with an open list, a refusal and START under
