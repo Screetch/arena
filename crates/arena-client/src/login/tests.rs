@@ -15,28 +15,28 @@ fn line(text: &str, at: [f64; 2], size: f64, colour: [u8; 3], anchor: Anchor) ->
 }
 
 /// The marks of a box that holds `value`, with its caret at `caret` when it shows, the button in
-/// `button`, and the message of a fault when it has one, in the order of its parts: the ground with
-/// the fault, the button, the text of the field and the caret.
+/// `button`, and the message of a fault when it has one, in the order of its parts: the ground, the
+/// button, the fault, the frame of the field, its text and the caret.
 fn shown(value: &str, caret: Option<f64>, button: [[u8; 3]; 2], fault: Option<&str>) -> Vec<Mark> {
   const BACK: [u8; 3] = [0x22, 0x22, 0x22];
   const WHITE: [u8; 3] = [0xff; 3];
-  let mut marks = vec![Mark::Round { rect: [0.0, 0.0, 288.0, 122.9], radius: 4.5, colour: BACK }];
-  if fault.is_some() {
+  let [top, bottom] = button;
+  let mut marks = vec![
+    Mark::Round { rect: [0.0, 0.0, 288.0, 122.9], radius: 4.5, colour: BACK },
+    line("Login name :", [15.0, 24.0], 13.0, WHITE, Anchor::Top),
+    Mark::Fill { rect: [14.85, 42.5, 256.0, 20.8], colour: WHITE },
+    Mark::Gradient { rect: [58.25, 86.3, 171.5, 21.0], top, bottom },
+    line("LOGIN !", [144.0, 97.3], 16.0, WHITE, Anchor::Centre),
+  ];
+  if let Some(message) = fault {
     marks.push(Mark::Round { rect: [0.0, 112.9, 288.0, 32.0], radius: 4.5, colour: BACK });
+    marks.push(line(message, [15.0, 124.9], 12.0, [0xff, 0x6b, 0x6b], Anchor::Top));
   }
-  marks.push(line("Login name :", [15.0, 24.0], 13.0, WHITE, Anchor::Top));
-  marks.push(Mark::Fill { rect: [14.85, 42.5, 256.0, 20.8], colour: WHITE });
   marks.push(if fault.is_some() {
     Mark::Frame { rect: [15.85, 43.5, 254.0, 18.8], width: 2.0, colour: [0xe0, 0x31, 0x31] }
   } else {
     Mark::Frame { rect: [15.35, 43.0, 255.0, 19.8], width: 1.0, colour: [0; 3] }
   });
-  if let Some(message) = fault {
-    marks.push(line(message, [15.0, 124.9], 12.0, [0xff, 0x6b, 0x6b], Anchor::Top));
-  }
-  let [top, bottom] = button;
-  marks.push(Mark::Gradient { rect: [58.25, 86.3, 171.5, 21.0], top, bottom });
-  marks.push(line("LOGIN !", [144.0, 97.3], 16.0, WHITE, Anchor::Centre));
   marks.push(line(value, [18.85, 44.5], 15.0, [0; 3], Anchor::Top));
   if let Some(x) = caret {
     marks.push(Mark::Fill { rect: [x, 45.5, 1.0, 14.8], colour: [0; 3] });
@@ -71,7 +71,8 @@ fn the_box_draws_the_marks_of_each_fault_at_their_places_sizes_and_colours() {
   assert_eq!(login.parts(width)[0].rect[3], 122.9);
   assert_eq!(login.key(&Key::Named(NamedKey::Enter), true), None);
   assert_eq!(marks(&login), shown("", Some(19.85), UP, Some("Type a name first.")));
-  assert_eq!(login.parts(width)[0].rect[3], 144.9);
+  assert_eq!(login.parts(width)[0].rect[3], 122.9);
+  assert_eq!(login.parts(width)[2].rect, [0.0, 112.9, 288.0, 32.0]);
   typed(&mut login, "Hello");
   assert_eq!(marks(&login), shown("Hello", Some(54.85), UP, None));
   typed(&mut login, "_");
@@ -176,23 +177,21 @@ fn red(text: &str, y: f64) -> Mark {
 }
 
 #[test]
-#[expect(clippy::float_cmp, reason = "the box adds exact sums of its sizes")]
 fn a_long_reason_wraps_at_its_spaces_and_the_box_grows_by_a_line_for_each_line() {
   let mut login = Login::new("Hello");
   let why = "The server refused the player because the game holds too many fighters at this time, \
     try again later.";
   login.show(Fault::Server(why.to_owned()));
-  let ground = login.parts(width).swap_remove(0).marks;
+  let fault = login.parts(width).swap_remove(2);
   let back = Mark::Round { rect: [0.0, 112.9, 288.0, 74.0], radius: 4.5, colour: [0x22; 3] };
-  assert_eq!(ground[1], back);
+  assert_eq!((fault.rect, &fault.marks[0]), ([0.0, 112.9, 288.0, 74.0], &back));
   let lines = [
     red("The server refused the player", 124.9),
     red("because the game holds too many", 138.9),
     red("fighters at this time, try again", 152.9),
     red("later.", 166.9),
   ];
-  assert_eq!(ground[ground.len() - 4..], lines);
-  assert_eq!(login.parts(width)[0].rect[3], 186.9);
+  assert_eq!(fault.marks[1..], lines);
 }
 
 #[test]
@@ -200,10 +199,10 @@ fn a_long_reason_wraps_at_its_spaces_and_the_box_grows_by_a_line_for_each_line()
 fn a_word_wider_than_a_line_breaks_between_its_characters() {
   let mut login = Login::new("Hello");
   login.show(Fault::Server(format!("ab {}", "x".repeat(40))));
-  let ground = login.parts(width).swap_remove(0).marks;
+  let fault = login.parts(width).swap_remove(2);
   let lines = [red("ab", 124.9), red(&"x".repeat(36), 138.9), red("xxxx", 152.9)];
-  assert_eq!(ground[ground.len() - 3..], lines);
-  assert_eq!(login.parts(width)[0].rect[3], 112.9 + 60.0);
+  assert_eq!(fault.marks[1..], lines);
+  assert_eq!(fault.rect[3], 60.0);
 }
 
 #[test]

@@ -140,7 +140,7 @@ fn ground() -> Part {
   Part { rect: [0.0, 0.0, 700.0, 500.0], marks }
 }
 
-/// The parts of [`empty`] from the chat on.
+/// The parts of [`empty`] from the chat on, which holds no line.
 fn lower() -> Vec<Part> {
   let name = Line {
     text: "Name".to_owned(),
@@ -150,14 +150,11 @@ fn lower() -> Vec<Part> {
     colour: [0xe6; 3],
     anchor: Anchor::Middle,
   };
-  let chat = [20.75, 302.0, 503.2, 151.95];
   let (inside, caret) = ([19.0, 463.2, 495.0, 19.05], [21.0, 465.2, 1.0, 15.05]);
   let typed = white("", [20.0, 475.969_999_999_999_97], 13.0);
-  let list = [534.5, 318.8, 144.0, 163.45];
   let caret_marks = vec![Mark::Fill { rect: caret, colour: WHITE }];
   vec![
-    Part { rect: chat, marks: vec![Mark::Clipped { rect: chat, marks: Vec::new() }] },
-    Part { rect: list, marks: vec![Mark::Clipped { rect: list, marks: vec![Mark::Text(name)] }] },
+    Part { rect: [534.5, 317.8, 144.0, 20.0], marks: vec![Mark::Text(name)] },
     Part { rect: inside, marks: vec![Mark::Clipped { rect: inside, marks: vec![typed] }] },
     Part { rect: caret, marks: vec![Mark::Clipped { rect: inside, marks: caret_marks }] },
   ]
@@ -264,32 +261,56 @@ fn the_chat_wraps_each_line_to_its_width_and_shows_the_last_11_and_the_field_its
     427.8,
     440.45,
   ];
-  let expected: Vec<Mark> =
-    shown.iter().zip(ys).map(|(line, y)| white(line, [22.75, y], 11.0)).collect();
-  assert_eq!(clipped(&parts[3].marks[0]), expected);
+  let expected: Vec<Vec<Mark>> =
+    shown.iter().zip(ys).map(|(line, y)| vec![white(line, [22.75, y], 11.0)]).collect();
+  let lines: Vec<Vec<Mark>> = parts[3..14].iter().map(|part| part.marks.clone()).collect();
+  assert_eq!(lines, expected);
   assert_eq!(
-    clipped(&parts[5].marks[0]),
+    clipped(&parts[15].marks[0]),
     [white(&"x".repeat(80), [-51.0, 475.969_999_999_999_97], 13.0)]
   );
 }
 
 #[test]
+fn each_line_of_the_chat_is_a_part_and_a_word_wider_than_the_chat_shows_only_in_it() {
+  let mut hall = hall(Vec::new(), &[]);
+  hall.hear(vec![said("Bob", &"x".repeat(80))], false);
+  let parts = Lobby::default().parts(&hall, width);
+  let (chat, height) = ([20.75, 302.0, 503.2, 151.95], 12.65 + 4.0);
+  let long = white(&"x".repeat(80), [22.75, 326.599_999_999_999_97], 11.0);
+  let expected = [
+    Part { rect: [20.75, 302.0, 503.2, height], marks: vec![white("Bob:", [22.75, 313.95], 11.0)] },
+    Part {
+      rect: [20.75, 302.0 + 12.65, 503.2, height],
+      marks: vec![Mark::Clipped { rect: chat, marks: vec![long] }],
+    },
+  ];
+  assert_eq!(parts[3..5], expected);
+}
+
+#[test]
 fn the_list_shows_the_players_in_their_order_while_their_rows_fit() {
-  let players = ["Name", "B1", "B2", "B3", "B4", "B5", "B6", "B7", "B8", "B9"];
+  let wide = "W".repeat(21);
+  let players = ["Name", &wide, "B2", "B3", "B4", "B5", "B6", "B7", "B8", "B9"];
   let parts = Lobby::default().parts(&hall(Vec::new(), &players), width);
-  let ys = [327.8, 347.8, 367.8, 387.8, 407.8, 427.8, 447.8, 467.8];
-  let row = |(name, y): (&str, f64)| {
+  let row = |(name, row): (&str, u32)| {
+    let top = 317.8 + f64::from(row) * 20.0;
     let (family, size, colour, anchor) = (Family::Verdana, 11.0, [0xe6; 3], Anchor::Middle);
-    Mark::Text(Line { text: name.to_owned(), at: [538.5, y], family, size, colour, anchor })
+    let at = [538.5, top + 10.0];
+    let named = Mark::Text(Line { text: name.to_owned(), at, family, size, colour, anchor });
+    let inside = [534.5, 318.8, 144.0, 163.45];
+    let marks =
+      if row == 1 { vec![Mark::Clipped { rect: inside, marks: vec![named] }] } else { vec![named] };
+    Part { rect: [534.5, top, 144.0, 20.0], marks }
   };
-  let expected: Vec<Mark> = players.into_iter().zip(ys).map(row).collect();
-  assert_eq!(clipped(&parts[4].marks[0]), expected);
+  let expected: Vec<Part> = players.into_iter().zip(0..8).map(row).collect();
+  assert_eq!(parts[3..11], expected);
 }
 
 #[test]
 fn the_field_takes_characters_up_to_a_line_and_enter_says_it_with_no_space_at_its_ends() {
   let mut lobby = Lobby::default();
-  let caret = |lobby: &Lobby| lobby.parts(&Hall::default(), width).len() == 7;
+  let caret = |lobby: &Lobby| lobby.parts(&Hall::default(), width).len() == 5;
   for _ in 0..20 {
     lobby.tick();
   }

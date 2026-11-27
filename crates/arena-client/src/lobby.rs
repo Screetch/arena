@@ -165,7 +165,7 @@ impl Hall {
   }
 
   /// The text of each line of the chat, the oldest first.
-  pub(crate) fn lines(&self) -> impl Iterator<Item = String> {
+  pub(crate) fn lines(&self) -> impl DoubleEndedIterator<Item = String> {
     self.chat.iter().map(|note| match note {
       Note::Said(Said { name, line }) => format!("{name}: {line}"),
       Note::Declined(declined) => sentence(&declined.to_string()),
@@ -244,15 +244,15 @@ impl Lobby {
   }
 
   /// The parts that draw the screen with what `hall` holds, in their order: the ground, the
-  /// buttons, the rows of the rooms, the chat, the players, the field, and its caret while it
-  /// blinks on. `width` gives the advance in units of a text in a font of a family and a size in
-  /// units.
+  /// buttons, the rows of the rooms, the lines of the chat, the names of the players, the field,
+  /// and its caret while it blinks on. `width` gives the advance in units of a text in a font of a
+  /// family and a size in units.
   pub fn parts(&self, hall: &Hall, width: impl Fn(&str, Family, f64) -> f64) -> Vec<Part> {
     let mut parts = vec![ground()];
     parts.extend(self.buttons());
     parts.extend(self.rows(hall));
-    parts.push(chat(hall, &width));
-    parts.push(players(hall));
+    parts.extend(chat(hall, &width));
+    parts.extend(players(hall, &width));
     parts.extend(self.field(&width));
     parts
   }
@@ -361,21 +361,38 @@ fn ground() -> Part {
   Part { rect: [0.0, 0.0, STAGE[0], STAGE[1]], marks }
 }
 
-/// The last lines of the chat that fit in it, each line of the chat wrapped to its width.
-fn chat(hall: &Hall, width: impl Fn(&str, Family, f64) -> f64) -> Part {
+/// The last lines of the chat that fit in it, each line of the chat wrapped to its width, each a
+/// part of its own, so that a new line draws only itself. A line holds its row and the 4 units
+/// under it, which hold the descent of its font. Only the last lines of the chat that fill it
+/// wrap, since each frame gives the parts.
+fn chat(hall: &Hall, width: impl Fn(&str, Family, f64) -> f64) -> Vec<Part> {
   let [x, y, w, _] = CHAT;
   let fits = |line: &str| width(line, Family::Arial, 11.0) <= w - 4.0;
-  let lines: Vec<String> = hall.lines().flat_map(|said| wrapped(&said, fits)).collect();
+  let mut lines: Vec<String> = Vec::new();
+  for said in hall.lines().rev() {
+    if lines.len() >= CHAT_LINES {
+      break;
+    }
+    let mut earlier = wrapped(&said, fits);
+    earlier.append(&mut lines);
+    lines = earlier;
+  }
   let shown = lines[lines.len().saturating_sub(CHAT_LINES)..].iter().zip(0_u32..);
-  let at = |row: u32| [x + 2.0, y + 2.0 + 9.95 + f64::from(row) * CHAT_LINE];
-  let marks = shown.map(|(line, row)| text(line, at(row), 11.0, WHITE, Anchor::Baseline)).collect();
-  Part { rect: CHAT, marks: vec![Mark::Clipped { rect: CHAT, marks }] }
+  let line = |(line, row): (&String, u32)| {
+    let at = [x + 2.0, y + 2.0 + 9.95 + f64::from(row) * CHAT_LINE];
+    let said = text(line, at, 11.0, WHITE, Anchor::Baseline);
+    let rect = [x, y + f64::from(row) * CHAT_LINE, w, CHAT_LINE + 4.0];
+    Part { rect, marks: kept(CHAT, fits(line), said) }
+  };
+  shown.map(line).collect()
 }
 
-/// The names of the players of the lobby in their list, each in its row while the row fits.
-fn players(hall: &Hall) -> Part {
+/// The names of the players of the lobby in their list, each in its row while the row fits, each a
+/// part of its own, as the lines of the chat are.
+fn players(hall: &Hall, width: impl Fn(&str, Family, f64) -> f64) -> Vec<Part> {
   let [x, y, w, h] = PLAYERS;
-  let mut names = Vec::new();
+  let inside = [x + 1.0, y + 1.0, w - 2.0, h - 2.0];
+  let mut parts = Vec::new();
   for (name, row) in hall.listed.players.iter().zip(0_u32..) {
     let top = y + f64::from(row) * PLAYER_ROW;
     if top + PLAYER_ROW > y + h + 0.5 {
@@ -383,10 +400,17 @@ fn players(hall: &Hall) -> Part {
     }
     let at = [x + 5.0, top + PLAYER_ROW / 2.0];
     let (family, colour, anchor) = (Family::Verdana, LIST_INK, Anchor::Middle);
-    names.push(Mark::Text(Line { text: name.clone(), at, family, size: 11.0, colour, anchor }));
+    let named = Mark::Text(Line { text: name.clone(), at, family, size: 11.0, colour, anchor });
+    let fits = 5.0 + width(name, family, 11.0) <= w - 1.0;
+    parts
+      .push(Part { rect: [x + 1.0, top, w - 2.0, PLAYER_ROW], marks: kept(inside, fits, named) });
   }
-  let inside = [x + 1.0, y + 1.0, w - 2.0, h - 2.0];
-  Part { rect: inside, marks: vec![Mark::Clipped { rect: inside, marks: names }] }
+  parts
+}
+
+/// The text `said` alone when it `fits` in the rectangle `clip`, and else clipped to it.
+fn kept(clip: [f64; 4], fits: bool, said: Mark) -> Vec<Mark> {
+  if fits { vec![said] } else { vec![Mark::Clipped { rect: clip, marks: vec![said] }] }
 }
 
 /// The part of the screen under `at`: the buttons, then the rows, then the field. Each holds its
