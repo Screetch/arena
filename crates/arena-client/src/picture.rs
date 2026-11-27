@@ -1,6 +1,7 @@
 //! A picture in the pixels of a screen, which the processor draws: the fills, the strokes, the
 //! gradients and the text of a screen of the client, as the 2D context of a canvas draws them.
-//! Each pixel measures its cover from 4 by 4 points.
+//! A pixel on an edge of a mark measures its cover from 4 by 4 points, and a pixel that the mark
+//! covers whole, or does not touch, takes its cover with no measure.
 
 use std::ops::Range;
 
@@ -154,36 +155,19 @@ impl Picture {
     let low = [0, 1].map(|axis| ends.clone().map(|end| end[axis]).fold(f64::INFINITY, f64::min));
     let high = [0, 1].map(|axis| ends.clone().map(|end| end[axis]).fold(-f64::INFINITY, f64::max));
     let rect = [low[0] - half, low[1] - half, high[0] - low[0] + width, high[1] - low[1] + width];
-    let near = |at: [f64; 2]| segments.iter().any(|&segment| distance(at, segment) <= half);
-    self.cover(rect, near, |_| colour);
+    self.cover(rect, &Area::Stroke { segments, half }, |_| colour);
   }
 
   /// Fills the rectangle `[x, y, width, height]` with `colour`.
   pub fn fill(&mut self, rect: [f64; 4], colour: [u8; 3]) {
-    self.cover(rect, |_| true, |_| colour);
+    self.cover(rect, &Area::Whole, |_| colour);
   }
 
   /// Fills the rectangle `rect` with round corners of `radius`, each the curve of second degree
   /// from the edge to the edge about the corner, as the corners of a canvas path are.
   pub fn round(&mut self, rect: [f64; 4], radius: f64, colour: [u8; 3]) {
-    let [x, y, width, height] = rect;
-    let radius = radius.min(width / 2.0).min(height / 2.0);
-    let past = |at: f64, low: f64, high: f64| {
-      if at < low + radius {
-        low + radius - at
-      } else if at > high - radius {
-        at - (high - radius)
-      } else {
-        0.0
-      }
-    };
-    let inside = |[u, v]: [f64; 2]| {
-      let (across, down) = (past(u, x, x + width), past(v, y, y + height));
-      across <= 0.0
-        || down <= 0.0
-        || ((radius - across) / radius).sqrt() + ((radius - down) / radius).sqrt() >= 1.0
-    };
-    self.cover(rect, inside, |_| colour);
+    let radius = radius.min(rect[2] / 2.0).min(rect[3] / 2.0);
+    self.cover(rect, &Area::Round { rect, radius }, |_| colour);
   }
 
   /// Fills the rectangle `rect` with a gradient from `top` at its top edge to `bottom` at its
@@ -194,7 +178,7 @@ impl Picture {
       [0, 1, 2]
         .map(|at| channel(f64::from(top[at]) + (f64::from(bottom[at]) - f64::from(top[at])) * part))
     };
-    self.cover(rect, |_| true, colour);
+    self.cover(rect, &Area::Whole, colour);
   }
 
   /// Draws the line of `width` units in `colour` whose middle runs round the rectangle `rect`.
@@ -203,7 +187,7 @@ impl Picture {
     let [x, y, w, h] = rect;
     let outer = [x - half, y - half, w + width, h + width];
     let inner = [x + half, y + half, w - width, h - width];
-    self.cover(outer, |at| !inside(inner, at), |_| colour);
+    self.cover(outer, &Area::Frame { inner }, |_| colour);
   }
 
   /// Draws the cover of `written` in `colour`, with its origin at the nearest whole pixel to the
@@ -253,13 +237,8 @@ impl Picture {
   /// The part of the pixel `spot` that the clip shows, from the points that measure its cover.
   fn shown(&self, spot: [f64; 2]) -> f64 {
     let Some(clip) = self.clip else { return 1.0 };
-    let step = 1.0 / f64::from(POINTS);
-    let unit = |pixel: f64, axis: usize| (pixel - self.origin[axis]) / self.scale;
-    let inside = (0..POINTS * POINTS).filter(|point| {
-      let offset = [point % POINTS, point / POINTS].map(|at| (f64::from(at) + 0.5) * step);
-      inside(clip, [unit(spot[0] + offset[0], 0), unit(spot[1] + offset[1], 1)])
-    });
-    f64::from(u32::try_from(inside.count()).unwrap_or(0)) / f64::from(POINTS * POINTS)
+    let [column, row] = [0, 1].map(|axis| self.points(spot[axis], axis, clip, &Area::Whole));
+    f64::from(column.shown.count_ones() * row.shown.count_ones()) / f64::from(POINTS * POINTS)
   }
 
   /// The pixels, row by row, each with its red, green, blue and opacity premultiplied, from 0 to
@@ -274,33 +253,135 @@ impl Picture {
     fits.then(|| &mut self.pixels[(index(y) * self.size[0] + index(x)) as usize])
   }
 
-  /// Fills the points of `rect` that `inside` holds, each pixel in the colour that `colour` gives
+  /// Fills the points of `rect` that `area` holds, each pixel in the colour that `colour` gives
   /// for the unit y of its middle.
-  fn cover(
-    &mut self,
-    rect: [f64; 4],
-    inside: impl Fn([f64; 2]) -> bool,
-    colour: impl Fn(f64) -> [u8; 3],
-  ) {
+  fn cover(&mut self, rect: [f64; 4], area: &Area, colour: impl Fn(f64) -> [u8; 3]) {
     let [low, high] =
       [self.pixel([rect[0], rect[1]]), self.pixel([rect[0] + rect[2], rect[1] + rect[3]])];
-    let unit = |pixel: f64, axis: usize| (pixel - self.origin[axis]) / self.scale;
-    let step = 1.0 / f64::from(POINTS);
+    let columns: Vec<(u32, Points)> = span(low[0], high[0], self.size[0])
+      .map(|x| (x, self.points(f64::from(x), 0, rect, area)))
+      .collect();
     for y in span(low[1], high[1], self.size[1]) {
-      for x in span(low[0], high[0], self.size[0]) {
-        let mut covered = 0_u32;
-        for point in 0..POINTS * POINTS {
-          let offset = [point % POINTS, point / POINTS].map(|at| (f64::from(at) + 0.5) * step);
-          let at = [unit(f64::from(x) + offset[0], 0), unit(f64::from(y) + offset[1], 1)];
-          let shown = self.clip.is_none_or(|clip| self::inside(clip, at));
-          covered += u32::from(self::inside(rect, at) && shown && inside(at));
+      let row = self.points(f64::from(y), 1, rect, area);
+      let paint = colour(row.middle);
+      for (x, column) in &columns {
+        let covered = area.covered(column, &row, self.scale);
+        if covered > 0 {
+          let part = self.opacity * f64::from(covered) / f64::from(POINTS * POINTS);
+          blend(&mut self.pixels[(y * self.size[0] + x) as usize], paint, part);
         }
-        let paint = colour(unit(f64::from(y) + 0.5, 1));
-        let part = self.opacity * f64::from(covered) / f64::from(POINTS * POINTS);
-        let pixel = &mut self.pixels[(y * self.size[0] + x) as usize];
-        blend(pixel, paint, part);
       }
     }
+  }
+
+  /// The points of the column or of the row `pixel` along `axis`, as `rect`, the clip and `area`
+  /// hold them.
+  fn points(&self, pixel: f64, axis: usize, rect: [f64; 4], area: &Area) -> Points {
+    let unit = |at: f64| (at - self.origin[axis]) / self.scale;
+    let step = 1.0 / f64::from(POINTS);
+    let at: [f64; SIDE] = std::array::from_fn(|point| unit(pixel + (whole(point) + 0.5) * step));
+    let bits = |holds: &dyn Fn(f64) -> bool| {
+      at.iter().enumerate().fold(0_u8, |bits, (point, &at)| bits | u8::from(holds(at)) << point)
+    };
+    let shown =
+      bits(&|at| within(rect, axis, at) && self.clip.is_none_or(|clip| within(clip, axis, at)));
+    Points { at, middle: unit(pixel + 0.5), shown, spans: bits(&|at| area.spans(axis, at)) }
+  }
+}
+
+/// The points of a pixel on one side, as an array holds them.
+const SIDE: usize = POINTS as usize;
+
+/// The least distance, in units, between a bound of a stroke and its points that a pixel takes as
+/// sure with no measure: far above the rounding of an f64 on a unit of a screen, and far under a
+/// point.
+const SLACK: f64 = 1e-9;
+
+/// The points of a column or of a row of pixels, along one axis.
+struct Points {
+  /// The unit of each point along the axis.
+  at: [f64; SIDE],
+  /// The unit of the middle of the pixel along the axis.
+  middle: f64,
+  /// The bits of the points that the rectangle of the mark and the clip hold along the axis.
+  shown: u8,
+  /// The bits of the points that the area holds along the axis, whatever their other unit.
+  spans: u8,
+}
+
+/// The part of the rectangle of a mark that the mark covers.
+enum Area<'a> {
+  /// The whole rectangle.
+  Whole,
+  /// The rectangle `rect` with round corners of `radius`.
+  Round { rect: [f64; 4], radius: f64 },
+  /// The rectangle less the rectangle `inner`.
+  Frame { inner: [f64; 4] },
+  /// The points at most `half` units from one of `segments`.
+  Stroke { segments: &'a [[[f64; 2]; 2]], half: f64 },
+}
+
+impl Area<'_> {
+  /// Says whether the area holds each point whose unit along `axis` is `at`.
+  fn spans(&self, axis: usize, at: f64) -> bool {
+    match *self {
+      Area::Whole => true,
+      Area::Round { rect, radius } => past(at, rect, axis, radius) <= 0.0,
+      Area::Frame { inner } => !within(inner, axis, at),
+      Area::Stroke { .. } => false,
+    }
+  }
+
+  /// The points of the pixel of `column` and `row` that the area and the bounds hold. Only the
+  /// points that neither axis settles take a measure, and only on a round corner or a stroke.
+  fn covered(&self, column: &Points, row: &Points, scale: f64) -> u32 {
+    let all = column.shown.count_ones() * row.shown.count_ones();
+    let open = [column, row].map(|side| side.shown & !side.spans);
+    let count = open[0].count_ones() * open[1].count_ones();
+    let measured = |holds: &dyn Fn([f64; 2]) -> bool| {
+      let held = (0..SIDE)
+        .filter(|&across| open[0] >> across & 1 == 1)
+        .flat_map(|across| {
+          (0..SIDE).filter(|&down| open[1] >> down & 1 == 1).map(move |down| [across, down])
+        })
+        .map(|[across, down]| u32::from(holds([column.at[across], row.at[down]])))
+        .sum::<u32>();
+      all - count + held
+    };
+    match *self {
+      _ if count == 0 => all,
+      Area::Whole | Area::Frame { .. } => all - count,
+      Area::Round { rect, radius } => measured(&|at| {
+        let [across, down] = [0, 1].map(|axis| past(at[axis], rect, axis, radius));
+        ((radius - across) / radius).sqrt() + ((radius - down) / radius).sqrt() >= 1.0
+      }),
+      Area::Stroke { segments, half } => {
+        let near =
+          |at| segments.iter().map(|&segment| distance(at, segment)).fold(f64::INFINITY, f64::min);
+        let middle = near([column.middle, row.middle]);
+        let reach = (0.5 - 0.5 / f64::from(POINTS)) * std::f64::consts::SQRT_2 / scale + SLACK;
+        if middle + reach < half {
+          all
+        } else if middle - reach > half {
+          all - count
+        } else {
+          measured(&|at| near(at) <= half)
+        }
+      }
+    }
+  }
+}
+
+/// How far `at` lies along `axis` in the round corner of `rect` of `radius`, or 0 when it lies
+/// between the corners.
+fn past(at: f64, rect: [f64; 4], axis: usize, radius: f64) -> f64 {
+  let (low, high) = (rect[axis], rect[axis] + rect[axis + 2]);
+  if at < low + radius {
+    low + radius - at
+  } else if at > high - radius {
+    at - (high - radius)
+  } else {
+    0.0
   }
 }
 
@@ -364,10 +445,9 @@ fn distance(at: [f64; 2], [from, to]: [[f64; 2]; 2]) -> f64 {
   (off[0] - part * along[0]).hypot(off[1] - part * along[1])
 }
 
-/// Says whether the point `at` lies in the rectangle `rect`, with its top and its left edges.
-fn inside(rect: [f64; 4], at: [f64; 2]) -> bool {
-  let [x, y, width, height] = rect;
-  (x..x + width).contains(&at[0]) && (y..y + height).contains(&at[1])
+/// Says whether the unit `at` along `axis` lies in the rectangle `rect`, with its low edge.
+fn within(rect: [f64; 4], axis: usize, at: f64) -> bool {
+  (rect[axis]..rect[axis] + rect[axis + 2]).contains(&at)
 }
 
 /// Draws `colour` at the opacity `cover` over `pixel`.
