@@ -38,9 +38,18 @@ allow_attributes = "deny"
 allow_attributes_without_reason = "deny"
 
 # A dependency is built once and run many times: each test runs it at each run of the suite. A build for
-# development builds each dependency as a release does, so a test runs them as a user does, and the crates of the
-# workspace stay quick to build again.
+# development builds each dependency as a release does, so a test runs them as a user does.
 [profile.dev.package."*"]
 opt-level = 3
 debug-assertions = false
 overflow-checks = false
+
+# A build for development gives the crates of the workspace the first level of optimisation: the client that a person
+# plays then draws its screens many times faster, and a build takes about as long. The tests keep no optimisation, since
+# an optimisation can merge or remove a region of code that a test runs, and the coverage then counts that region as
+# missed.
+[profile.dev]
+opt-level = 1
+
+[profile.test]
+opt-level = 0
