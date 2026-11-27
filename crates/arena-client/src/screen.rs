@@ -451,7 +451,7 @@ mod tests {
   }
 
   /// Each part of the lobby but the caret writes at least one text, so the texts that a frame
-  /// writes count the parts that it draws again: 17 at first, 5 of them on the ground, then none
+  /// writes count the parts that it draws again: 20 at first, 6 of them on the ground, then none
   /// for a frame with no change, the field for a key, the button under the pointer, the row under
   /// it with the button that it left, and the new line of the chat. The caret hides with no
   /// drawing. Then 9 new lines fill the chat, and a 10th moves each line up and draws only itself.
@@ -482,7 +482,7 @@ mod tests {
     counts.push(written(&mut screen, &lobby, &hall));
     hall.hear(lines(10..11), false);
     counts.push(written(&mut screen, &lobby, &hall));
-    assert_eq!(counts, [17, 0, 1, 1, 4, 1, 0, 9, 1]);
+    assert_eq!(counts, [20, 0, 1, 1, 5, 1, 0, 9, 1]);
   }
 
   /// The lines of the chat that Ann says, each its number in `numbers`.
