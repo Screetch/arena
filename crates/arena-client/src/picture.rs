@@ -172,14 +172,66 @@ impl Picture {
     self.text(&written, line.top(&written, self.pixel(line.at), size), line.colour);
   }
 
-  /// Draws the line of `width` units in `colour` along each of `segments`, with round ends.
+  /// Draws the line of `width` units in `colour` along each of `segments`, with round ends. Only
+  /// the pixels that a segment can reach take a measure, and only of the segments that can reach
+  /// them, so the work grows with the length of the line and not with the area of its box.
   pub fn stroke(&mut self, segments: &[[[f64; 2]; 2]], width: f64, colour: [u8; 3]) {
     let half = width / 2.0;
+    let paint = premultiplied(colour);
+    for Reached { pixel, points: [column, row], near } in self.reached(segments, half) {
+      self.dab(pixel, [&column, &row], &Area::Stroke { segments: &near, half }, paint);
+    }
+  }
+
+  /// The pixels of the box of a stroke of `half` units on each side of `segments` whose middle lies
+  /// in the box of a segment grown by the half width and the reach of the points of a pixel. A
+  /// pixel out of each such box lies too far from each segment to hold a point of the line, so it
+  /// takes no cover, as a pixel that a fill does not touch.
+  fn reached(&self, segments: &[[[f64; 2]; 2]], half: f64) -> Vec<Reached> {
     let ends = segments.iter().flatten();
     let low = [0, 1].map(|axis| ends.clone().map(|end| end[axis]).fold(f64::INFINITY, f64::min));
     let high = [0, 1].map(|axis| ends.clone().map(|end| end[axis]).fold(-f64::INFINITY, f64::max));
-    let rect = [low[0] - half, low[1] - half, high[0] - low[0] + width, high[1] - low[1] + width];
-    self.cover(rect, &Area::Stroke { segments, half }, |_| colour);
+    let rect =
+      [low[0] - half, low[1] - half, high[0] - low[0] + 2.0 * half, high[1] - low[1] + 2.0 * half];
+    let grown = half + reach(self.scale) + SLACK;
+    let boxes: Vec<[[f64; 2]; 2]> = segments
+      .iter()
+      .map(|&[from, to]| {
+        [0, 1].map(|axis| [from[axis].min(to[axis]) - grown, from[axis].max(to[axis]) + grown])
+      })
+      .collect();
+    let holds = |[low, high]: [f64; 2], at: f64| (low..=high).contains(&at);
+    let area = Area::Stroke { segments: &[], half };
+    let [first, last] =
+      [self.pixel([rect[0], rect[1]]), self.pixel([rect[0] + rect[2], rect[1] + rect[3]])];
+    let columns: Vec<(u32, Points)> = span(first[0], last[0], self.size[0])
+      .map(|x| (x, self.points(f64::from(x), 0, rect, &area)))
+      .collect();
+    let mut reached = Vec::new();
+    for y in span(first[1], last[1], self.size[1]) {
+      let row = self.points(f64::from(y), 1, rect, &area);
+      let crossing: Vec<usize> =
+        (0..segments.len()).filter(|&at| holds(boxes[at][1], row.middle)).collect();
+      let mut ranges: Vec<Range<usize>> = crossing
+        .iter()
+        .map(|&at| {
+          let [left, right] = boxes[at][0];
+          columns.partition_point(|(_, column)| column.middle < left)
+            ..columns.partition_point(|(_, column)| column.middle <= right)
+        })
+        .collect();
+      ranges.sort_by_key(|range| range.start);
+      let mut next = 0;
+      for range in ranges {
+        for &(x, column) in &columns[range.start.max(next)..range.end.max(next)] {
+          let near = crossing.iter().filter(|&&at| holds(boxes[at][0], column.middle));
+          let near = near.map(|&at| segments[at]).collect();
+          reached.push(Reached { pixel: [x, y], points: [column, row], near });
+        }
+        next = next.max(range.end);
+      }
+    }
+    reached
   }
 
   /// Fills the rectangle `[x, y, width, height]` with `colour`.
@@ -338,16 +390,22 @@ impl Picture {
       let row = self.points(f64::from(y), 1, rect, area);
       let paint = premultiplied(colour(row.middle));
       for (x, column) in &columns {
-        let covered = if column.open == 0 || row.open == 0 {
-          column.count * row.count
-        } else {
-          area.covered(column, &row, self.scale)
-        };
-        if covered > 0 {
-          let part = self.opacity * f64::from(covered) / f64::from(POINTS * POINTS);
-          blend(&mut self.pixels[(y * self.size[0] + x) as usize], paint, part);
-        }
+        self.dab([*x, y], [column, &row], area, paint);
       }
+    }
+  }
+
+  /// Draws `paint` over the pixel `[x, y]` by the part of its points, the points of `column` and of
+  /// `row`, that `area` holds.
+  fn dab(&mut self, [x, y]: [u32; 2], [column, row]: [&Points; 2], area: &Area, paint: [f64; 4]) {
+    let covered = if column.open == 0 || row.open == 0 {
+      column.count * row.count
+    } else {
+      area.covered(column, row, self.scale)
+    };
+    if covered > 0 {
+      let part = self.opacity * f64::from(covered) / f64::from(POINTS * POINTS);
+      blend(&mut self.pixels[(y * self.size[0] + x) as usize], paint, part);
     }
   }
 
@@ -376,6 +434,7 @@ const SIDE: usize = POINTS as usize;
 const SLACK: f64 = 1e-9;
 
 /// The points of a column or of a row of pixels, along one axis.
+#[derive(Clone, Copy)]
 struct Points {
   /// The unit of each point along the axis.
   at: [f64; SIDE],
@@ -386,6 +445,23 @@ struct Points {
   /// The bits of the points that the rectangle and the clip hold along the axis, but not the
   /// area whatever their other unit: the points that a pixel measures.
   open: u8,
+}
+
+/// A pixel of a stroke that a segment can reach.
+struct Reached {
+  /// The column and the row of the pixel.
+  pixel: [u32; 2],
+  /// The points of its column and of its row.
+  points: [Points; 2],
+  /// The segments that can reach a point of the pixel: each other segment lies farther from its
+  /// middle than the half width of the stroke and the reach of its points.
+  near: Vec<[[f64; 2]; 2]>,
+}
+
+/// The distance, in units, from the middle of a pixel to its farthest point at the scale `scale`,
+/// with the slack.
+fn reach(scale: f64) -> f64 {
+  (0.5 - 0.5 / f64::from(POINTS)) * std::f64::consts::SQRT_2 / scale + SLACK
 }
 
 /// The part of the rectangle of a mark that the mark covers.
@@ -441,7 +517,7 @@ impl Area<'_> {
         let near =
           |at| segments.iter().map(|&segment| distance(at, segment)).fold(f64::INFINITY, f64::min);
         let middle = near([column.middle, row.middle]);
-        let reach = (0.5 - 0.5 / f64::from(POINTS)) * std::f64::consts::SQRT_2 / scale + SLACK;
+        let reach = reach(scale);
         if middle + reach < half {
           all
         } else if middle - reach > half {
@@ -841,5 +917,60 @@ mod tests {
     picture.marks(&marks, &Bars);
     let alpha: Vec<u8> = picture.bytes().iter().map(|pixel| pixel[3]).collect();
     assert_eq!(alpha, [0, 191, 191, 112]);
+  }
+
+  /// A stroke of 1 unit round a rectangle with round corners at the scale 3.42, as the row of the
+  /// room of the player on the screen that creates a room, measures only the pixels near its line,
+  /// each against the segments near it: the work grows with the length of the line, and the inside
+  /// of its box, which its line never covers, takes none. The box of the row holds 2220 x 83
+  /// pixels, and a rectangle 50 units taller, 171 more rows of pixels, adds only the 1539 pixels of
+  /// its two longer sides.
+  #[test]
+  fn a_stroke_measures_only_the_pixels_near_its_line() {
+    let work = |[width, height]: [f64; 2]| {
+      let picture = Picture::new([2400, 260], 3.42, [0.3, 0.7]);
+      let reached = picture.reached(&outline([0.5, 0.5, width, height], 3.0), 0.5);
+      [reached.len(), reached.iter().map(|pixel| pixel.near.len()).sum()]
+    };
+    let works = [[646.95, 22.0], [646.95, 72.0], [149.0, 21.0]].map(work);
+    assert_eq!(works, [[22809, 23540], [24348, 25079], [5259, 5988]]);
+  }
+
+  /// At the scale 1, a line of 1 unit along whole units covers half of each of the two pixels
+  /// beside it, and a clip that ends in the middle of a pixel keeps half of that cover.
+  #[test]
+  fn a_stroke_round_a_rectangle_with_round_corners_covers_the_parts_of_the_pixels_near_its_line() {
+    let stroke =
+      || Mark::Stroke { segments: outline([1.0, 1.0, 8.0, 5.0], 2.0), width: 1.0, colour: WHITE };
+    let alpha = |marks: &[Mark]| {
+      let mut picture = Picture::new([10, 7], 1.0, [0.0, 0.0]);
+      picture.marks(marks, &Bars);
+      picture.bytes().iter().map(|pixel| pixel[3]).collect::<Vec<_>>()
+    };
+    assert_eq!(
+      alpha(&[stroke()]),
+      [
+        0, 32, 128, 128, 128, 128, 128, 128, 32, 0, //
+        32, 223, 143, 128, 128, 128, 128, 143, 223, 32, //
+        128, 143, 0, 0, 0, 0, 0, 0, 143, 128, //
+        128, 128, 0, 0, 0, 0, 0, 0, 128, 128, //
+        128, 143, 0, 0, 0, 0, 0, 0, 143, 128, //
+        32, 223, 143, 128, 128, 128, 128, 143, 223, 32, //
+        0, 32, 128, 128, 128, 128, 128, 128, 32, 0, //
+      ]
+    );
+    let clipped = Mark::Clipped { rect: [0.0, 0.5, 5.5, 3.0], marks: vec![stroke()] };
+    assert_eq!(
+      alpha(&[clipped]),
+      [
+        0, 32, 128, 128, 128, 64, 0, 0, 0, 0, //
+        32, 223, 143, 128, 128, 64, 0, 0, 0, 0, //
+        128, 143, 0, 0, 0, 0, 0, 0, 0, 0, //
+        64, 64, 0, 0, 0, 0, 0, 0, 0, 0, //
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, //
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, //
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, //
+      ]
+    );
   }
 }
