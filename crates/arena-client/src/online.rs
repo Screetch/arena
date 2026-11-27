@@ -46,7 +46,6 @@ pub use page::Socket;
 pub use socket::Socket;
 use timeline::Timeline;
 
-/// The name of the room of the default settings that a create of the lobby asks.
 use crate::feed::Feed;
 use crate::lobby::{Asked, Hall};
 use crate::veil::Veil;

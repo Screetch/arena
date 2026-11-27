@@ -302,7 +302,7 @@ fn the_settings_of_a_room_hold_a_name_of_1_to_50_characters_and_values_of_their_
   let given = |name: &str| Settings::new(name.to_owned());
   let most = "é".repeat(50);
   assert_eq!(
-    (settled(given(&format!(" \t{most}  "))), settled(given("A b"))),
+    (settled(given(&format!("  \u{a0}{most}\u{2003} "))), settled(given("A b"))),
     (Ok(given(&most)), Ok(given("A b")))
   );
   assert_eq!(
@@ -321,6 +321,9 @@ fn the_settings_of_a_room_hold_a_name_of_1_to_50_characters_and_values_of_their_
     (given("   "), Declined::EmptyRoomName),
     (given(&format!("{most}a")), Declined::LongRoomName),
     (given("A\u{7}b"), Declined::RoomNameControl),
+    (given("\tMine"), Declined::RoomNameControl),
+    (given("Mine\n"), Declined::RoomNameControl),
+    (given("  \t  "), Declined::RoomNameControl),
     (Settings { limit: 5, ..given("Mine") }, Declined::Limit),
     (Settings { kills: 30, ..given("Mine") }, Declined::Kills),
     (Settings { map: MapId(1), ..given("Mine") }, Declined::Map),

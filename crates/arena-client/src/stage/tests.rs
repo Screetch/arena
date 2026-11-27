@@ -262,17 +262,53 @@ fn press<T: Transport>(stage: &mut Stage<T>, key: &Key) {
   stage.key(key, false, true);
 }
 
+/// Says whether `mark` is a text of `words`, or holds one in the marks that it clips.
+fn holds(mark: &Mark, words: &str) -> bool {
+  match mark {
+    Mark::Text(line) => line.text == words,
+    Mark::Clipped { marks, .. } => marks.iter().any(|mark| holds(mark, words)),
+    _ => false,
+  }
+}
+
 /// Says whether the screen that creates a room shows a text of `words`.
 fn creation_shows<T: Transport>(stage: &Stage<T>, words: &str) -> bool {
   let width = |text: &str, _: Family, _: f64| f64::from(u16::try_from(text.len()).unwrap_or(0));
   let Showing::Creation(creation, hall) = stage.showing() else { return false };
-  let texts = creation.parts(hall, 1.0, width).into_iter().flat_map(|part| part.marks);
-  texts.into_iter().any(|mark| matches!(mark, Mark::Text(line) if line.text == words))
+  let mut marks = creation.parts(hall, 1.0, width).into_iter().flat_map(|part| part.marks);
+  marks.any(|mark| holds(&mark, words))
+}
+
+/// The list of the lobby with one room, whose name is `name`.
+fn listed(name: &str) -> Heard {
+  let settings = Settings::new(name.to_owned());
+  let room = Room { id: RoomId(2), settings, creator: "Bob".to_owned(), players: 1 };
+  Heard::Message(Server::Lobby(Lobby { rooms: vec![room], players: Vec::new() }).encode())
+}
+
+/// Gives the screen that creates a room the name Duel in place of its name, and a limit of 16
+/// players, a limit of 40 kills and no packs from its lists, with the keys and the pointer, and
+/// the settings that it chose.
+fn chosen<T: Transport>(stage: &mut Stage<T>) -> Settings {
+  stage.point(on_stage([140.0, 75.0]));
+  assert_eq!(stage.cursor(), Some(Cursor::Text));
+  let erased = std::iter::repeat_n(Key::Named(NamedKey::Backspace), 23);
+  for key in erased.chain(["D", "u", "e", "l"].map(letter)) {
+    press(stage, &key);
+  }
+  let players = [[200.0, 115.0], [200.0, 256.0]];
+  for at in
+    players.into_iter().chain([[200.0, 151.0], [200.0, 212.0], [200.0, 187.0], [200.0, 228.0]])
+  {
+    click(stage, at);
+  }
+  Settings { limit: 16, kills: 40, packs: false, ..Settings::new("Duel".to_owned()) }
 }
 
 /// "Create a new room" opens the screen and sends nothing, Escape and Cancel show the lobby again
-/// with its chat and send nothing, START sends the create of the settings that the player chose,
-/// a refusal shows on the screen, and the room that the server gives starts the game.
+/// with its chat and send nothing, the preview shows the first room of each new list of the
+/// server, START sends the create of the name, the limit, the kills and the packs that the player
+/// chose, a refusal shows on the screen, and the room that the server gives starts the game.
 #[test]
 fn the_screen_that_creates_a_room_sends_only_its_create_and_the_room_starts_the_game() {
   let script = Script::new();
@@ -303,13 +339,13 @@ fn the_screen_that_creates_a_room_sends_only_its_create_and_the_room_starts_the_
     assert!(lobby(&stage) && sent(&script) == 1);
   }
   click(&mut stage, [601.95, 28.0]);
-  stage.point(on_stage([140.0, 75.0]));
-  assert_eq!(stage.cursor(), Some(Cursor::Text));
-  for at in [[200.0, 115.0], [200.0, 256.0], [428.95, 28.0]] {
-    click(&mut stage, at);
+  for (time, shown, gone) in [(0.03, "Night Fort", "Red Lake"), (0.04, "Red Lake", "Night Fort")] {
+    script.borrow_mut().heard.push_back(vec![listed(shown)]);
+    stage.frame(time);
+    assert!(creation_shows(&stage, shown) && !creation_shows(&stage, gone));
   }
-  let created =
-    Client::Create(Settings { limit: 16, ..Settings::new("Come and join my room !".to_owned()) });
+  let created = Client::Create(chosen(&mut stage));
+  click(&mut stage, [428.95, 28.0]);
   assert_eq!(script.borrow().sent[1..], *std::slice::from_ref(&created));
   let full = Heard::Message(Server::Declined(Declined::Full).encode());
   script.borrow_mut().heard.push_back(vec![full.clone()]);
