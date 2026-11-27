@@ -6,8 +6,9 @@ use arena_sim::moves::{
 };
 
 use super::{
-  Answer, Client, Declined, Error, Hello, Lobby, Misnamed, Mode, Refusal, Room, RoomId,
-  STATE_EVERY, Said, Server, Shared, State, Steps, VERSION, Welcome, named, spoken,
+  Answer, Client, Declined, Error, Hello, Lobby, MapId, Misnamed, Mode, Refusal, Room, RoomId,
+  STATE_EVERY, Said, Server, Settings, Shared, State, Steps, VERSION, Welcome, named, settled,
+  spoken,
 };
 
 /// The fighters of a brawl.
@@ -89,7 +90,12 @@ fn messages() -> (Vec<Client>, Vec<Server>) {
   let clients = vec![
     Client::Hello(Hello { version: VERSION, role: 2, name: "Hello".to_owned() }),
     Client::Intents(Steps { sequence: 7, intents: [5, 6, 7].map(|step| intents(4, step)) }),
-    Client::Create,
+    Client::Create(Settings {
+      limit: 4,
+      kills: 100,
+      packs: false,
+      ..Settings::new("Mine".to_owned())
+    }),
     Client::Join(RoomId(3)),
     Client::QuickJoin,
     Client::Leave,
@@ -98,11 +104,9 @@ fn messages() -> (Vec<Client>, Vec<Server>) {
   let welcome = |answer| Server::Welcome(Welcome { version: VERSION, answer });
   let room = |id, players| Room {
     id: RoomId(id),
-    name: format!("Quiet Harbor {id}"),
+    settings: Settings { limit: 16, ..Settings::new(format!("Quiet Harbor {id}")) },
     creator: "Hello".to_owned(),
-    mode: Mode::DeathMatch,
     players,
-    limit: 16,
   };
   let lobby = Lobby { rooms: vec![room(1, 16), room(4, 1)], players: vec!["Other".to_owned()] };
   let said = |name: &str, line: &str| Said { name: name.to_owned(), line: line.to_owned() };
@@ -117,6 +121,7 @@ fn messages() -> (Vec<Client>, Vec<Server>) {
     Server::Entered(room(2, 3)),
     Server::Declined(Declined::Full),
     Server::Declined(Declined::LongLine),
+    Server::Declined(Declined::Map),
   ];
   (clients, servers)
 }
@@ -289,6 +294,58 @@ fn a_line_of_the_chat_holds_1_to_200_characters() {
       "the room does not exist",
       "the line is empty",
       "the line holds more than 200 characters",
+    ]
+  );
+}
+#[test]
+fn the_settings_of_a_room_hold_a_name_of_1_to_50_characters_and_values_of_their_lists() {
+  let given = |name: &str| Settings::new(name.to_owned());
+  let most = "é".repeat(50);
+  assert_eq!(
+    (settled(given(&format!(" \t{most}  "))), settled(given("A b"))),
+    (Ok(given(&most)), Ok(given("A b")))
+  );
+  assert_eq!(
+    given("Mine"),
+    Settings {
+      name: "Mine".to_owned(),
+      mode: Mode::DeathMatch,
+      limit: 10,
+      kills: 20,
+      packs: true,
+      map: MapId(0),
+    }
+  );
+  let cases = [
+    (given(""), Declined::EmptyRoomName),
+    (given("   "), Declined::EmptyRoomName),
+    (given(&format!("{most}a")), Declined::LongRoomName),
+    (given("A\u{7}b"), Declined::RoomNameControl),
+    (Settings { limit: 5, ..given("Mine") }, Declined::Limit),
+    (Settings { kills: 30, ..given("Mine") }, Declined::Kills),
+    (Settings { map: MapId(1), ..given("Mine") }, Declined::Map),
+  ];
+  for (settings, refused) in cases {
+    assert_eq!(settled(settings.clone()), Err(refused), "{settings:?}");
+  }
+  let said = [
+    Declined::EmptyRoomName,
+    Declined::LongRoomName,
+    Declined::RoomNameControl,
+    Declined::Limit,
+    Declined::Kills,
+    Declined::Map,
+  ]
+  .map(|fault| fault.to_string());
+  assert_eq!(
+    said,
+    [
+      "the name of the room is empty",
+      "the name of the room holds more than 50 characters",
+      "the name of the room holds a control character",
+      "the limit of players is not one of [4, 6, 8, 10, 12, 14, 16]",
+      "the limit of kills is not one of [10, 20, 40, 60, 80, 100]",
+      "the game holds no such map",
     ]
   );
 }

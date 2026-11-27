@@ -401,7 +401,7 @@ fn whole(value: f64) -> u32 {
 mod tests {
   use std::collections::{BTreeMap, BTreeSet};
 
-  use arena_protocol::{Lobby as Listed, Mode, Room, RoomId, Said};
+  use arena_protocol::{Lobby as Listed, Room, RoomId, Said, Settings};
   use arena_sim::map::FIRST;
   use arena_sim::moves::{Id, Line};
   use winit::keyboard::Key;
@@ -440,8 +440,8 @@ mod tests {
   /// A lobby with two rooms, two players and a line of the chat.
   fn hall() -> Hall {
     let room = |id: u64| {
-      let (name, creator, mode) = (format!("Room {id}"), String::new(), Mode::DeathMatch);
-      Room { id: RoomId(id), name, creator, mode, players: 1, limit: 16 }
+      let settings = Settings { limit: 16, ..Settings::new(format!("Room {id}")) };
+      Room { id: RoomId(id), settings, creator: String::new(), players: 1 }
     };
     let mut hall = Hall::default();
     let players = vec!["Ann".to_owned(), "Bob".to_owned()];

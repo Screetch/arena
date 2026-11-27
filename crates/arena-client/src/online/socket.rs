@@ -325,11 +325,11 @@ mod tests {
     sessions[1].ask(Asked::Say("hi all".to_owned()));
     heeded(&mut sessions, |sessions| sessions.iter().all(|session| shows(session, "Bob: hi all")));
     click(&mut sessions[0], [601.95, 28.5]);
-    heeded(&mut sessions, |sessions| sessions[0].playing() && shows(&sessions[1], "1/16"));
+    heeded(&mut sessions, |sessions| sessions[0].playing() && shows(&sessions[1], "1/10"));
     click(&mut sessions[1], [300.0, 96.0]);
     heeded(&mut sessions, |sessions| sessions[1].playing());
     sessions[1].back();
-    heeded(&mut sessions, |sessions| shows(&sessions[1], "1/16"));
+    heeded(&mut sessions, |sessions| shows(&sessions[1], "1/10"));
     assert!(sessions[0].playing() && shows(&sessions[1], "Bob: hi all"));
   }
 

@@ -31,7 +31,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::mem;
 
 use arena_protocol::{
-  Answer, Client, Error, Hello, REPEATS, Refusal, Server, State, Steps, VERSION, Welcome,
+  Answer, Client, Error, Hello, REPEATS, Refusal, Server, Settings, State, Steps, VERSION, Welcome,
 };
 use arena_sim::clip::Clip;
 use arena_sim::map::FIRST;
@@ -45,6 +45,9 @@ pub use page::Socket;
 #[cfg(not(target_arch = "wasm32"))]
 pub use socket::Socket;
 use timeline::Timeline;
+
+/// The name of the room of the default settings that a create of the lobby asks.
+const CREATED: &str = "Come and join my room !";
 
 use crate::feed::Feed;
 use crate::lobby::{Asked, Hall};
@@ -305,7 +308,7 @@ impl<T: Transport> Session<T> {
     let message = match asked {
       Asked::Say(line) => Client::Chat(line),
       Asked::Quick => Client::QuickJoin,
-      Asked::Create => Client::Create,
+      Asked::Create => Client::Create(Settings::new(CREATED.to_owned())),
       Asked::Join(room) => Client::Join(room),
     };
     if !matches!(message, Client::Chat(_)) {

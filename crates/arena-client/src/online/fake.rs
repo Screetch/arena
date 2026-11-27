@@ -9,7 +9,7 @@ use std::mem;
 use std::rc::Rc;
 
 use arena_protocol::{
-  Answer, Client, Mode, Room, RoomId, STATE_EVERY, Server, Shared, Steps, VERSION, Welcome,
+  Answer, Client, Room, RoomId, STATE_EVERY, Server, Settings, Shared, Steps, VERSION, Welcome,
 };
 use arena_sim::map::FIRST;
 use arena_sim::moves::{Chance, Id, Intents, Seeded, Start, State, World};
@@ -212,8 +212,8 @@ impl Transport for End {
 fn enter(world: &mut World<Seeded>, id: Id, link: &mut Link, tick: u64) {
   world.add(id, link.role);
   link.joined = true;
-  let (name, mode) = ("Quiet Harbor".to_owned(), Mode::DeathMatch);
-  let room = Room { id: RoomId(1), name, creator: String::new(), mode, players: 1, limit: 16 };
+  let settings = Settings::new("Quiet Harbor".to_owned());
+  let room = Room { id: RoomId(1), settings, creator: String::new(), players: 1 };
   link.down.push((tick, Heard::Message(Server::Entered(room).encode())));
 }
 

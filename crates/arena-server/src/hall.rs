@@ -9,8 +9,8 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use arena_protocol::{
-  Answer, Client, Declined, Error, Hello, Lobby, Refusal, RoomId, Said, Server, VERSION, Welcome,
-  named, spoken,
+  Answer, Client, Declined, Error, Hello, Lobby, Refusal, RoomId, Said, Server, Settings, VERSION,
+  Welcome, named, settled, spoken,
 };
 use arena_sim::moves::{Chance, Id, Placing, ROLES, Seeded};
 
@@ -139,7 +139,7 @@ impl Hall {
           self.exit(id, room);
           self.arrive(id, &mut done);
         }
-        (Place::Lobby(_), Ok(Client::Create)) => self.create(id, &mut done),
+        (Place::Lobby(_), Ok(Client::Create(settings))) => self.create(id, settings, &mut done),
         (Place::Lobby(_), Ok(Client::Join(room))) => self.join(id, room, &mut done),
         (Place::Lobby(_), Ok(Client::QuickJoin)) => self.quick(id, &mut done),
         (Place::Lobby(_), Ok(Client::Chat(line))) => self.chat(id, line, &mut done),
@@ -230,20 +230,28 @@ impl Hall {
     }
   }
 
-  /// Creates a room with a free name, which the player `id` enters.
-  fn create(&mut self, id: Id, done: &mut Vec<Do>) {
-    let name = self.christen();
+  /// Creates a room with `settings`, which the player `id` enters, unless [`settled`] refuses
+  /// them.
+  fn create(&mut self, id: Id, settings: Settings, done: &mut Vec<Do>) {
+    let settings = match settled(settings) {
+      Ok(settings) => settings,
+      Err(refused) => {
+        done.push(declined(id, refused));
+        return;
+      }
+    };
     self.made += 1;
     let room = RoomId(self.made);
+    let made = Room::new(settings, self.placing);
     let creator = &self.players[&id].name;
-    done.push(Do::Say(format!("player {} {creator} creates the room {name}", id.0)));
-    self.rooms.insert(room, Room::new(name, self.placing));
+    done.push(Do::Say(format!("player {} {creator} creates the room {}", id.0, made.told())));
+    self.rooms.insert(room, made);
     self.enter(id, room, done);
   }
 
-  /// A name of two words, one of [`FIRST`] and one of [`SECOND`], at random among the pairs that
-  /// no room holds. When each pair is taken, a pair at random with the first number from 2 that
-  /// no room holds.
+  /// A name of two words for a room that a quick join creates, one of [`FIRST`] and one of
+  /// [`SECOND`], at random among the pairs that no room holds. When each pair is taken, a pair at
+  /// random with the first number from 2 that no room holds.
   fn christen(&mut self) -> String {
     let held = |name: &str| self.rooms.values().any(|room| room.name() == name);
     let pairs: Vec<String> = FIRST
@@ -271,12 +279,14 @@ impl Hall {
     }
   }
 
-  /// Lets the player `id` enter a room with a free place at random, else a room that he creates.
+  /// Lets the player `id` enter a room with a free place at random, else a room that he creates
+  /// with the default settings and a free name.
   fn quick(&mut self, id: Id, done: &mut Vec<Do>) {
     let free: Vec<RoomId> =
       self.rooms.iter().filter(|(_, room)| !room.full()).map(|(&room, _)| room).collect();
     if free.is_empty() {
-      self.create(id, done);
+      let settings = Settings::new(self.christen());
+      self.create(id, settings, done);
     } else {
       let room = free[pick(&mut self.chance, free.len())];
       self.enter(id, room, done);

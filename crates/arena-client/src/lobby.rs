@@ -288,13 +288,14 @@ impl Lobby {
     let row = |(room, row): (&arena_protocol::Room, u32)| {
       let y = top + f64::from(row) * ROW_STEP;
       let colour = if self.hover == Some(Target::Room(room.id)) { ROW_OVER } else { ROW };
-      let name = text(&room.name, [x + COLUMNS[0], y + 14.9], 12.0, WHITE, Anchor::Baseline);
-      let count = format!("{}/{}", room.players, room.limit);
+      let name =
+        text(&room.settings.name, [x + COLUMNS[0], y + 14.9], 12.0, WHITE, Anchor::Baseline);
+      let count = format!("{}/{}", room.players, room.settings.limit);
       let rect = [x, y, w, ROW_H];
       let marks = vec![
         Mark::Round { rect, radius: ROW_RADIUS, colour },
         Mark::Clipped { rect: [x, y, COLUMNS[1] - 6.0, ROW_H], marks: vec![name] },
-        text(short(room.mode), [x + COLUMNS[1], y + 13.4], 12.0, WHITE, Anchor::Baseline),
+        text(short(room.settings.mode), [x + COLUMNS[1], y + 13.4], 12.0, WHITE, Anchor::Baseline),
         text(&count, [x + COLUMNS[2], y + 13.4], 12.0, WHITE, Anchor::Baseline),
       ];
       Part { rect, marks }

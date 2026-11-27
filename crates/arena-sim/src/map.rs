@@ -77,6 +77,9 @@ pub const FIRST: Map = Map {
   ramps: &[Ramp { from: Point { x: 3800, y: 1800 }, to: Point { x: 4200, y: 1620 } }],
 };
 
+/// The maps of the game, each with its name, the first first.
+pub const MAPS: &[(&str, Map)] = &[("Grey map", FIRST)];
+
 impl Map {
   /// Says whether a block or a slope of the map holds the point (x, y).
   pub fn hit(&self, x: f64, y: f64) -> bool {
@@ -116,7 +119,7 @@ impl Ramp {
 
 #[cfg(test)]
 mod tests {
-  use super::{Block, FIRST};
+  use super::{Block, FIRST, MAPS};
 
   #[test]
   fn a_block_holds_its_left_and_top_edges_and_not_its_right_and_bottom_edges() {
@@ -154,16 +157,19 @@ mod tests {
   }
 
   #[test]
-  fn each_solid_of_the_first_map_lies_in_its_world() {
-    let world = Block { x: 0, y: 0, width: FIRST.width, height: FIRST.height };
-    for block in FIRST.blocks {
-      let (right, bottom) = (block.x + block.width, block.y + block.height);
-      assert!(world.contains(block.x.into(), block.y.into()), "{block:?}");
-      assert!(world.contains((right - 1).into(), (bottom - 1).into()), "{block:?}");
-    }
-    for ramp in FIRST.ramps {
-      assert!(world.contains(ramp.from.x.into(), ramp.from.y.into()), "{ramp:?}");
-      assert!(world.contains((ramp.to.x - 1).into(), ramp.to.y.into()), "{ramp:?}");
+  fn each_solid_of_each_map_lies_in_its_world() {
+    assert_eq!(MAPS.iter().map(|&(name, _)| name).collect::<Vec<_>>(), ["Grey map"]);
+    for (name, map) in MAPS {
+      let world = Block { x: 0, y: 0, width: map.width, height: map.height };
+      for block in map.blocks {
+        let (right, bottom) = (block.x + block.width, block.y + block.height);
+        assert!(world.contains(block.x.into(), block.y.into()), "{name} {block:?}");
+        assert!(world.contains((right - 1).into(), (bottom - 1).into()), "{name} {block:?}");
+      }
+      for ramp in map.ramps {
+        assert!(world.contains(ramp.from.x.into(), ramp.from.y.into()), "{name} {ramp:?}");
+        assert!(world.contains((ramp.to.x - 1).into(), ramp.to.y.into()), "{name} {ramp:?}");
+      }
     }
   }
 }

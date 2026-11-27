@@ -1,4 +1,4 @@
-use arena_protocol::{Declined, LINE_MOST, Lobby as Listed, Mode, Room, RoomId, Said};
+use arena_protocol::{Declined, LINE_MOST, Lobby as Listed, Room, RoomId, Said, Settings};
 use winit::keyboard::{Key, NamedKey};
 
 use super::{Asked, CHAT_KEEP, Cursor, Hall, Lobby, Part, wrapped};
@@ -26,8 +26,9 @@ fn white(words: &str, at: [f64; 2], size: f64) -> Mark {
 }
 
 fn room(id: u64, name: &str) -> Room {
-  let (name, creator, mode) = (name.to_owned(), String::new(), Mode::DeathMatch);
-  Room { id: RoomId(id), name, creator, mode, players: u8::try_from(id).expect("a few"), limit: 16 }
+  let settings = Settings { limit: 16, ..Settings::new(name.to_owned()) };
+  let players = u8::try_from(id).expect("a few");
+  Room { id: RoomId(id), settings, creator: String::new(), players }
 }
 
 fn hall(rooms: Vec<Room>, players: &[&str]) -> Hall {
