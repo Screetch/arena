@@ -17,8 +17,8 @@ use std::collections::BTreeMap;
 
 use super::shot::{Kind, Launch};
 use super::{
-  Burst, Drop, Drops, Fighter, Id, Intents, Key, Line, Placing, SPAWNS, START, Seeded, Shot, Spawn,
-  Spray, Start, State, World,
+  Burst, Drop, Drops, Fighter, Id, Intents, Key, Line, PackKind, Placing, SPAWNS, START, Seeded,
+  Shot, Spawn, Spray, Start, State, World,
 };
 use crate::clip::{Clip, Effect};
 use crate::map::{Block, FIRST, Map};
@@ -606,8 +606,8 @@ fn round(world: &mut World<Seeded>, firing: Intents) -> Round {
 /// three times, and the target 3 falls out of the world, which counts for nobody. The third kill
 /// ends the round at its step with the line of the end last: each fighter rises at one of the
 /// [`SPAWNS`] with its full life and no kill, the shots, the effects, the drops in flight and the
-/// takes end, no pack stands, and the next sync places the packs of a new world. A world from a
-/// copy of the state at the step 100 gives the same steps and the same state to that point.
+/// takes end, the packs of a new world stand at that step, and the stuck shots stay. A world from
+/// a copy of the state at the step 100 gives the same steps and the same state to that point.
 #[test]
 fn a_round_ends_at_the_kill_that_brings_a_fighter_to_the_limit() {
   let (mut world, intents, _) = arena(&["3", "820", "1750", "1"]);
@@ -637,7 +637,7 @@ fn a_round_ends_at_the_kill_that_brings_a_fighter_to_the_limit() {
   }
   assert!(world.shots().is_empty() && world.state().bursts.is_empty());
   assert!(world.effects().is_empty() && world.drops().live().is_empty());
-  assert!(world.takes().is_empty() && world.packs().is_empty());
+  assert!(world.takes().is_empty());
   let mut fresh = World::new(FIRST, Seeded::new(1));
   fresh.place(Placing::Spots);
   for _ in 0..40 {
@@ -646,14 +646,49 @@ fn a_round_ends_at_the_kill_that_brings_a_fighter_to_the_limit() {
   let points = |world: &World<Seeded>| -> Vec<_> {
     world.packs().iter().map(|pack| (pack.kind, pack.x, pack.y)).collect()
   };
-  let mut waited = 0;
-  while world.packs().is_empty() {
-    waited += 1;
-    bout(&mut world, firing, step + waited);
-  }
-  assert!(waited <= 4, "{waited}");
   assert_eq!(points(&world), points(&fresh));
   assert!(!points(&fresh).is_empty());
+  for later in 1..=40 {
+    bout(&mut world, firing, step + later);
+    assert_eq!(points(&world), points(&fresh), "step {later} after the end");
+  }
+}
+
+/// In a world with the limit of 1 kill, a flight out of the top and a take of a pack of death log
+/// their lines and count for nobody: no fighter has a kill, and no round ends.
+#[test]
+fn a_flight_out_of_the_top_and_a_take_of_a_pack_of_death_count_for_nobody() {
+  let mut world = World::new(FIRST, Seeded::new(1));
+  world.end_rounds_at(1);
+  assert!(world.add(ME, 3) && world.add(Id(2), 1));
+  let mut lines = Vec::new();
+  let mut play = |world: &mut World<Seeded>| {
+    for start in world.frame() {
+      if let Start::Line(line) = start {
+        lines.push(line);
+      }
+    }
+    assert!(world.fighters().values().all(|fighter| fighter.kills == 0));
+    lines.len()
+  };
+  let mut keys = [false; 5];
+  keys[Key::Special as usize] = true;
+  let intents = Intents { keys, aim: [START[0], -2000.0], ..me(&world).intents };
+  assert!(world.intend(ME, intents));
+  let mut steps = 0;
+  while play(&mut world) == 0 {
+    steps += 1;
+    assert!(steps < 1000, "the fighter leaves the world");
+  }
+  world.place(Placing::Air(PackKind::Doom));
+  while world.packs().is_empty() {
+    play(&mut world);
+  }
+  let pack = world.packs()[0];
+  let other = target(&mut world, Id(2));
+  (other.x, other.y) = (f64::from(pack.x), f64::from(pack.y) + 50.0);
+  assert_eq!(play(&mut world), 2);
+  assert_eq!(lines, [Line::FlewTooNearTheSun(ME), Line::Doomed(Id(2))]);
 }
 
 /// A fighter that goes down with the button held throws no shot, takes no role and no weapon
