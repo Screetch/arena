@@ -9,10 +9,24 @@ use winit::keyboard::{Key, NamedKey};
 use crate::lobby::{Cursor, Hall, Lobby};
 use crate::login::{Fault, Login, Sent, placed};
 use crate::online::Transport;
+use crate::picture::Mark;
 use crate::play::{Play, Shown};
 
 /// The width and the height of the stage of the sign-in screen and of the lobby, in units.
 pub const STAGE: [f64; 2] = [700.0, 500.0];
+
+/// A part of the sign-in screen or of the lobby that changes apart from the others: the marks that
+/// draw it in their order, in the units of its screen. The ground, the first part, lies under each
+/// other part, and the other parts lie apart, but for the caret over its field, so a screen that
+/// keeps the picture of each part draws again only the parts that change, and shows the pixels of
+/// all the marks in their order.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Part {
+  /// The rectangle `[x, y, width, height]` that holds each mark of the part.
+  pub rect: [f64; 4],
+  /// The marks of the part, in their order.
+  pub marks: Vec<Mark>,
+}
 
 /// The sign-in screen, the lobby and the play of a window.
 pub struct Stage<T> {
