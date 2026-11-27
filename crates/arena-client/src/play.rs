@@ -3,6 +3,7 @@
 //! frame measures the characters of the world that the server shows, and of the interface of the
 //! player over it.
 
+use arena_protocol::Declined;
 use arena_sim::clip::{Clip, FPS};
 use arena_sim::map::FIRST;
 use arena_sim::moves::{Intents, Key as Move};
@@ -149,6 +150,11 @@ impl<T: Transport> Play<T> {
   /// Sends what the player asks in the lobby.
   pub fn ask(&mut self, asked: Asked) {
     self.session.ask(asked);
+  }
+
+  /// Takes why the server refused the last create of the player, once it did.
+  pub fn refusal(&mut self) -> Option<Declined> {
+    self.session.refusal()
   }
 
   /// Says whether the player is in a room.

@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use arena_sim::map::Map;
 
 use crate::cells::{BACK, Glyph, Grid, TILE};
+use crate::creation::Creation;
 use crate::down;
 use crate::feed::{self, Block};
 use crate::font::{Family, Font, Glyphs, Writing, Written};
@@ -158,6 +159,20 @@ impl<G: Glyphs + Writing> Screen<G> {
   pub fn lobby(&mut self, lobby: &Lobby, hall: &Hall, size: [u32; 2], target: &wgpu::TextureView) {
     let placed = fit(size);
     let parts = lobby.parts(hall, units(self.painter.font(), placed.0));
+    self.staged(parts, placed, size, target);
+  }
+
+  /// Draws the screen that creates a room, with the rooms of `hall`, on its stage at the centre of
+  /// a black target of `size` pixels, as [`Screen::staged`] draws its parts.
+  pub fn creation(
+    &mut self,
+    creation: &Creation,
+    hall: &Hall,
+    size: [u32; 2],
+    target: &wgpu::TextureView,
+  ) {
+    let placed = fit(size);
+    let parts = creation.parts(hall, placed.0, units(self.painter.font(), placed.0));
     self.staged(parts, placed, size, target);
   }
 
@@ -401,13 +416,14 @@ fn whole(value: f64) -> u32 {
 mod tests {
   use std::collections::{BTreeMap, BTreeSet};
 
-  use arena_protocol::{Lobby as Listed, Room, RoomId, Said, Settings};
+  use arena_protocol::{Declined, Lobby as Listed, Room, RoomId, Said, Settings};
   use arena_sim::map::FIRST;
   use arena_sim::moves::{Id, Line};
   use winit::keyboard::Key;
 
   use super::{Map, Placed, Screen, units};
   use crate::cells::{Glyph, Look, Patch};
+  use crate::creation::Creation;
   use crate::feed::Feed;
   use crate::font::SystemFont;
   use crate::gpu::{Gpu, Halves};
@@ -507,6 +523,65 @@ mod tests {
     let staged = gpu.painted(size, |target| screen.lobby(&lobby, &hall, size, target));
     let placed = fit(size);
     let parts = lobby.parts(&hall, units(screen.painter.font(), placed.0));
+    assert_eq!(far(&gpu, &screen, size, &staged, parts, placed), 0);
+  }
+
+  fn opened() -> Creation {
+    let mut creation = Creation::default();
+    creation.press([200.0, 115.0]);
+    creation.release([200.0, 115.0]);
+    creation
+  }
+
+  /// The texts that each frame of the screen that creates a room writes count the parts that it
+  /// draws again: 34 at first, then none for a frame with no change, the field and the row of the
+  /// room of the player, with its 4 texts, for a key, none for the blink of the caret, the box of
+  /// the list and its 7 values when the list opens, the 7 values alone when the light moves, and
+  /// none when the pointer leaves the list.
+  #[test]
+  fn the_screen_that_creates_a_room_draws_again_only_the_parts_that_change() {
+    let gpu = Gpu::held();
+    let mut screen = Screen::new(gpu.painter(), FIRST);
+    let (hall, size) = (hall(), [700, 500]);
+    let written = |screen: &mut Screen<Halves>, creation: &Creation| {
+      gpu.painted(size, |target| screen.creation(creation, &hall, size, target));
+      screen.painter.font().written.take()
+    };
+    let mut creation = Creation::default();
+    let mut counts = vec![written(&mut screen, &creation)];
+    counts.push(written(&mut screen, &creation));
+    creation.key(&Key::Character("a".into()), true);
+    counts.push(written(&mut screen, &creation));
+    for _ in 0..20 {
+      creation.tick();
+    }
+    counts.push(written(&mut screen, &creation));
+    creation.press([200.0, 115.0]);
+    creation.release([200.0, 115.0]);
+    counts.push(written(&mut screen, &creation));
+    creation.point([200.0, 240.0]);
+    counts.push(written(&mut screen, &creation));
+    creation.point([20.0, 480.0]);
+    counts.push(written(&mut screen, &creation));
+    assert_eq!(counts, [34, 0, 5, 0, 8, 7, 0]);
+  }
+
+  /// The parts of the screen that creates a room with an open list, a refusal and START under
+  /// the pointer, on a target whose stage starts between two pixels, stay within 1 in each channel
+  /// of one picture of all their marks in their order.
+  #[test]
+  fn the_parts_of_the_screen_that_creates_a_room_show_within_1_of_one_picture_of_their_marks() {
+    let gpu = Gpu::held();
+    let font = SystemFont::find().expect("the system holds its fonts");
+    let mut screen = Screen::new(gpu.painter_of(font), FIRST);
+    let (hall, size) = (hall(), [1013, 677]);
+    let mut creation = opened();
+    creation.point([200.0, 200.0]);
+    creation.refuse(Declined::Full);
+    creation.point([428.95, 28.0]);
+    let staged = gpu.painted(size, |target| screen.creation(&creation, &hall, size, target));
+    let placed = fit(size);
+    let parts = creation.parts(&hall, placed.0, units(screen.painter.font(), placed.0));
     assert_eq!(far(&gpu, &screen, size, &staged, parts, placed), 0);
   }
 

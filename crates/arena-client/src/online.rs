@@ -31,7 +31,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::mem;
 
 use arena_protocol::{
-  Answer, Client, Error, Hello, REPEATS, Refusal, Server, Settings, State, Steps, VERSION, Welcome,
+  Answer, Client, Declined, Error, Hello, REPEATS, Refusal, Server, State, Steps, VERSION, Welcome,
 };
 use arena_sim::clip::Clip;
 use arena_sim::map::FIRST;
@@ -47,8 +47,6 @@ pub use socket::Socket;
 use timeline::Timeline;
 
 /// The name of the room of the default settings that a create of the lobby asks.
-const CREATED: &str = "Come and join my room !";
-
 use crate::feed::Feed;
 use crate::lobby::{Asked, Hall};
 use crate::veil::Veil;
@@ -132,6 +130,8 @@ struct Joined {
   hall: Hall,
   place: Place,
   arrival: Arrival,
+  /// Why the server refused the last create, until the stage takes it.
+  refusal: Option<Declined>,
 }
 
 /// Where the player is on the server, as the client knows it. The server closes the link of a
@@ -142,6 +142,8 @@ enum Place {
   Lobby,
   /// In the lobby, and the client asked to enter a room.
   Asking,
+  /// In the lobby, and the client asked to create a room.
+  Creating,
   /// In a room.
   Room(Box<Playing>),
   /// In a room, and the client asked to go back to the lobby, so it sends no more intents.
@@ -305,15 +307,13 @@ impl<T: Transport> Session<T> {
     if !matches!(joined.place, Place::Lobby) {
       return;
     }
-    let message = match asked {
-      Asked::Say(line) => Client::Chat(line),
-      Asked::Quick => Client::QuickJoin,
-      Asked::Create => Client::Create(Settings::new(CREATED.to_owned())),
-      Asked::Join(room) => Client::Join(room),
+    let (message, place) = match asked {
+      Asked::Say(line) => (Client::Chat(line), Place::Lobby),
+      Asked::Quick => (Client::QuickJoin, Place::Asking),
+      Asked::Create(settings) => (Client::Create(settings), Place::Creating),
+      Asked::Join(room) => (Client::Join(room), Place::Asking),
     };
-    if !matches!(message, Client::Chat(_)) {
-      joined.place = Place::Asking;
-    }
+    joined.place = place;
     self.transport.send(message.encode());
   }
 
@@ -332,7 +332,13 @@ impl<T: Transport> Session<T> {
   /// What the server said of the lobby, while the player is there.
   pub(crate) fn lobby(&self) -> Option<&Hall> {
     let Link::Joined(joined) = &self.link else { return None };
-    matches!(joined.place, Place::Lobby | Place::Asking).then_some(&joined.hall)
+    matches!(joined.place, Place::Lobby | Place::Asking | Place::Creating).then_some(&joined.hall)
+  }
+
+  /// Takes why the server refused the last create of the player, once it did.
+  pub(crate) fn refusal(&mut self) -> Option<Declined> {
+    let Link::Joined(joined) = &mut self.link else { return None };
+    joined.refusal.take()
   }
 
   /// Says whether the player is in a room.
@@ -398,7 +404,8 @@ impl<T: Transport> Session<T> {
             }
             let place = if self.quick { Place::Asking } else { Place::Lobby };
             let (hall, arrival) = (Hall::default(), Arrival::Lobby);
-            Link::Joined(Box::new(Joined { me: player, name, hall, place, arrival }))
+            let refusal = None;
+            Link::Joined(Box::new(Joined { me: player, name, hall, place, arrival, refusal }))
           }
           Answer::Refused(refusal) => Link::Ended(Fault::Refused(refusal)),
         };
@@ -439,7 +446,10 @@ impl Joined {
       (Place::Room(playing) | Place::Leaving(playing), Server::State(state)) => {
         playing.take(self.me, state);
       }
-      (Place::Lobby | Place::Asking | Place::Leaving(_), Server::Lobby(listed)) => {
+      (
+        Place::Lobby | Place::Asking | Place::Creating | Place::Leaving(_),
+        Server::Lobby(listed),
+      ) => {
         if let Place::Leaving(_) = self.place {
           self.place = Place::Lobby;
         }
@@ -448,10 +458,16 @@ impl Joined {
           self.arrival = Arrival::Chat;
         }
       }
-      (Place::Lobby | Place::Asking, Server::Chat(said)) => {
+      (Place::Lobby | Place::Asking | Place::Creating, Server::Chat(said)) => {
         self.hall.hear(said, arrival == Arrival::Chat);
       }
-      (Place::Asking, Server::Entered(_)) => self.place = Place::Room(Box::default()),
+      (Place::Asking | Place::Creating, Server::Entered(_)) => {
+        self.place = Place::Room(Box::default());
+      }
+      (Place::Creating, Server::Declined(declined)) => {
+        self.refusal = Some(declined);
+        self.place = Place::Lobby;
+      }
       (Place::Lobby | Place::Asking, Server::Declined(declined)) => {
         self.hall.declined(declined);
         self.place = Place::Lobby;

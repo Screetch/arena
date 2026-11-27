@@ -215,23 +215,28 @@ fn the_welcome_leads_to_the_lobby_whose_requests_wait_for_the_answer_of_the_serv
   assert_eq!(chat(&session), Some(vec!["Bob: hi".to_owned()]));
   hear(&mut session, message(&Server::Chat(vec![said("Hello", "hello")])));
   assert_eq!(chat(&session), Some(vec!["Bob: hi".to_owned(), "Hello: hello".to_owned()]));
+  let create = Settings::new("Mine".to_owned());
   for (asked, request) in [
     (Asked::Quick, Client::QuickJoin),
-    (Asked::Create, Client::Create(Settings::new("Come and join my room !".to_owned()))),
+    (Asked::Create(create.clone()), Client::Create(create.clone())),
     (Asked::Join(RoomId(1)), Client::Join(RoomId(1))),
   ] {
     session.ask(asked);
-    session.ask(Asked::Create);
+    session.ask(Asked::Quick);
     session.ask(Asked::Say("lost".to_owned()));
     assert_eq!(sent(&session), [request]);
     hear(&mut session, message(&Server::Declined(Declined::Full)));
   }
   let full = "The room is full.".to_owned();
   let lines = chat(&session).expect("the lobby shows");
-  assert_eq!(lines[2..], [full.clone(), full.clone(), full]);
-  session.ask(Asked::Join(RoomId(1)));
+  assert_eq!(lines[2..], [full.clone(), full]);
+  assert_eq!((session.refusal(), session.refusal()), (Some(Declined::Full), None));
+  session.ask(Asked::Create(create.clone()));
+  hear(&mut session, message(&Server::Lobby(Lobby::default())));
+  hear(&mut session, message(&Server::Chat(vec![said("Bob", "wait")])));
+  assert_eq!(chat(&session).expect("the lobby shows while it waits").len(), 5);
   hear(&mut session, message(&Server::Entered(room())));
-  session.ask(Asked::Create);
+  session.ask(Asked::Create(create));
   assert_eq!((session.playing(), session.lobby(), sent(&session).len()), (true, None, 1));
   hear(&mut session, message(&Server::Lobby(Lobby::default())));
   let order = "the server sent a message out of the order of the protocol";

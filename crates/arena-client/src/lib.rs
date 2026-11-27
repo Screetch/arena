@@ -5,6 +5,7 @@
 //! its colour and its opacity.
 
 pub mod cells;
+pub mod creation;
 mod down;
 pub mod feed;
 pub mod font;

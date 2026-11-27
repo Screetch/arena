@@ -4,6 +4,7 @@ use winit::keyboard::{Key, NamedKey};
 use super::{Asked, CHAT_KEEP, Cursor, Hall, Lobby, Part, wrapped};
 use crate::font::Family;
 use crate::picture::{Anchor, Line, Mark};
+use crate::stage::Choice;
 
 /// The advance of a text, as the drawing that the expected values come from measures it: 7 units
 /// for each character.
@@ -75,7 +76,7 @@ fn empty() -> Vec<Part> {
   let [top, bottom] = UP;
   let quick = vec![
     Mark::Faded { opacity: 0.45, marks: vec![edge] },
-    Mark::Gradient { rect: [350.55, 17.07, 156.8, 21.87], top, bottom },
+    Mark::Gradient { rect: [350.55, 17.07, 156.8, 21.87], radius: 0.0, top, bottom },
     text(
       "Quick Join",
       [428.950_000_000_000_05, 28.505_000_000_000_003],
@@ -87,7 +88,7 @@ fn empty() -> Vec<Part> {
   let create = vec![
     Mark::Faded {
       opacity: 0.4,
-      marks: vec![Mark::Gradient { rect: [523.55, 17.07, 156.8, 21.87], top, bottom }],
+      marks: vec![Mark::Gradient { rect: [523.55, 17.07, 156.8, 21.87], radius: 0.0, top, bottom }],
     },
     text(
       "Create a new room",
@@ -196,7 +197,7 @@ fn the_panel_shows_8_rows_each_with_its_name_clipped_its_mode_count_and_map_and_
   assert_eq!(parts[3..11], expected);
   assert_eq!(lobby.cursor(), Cursor::Hand);
   lobby.press(&hall, [30.0, 280.0]);
-  assert_eq!(lobby.release(&hall, [670.0, 260.0]), Some(Asked::Join(RoomId(8))));
+  assert_eq!(lobby.release(&hall, [670.0, 260.0]), Some(Choice::Ask(Asked::Join(RoomId(8)))));
   lobby.press(&hall, [30.0, 300.0]);
   assert_eq!(lobby.release(&hall, [30.0, 300.0]), None);
   assert_eq!(lobby.cursor(), Cursor::Default);
@@ -218,10 +219,10 @@ fn each_button_shows_its_look_up_over_and_down_and_a_press_and_a_release_on_it_a
   assert_eq!(looks(&lobby.parts(&hall, width)), [UP, DOWN]);
   assert_eq!(
     (lobby.release(&hall, [600.0, 20.0]), lobby.cursor()),
-    (Some(Asked::Create), Cursor::Hand)
+    (Some(Choice::Create), Cursor::Hand)
   );
   lobby.press(&hall, [350.55, 17.07]);
-  assert_eq!(lobby.release(&hall, [507.35, 38.94]), Some(Asked::Quick));
+  assert_eq!(lobby.release(&hall, [507.35, 38.94]), Some(Choice::Ask(Asked::Quick)));
   lobby.press(&hall, [100.0, 470.0]);
   assert_eq!((lobby.release(&hall, [100.0, 470.0]), lobby.cursor()), (None, Cursor::Text));
 }

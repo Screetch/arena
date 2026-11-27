@@ -33,9 +33,16 @@ const WHITE: [u8; 3] = [0xff, 0xff, 0xff];
 const BLACK: [u8; 3] = [0x00, 0x00, 0x00];
 const FAULT_FRAME: [u8; 3] = [0xe0, 0x31, 0x31];
 const FAULT_INK: [u8; 3] = [0xff, 0x6b, 0x6b];
-const UP: [[u8; 3]; 2] = [[0x9d, 0x9d, 0x9d], [0x6a, 0x6a, 0x6a]];
-const OVER: [[u8; 3]; 2] = [[0xc4, 0xc4, 0xc4], [0x6a, 0x6a, 0x6a]];
-const DOWN: [[u8; 3]; 2] = [[0x6a, 0x6a, 0x6a], [0xbb, 0xbb, 0xbb]];
+/// The top and the bottom colours of the gradient of a grey button, up, over and down.
+pub(crate) const GREY: Looks = [
+  [[0x9d, 0x9d, 0x9d], [0x6a, 0x6a, 0x6a]],
+  [[0xc4, 0xc4, 0xc4], [0x6a, 0x6a, 0x6a]],
+  [[0x6a, 0x6a, 0x6a], [0xbb, 0xbb, 0xbb]],
+];
+
+/// The top and the bottom colours of the gradient of a button in each of its looks: up, over and
+/// down.
+pub(crate) type Looks = [[[u8; 3]; 2]; 3];
 
 /// The sign-in screen.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -190,11 +197,14 @@ impl Login {
     ];
     let [bx, by, bw, bh] = BUTTON;
     let button = Some(Target::Button);
-    let [top, bottom] = look(self.hover == button, self.pressed == button);
+    let [top, bottom] = look(GREY, self.hover == button, self.pressed == button);
     let label = text("LOGIN !", [bx + bw / 2.0, by + bh / 2.0 + 0.5], 16.0, WHITE, Anchor::Centre);
     let mut parts = vec![
       Part { rect: [0.0, 0.0, SIZE[0], SIZE[1]], marks: ground },
-      Part { rect: BUTTON, marks: vec![Mark::Gradient { rect: BUTTON, top, bottom }, label] },
+      Part {
+        rect: BUTTON,
+        marks: vec![Mark::Gradient { rect: BUTTON, radius: 0.0, top, bottom }, label],
+      },
     ];
     parts.extend((!lines.is_empty()).then(|| fault(&lines)));
     let (line, colour) = if lines.is_empty() { (1.0, BLACK) } else { (2.0, FAULT_FRAME) };
@@ -253,13 +263,14 @@ pub fn placed(window: [u32; 2]) -> (f64, [f64; 2]) {
   (scale, [stage[0] + corner[0] * scale, stage[1] + corner[1] * scale])
 }
 
-/// The top and the bottom colours of the gradient of a button: over it while the pointer stands
-/// `over` it, and down while the pointer also `pressed` it.
-pub(crate) fn look(over: bool, pressed: bool) -> [[u8; 3]; 2] {
+/// The top and the bottom colours of the gradient of a button of `looks`: over it while the
+/// pointer stands `over` it, and down while the pointer also `pressed` it.
+pub(crate) fn look(looks: Looks, over: bool, pressed: bool) -> [[u8; 3]; 2] {
+  let [up, over_it, down] = looks;
   match (over, pressed) {
-    (true, true) => DOWN,
-    (true, false) => OVER,
-    (false, _) => UP,
+    (true, true) => down,
+    (true, false) => over_it,
+    (false, _) => up,
   }
 }
 

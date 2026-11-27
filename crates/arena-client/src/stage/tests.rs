@@ -3,16 +3,19 @@ use std::rc::Rc;
 use std::cell::RefCell;
 
 use arena_protocol::{
-  Answer, Client, Hello, Lobby, Refusal, Room, RoomId, Server, Settings, VERSION, Welcome,
+  Answer, Client, Declined, Hello, Lobby, Refusal, Room, RoomId, Said, Server, Settings, VERSION,
+  Welcome,
 };
 use arena_sim::moves::{Id, Intents, Key as Move};
 use winit::keyboard::{Key, NamedKey};
 
 use super::{Showing, Stage};
+use crate::font::Family;
 use crate::lobby::Cursor;
 use crate::login::Fault;
 use crate::online::fake::{Faults, Net, Script};
 use crate::online::{Heard, Transport};
+use crate::picture::Mark;
 
 fn letter(text: &str) -> Key {
   Key::Character(text.into())
@@ -241,4 +244,93 @@ fn a_window_that_goes_away_lets_go_each_key_and_the_button_and_sends_it_at_once(
   let shown = stage.frame(2.0 / 40.0);
   assert_eq!(intents(&script.borrow()), Some((sequence + 1, released)));
   assert!(shown.pointer.is_some());
+}
+
+/// The pixel of a window of 700 by 500 pixels over the point `[x, y]` of the stage.
+fn on_stage([x, y]: [f64; 2]) -> [f64; 2] {
+  [17.5 + 0.95 * x, 12.5 + 0.95 * y]
+}
+
+fn click<T: Transport>(stage: &mut Stage<T>, at: [f64; 2]) {
+  stage.point(on_stage(at));
+  stage.button(true);
+  stage.button(false);
+}
+
+fn press<T: Transport>(stage: &mut Stage<T>, key: &Key) {
+  stage.key(key, true, true);
+  stage.key(key, false, true);
+}
+
+/// Says whether the screen that creates a room shows a text of `words`.
+fn creation_shows<T: Transport>(stage: &Stage<T>, words: &str) -> bool {
+  let width = |text: &str, _: Family, _: f64| f64::from(u16::try_from(text.len()).unwrap_or(0));
+  let Showing::Creation(creation, hall) = stage.showing() else { return false };
+  let texts = creation.parts(hall, 1.0, width).into_iter().flat_map(|part| part.marks);
+  texts.into_iter().any(|mark| matches!(mark, Mark::Text(line) if line.text == words))
+}
+
+/// "Create a new room" opens the screen and sends nothing, Escape and Cancel show the lobby again
+/// with its chat and send nothing, START sends the create of the settings that the player chose,
+/// a refusal shows on the screen, and the room that the server gives starts the game.
+#[test]
+fn the_screen_that_creates_a_room_sends_only_its_create_and_the_room_starts_the_game() {
+  let script = Script::new();
+  let mut stage = Stage::new([700, 500], Rc::clone(&script), None);
+  for key in [letter("H"), letter("i"), enter()] {
+    press(&mut stage, &key);
+  }
+  let said = Said { name: "Bob".to_owned(), line: "hello".to_owned() };
+  let chat = Heard::Message(Server::Chat(vec![said]).encode());
+  script.borrow_mut().heard.push_back(vec![Heard::Opened, joined("Hi"), chat]);
+  stage.frame(0.0);
+  let sent = |script: &Shared<Script>| script.borrow().sent.len();
+  let creating = |stage: &Stage<Shared<Script>>| matches!(stage.showing(), Showing::Creation(..));
+  let lobby = |stage: &Stage<Shared<Script>>| matches!(stage.showing(), Showing::Lobby(_, hall) if hall.lines().eq(["Bob: hello".to_owned()]));
+  assert_eq!((sent(&script), stage.title().as_str()), (1, "arena: lobby"));
+  for back in [
+    |stage: &mut Stage<_>| press(stage, &Key::Named(NamedKey::Escape)),
+    |stage: &mut Stage<_>| click(stage, [601.95, 28.0]),
+  ] {
+    click(&mut stage, [601.95, 28.0]);
+    stage.frame(0.025);
+    assert!(creating(&stage));
+    assert_eq!(
+      (stage.title().as_str(), stage.cursor()),
+      ("arena: create a room", Some(Cursor::Hand))
+    );
+    back(&mut stage);
+    assert!(lobby(&stage) && sent(&script) == 1);
+  }
+  click(&mut stage, [601.95, 28.0]);
+  stage.point(on_stage([140.0, 75.0]));
+  assert_eq!(stage.cursor(), Some(Cursor::Text));
+  for at in [[200.0, 115.0], [200.0, 256.0], [428.95, 28.0]] {
+    click(&mut stage, at);
+  }
+  let created =
+    Client::Create(Settings { limit: 16, ..Settings::new("Come and join my room !".to_owned()) });
+  assert_eq!(script.borrow().sent[1..], *std::slice::from_ref(&created));
+  let full = Heard::Message(Server::Declined(Declined::Full).encode());
+  script.borrow_mut().heard.push_back(vec![full.clone()]);
+  stage.frame(0.05);
+  assert!(creation_shows(&stage, "The room is full."));
+  press(&mut stage, &enter());
+  click(&mut stage, [601.95, 28.0]);
+  script.borrow_mut().heard.push_back(vec![full]);
+  stage.frame(0.075);
+  assert!(lobby(&stage) && !creation_shows(&stage, "The room is full."));
+  click(&mut stage, [601.95, 28.0]);
+  press(&mut stage, &enter());
+  let again = Client::Create(Settings::new("Come and join my room !".to_owned()));
+  assert_eq!(script.borrow().sent[1..], [created.clone(), created, again]);
+  script.borrow_mut().heard.push_back(vec![entered()]);
+  stage.frame(0.1);
+  assert!(matches!(stage.showing(), Showing::Play));
+  assert_eq!(stage.title(), "arena: connected");
+  press(&mut stage, &Key::Named(NamedKey::Escape));
+  let back = Heard::Message(Server::Lobby(Lobby::default()).encode());
+  script.borrow_mut().heard.push_back(vec![back]);
+  stage.frame(0.125);
+  assert!(matches!(stage.showing(), Showing::Lobby(..)));
 }
