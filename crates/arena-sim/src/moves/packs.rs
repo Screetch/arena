@@ -197,6 +197,16 @@ impl Packs {
     }
   }
 
+  /// Places the packs again for a new round: no pack stands, each spot waits for no check, and
+  /// the next sync checks the packs.
+  pub(super) fn again(&mut self) {
+    self.standing.clear();
+    for spot in &mut self.spots {
+      spot.wait = 0;
+    }
+    self.syncs = (self.syncs / EVERY + 1) * EVERY - 1;
+  }
+
   /// The fighter `id` takes each pack near its feet, the oldest first, unless it has no life:
   /// a heal gives it life, and a doom puts its life at 0, after which it takes no more.
   pub(super) fn take(&mut self, id: Id, fighter: &mut Fighter) -> Vec<Take> {

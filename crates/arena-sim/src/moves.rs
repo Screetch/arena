@@ -12,6 +12,7 @@ mod down;
 mod drops;
 mod log;
 mod packs;
+mod round;
 mod shot;
 mod step;
 
@@ -234,6 +235,8 @@ pub struct Fighter {
   /// The fighter whose shot last touched it since it last rose. No shot touches a fighter that is
   /// down, so its last hitter is its killer, or none when it killed itself or left the world.
   pub last_hit: Option<Id>,
+  /// Its kills in the round: each line [`Line::Killed`] that names it as the killer.
+  pub kills: u32,
   /// The steps until it can jump in the air again.
   pub air_jump_wait: u32,
   /// Its energy, from 0 to 100.
@@ -338,11 +341,11 @@ pub enum Start {
 }
 
 /// The state that decides the next steps of a world: its fighters, its shots, its stuck shots, the
-/// bursts that its next step throws, its packs, its step and its chance. A world on the same map
-/// that a caller makes from a copy gives the same steps, and starts the same, as the world that the
-/// copy came from, when it gets the same intents. The effects, the drops and the takes of packs
-/// that play only show the world, and no step reads them, so they are not part of it: a world
-/// starts them again from what each step started, as [`World::start`] says.
+/// bursts that its next step throws, its packs, its step, its chance and its limit of kills. A
+/// world on the same map that a caller makes from a copy gives the same steps, and starts the same,
+/// as the world that the copy came from, when it gets the same intents. The effects, the drops and
+/// the takes of packs that play only show the world, and no step reads them, so they are not part
+/// of it: a world starts them again from what each step started, as [`World::start`] says.
 ///
 /// A state travels with serde, each number bit for bit. A state in which a shot in flight has no
 /// fighter, or in which a fighter holds more life than its most, does not travel.
@@ -356,6 +359,7 @@ pub struct State<C> {
   packs: Packs,
   tick: u64,
   serial: u64,
+  limit: Option<u32>,
 }
 
 /// The fighters on a map, with their shots, their effects, the drops and the packs, which the
@@ -438,6 +442,7 @@ impl Fighter {
       down_time: 0,
       safe: 0,
       last_hit: None,
+      kills: 0,
       air_jump_wait: 0,
       energy: 100.0,
       thrusted: false,
@@ -665,6 +670,7 @@ impl<C: Chance> World<C> {
       packs: Packs::default(),
       tick: 0,
       serial: 0,
+      limit: None,
     };
     Self::from_state(map, state)
   }
@@ -755,8 +761,9 @@ impl<C: Chance> World<C> {
   }
 
   /// Starts what a step of another world started, as it stands at the end of that step, and lists
-  /// nothing. A caller gives each start that the step listed, in its order, after the same step of
-  /// this world.
+  /// nothing. The end of a round, [`Line::Won`], ends the effects, the drops in flight and the
+  /// takes of packs that play. A caller gives each start that the step listed, in its order, after
+  /// the same step of this world.
   pub fn start(&mut self, start: &Start) {
     match start {
       Start::Effect(cue) => {
@@ -768,6 +775,7 @@ impl<C: Chance> World<C> {
       }
       Start::Burst { burst, seed } => self.drops.burst(burst, *seed),
       Start::Take(take) => self.takes.push(take.taking()),
+      Start::Line(Line::Won(_)) => self.calm(),
       Start::Line(_) => {}
     }
   }
@@ -776,8 +784,9 @@ impl<C: Chance> World<C> {
   /// each fighter in the order of the ids, then its death, its fall or its rise, as
   /// [`Fighter::down_time`] says, then each fourth step a fall of each protection, and a gain of
   /// energy and a shot for each fighter, the drops,
-  /// the bursts that a caller or a hit asked, a sync of the packs each fourth step, and the takes
-  /// of the packs by each fighter in the order of the ids. Gives what the step started: the
+  /// the bursts that a caller or a hit asked, a sync of the packs each fourth step, the takes of
+  /// the packs by each fighter in the order of the ids, and last the kills of the step, which can
+  /// end the round, as [`World::end_rounds_at`] says. Gives what the step started: the
   /// effects, the bursts of drops, the takes and the lines of the log, each line at the point of
   /// the step that made it.
   #[expect(
@@ -827,6 +836,7 @@ impl<C: Chance> World<C> {
       self.started.push(Start::Burst { burst, seed });
     }
     self.pick(tick);
+    self.score();
     std::mem::take(&mut self.started)
   }
 
@@ -1204,19 +1214,20 @@ struct Held<C> {
   packs: Packs,
   tick: u64,
   serial: u64,
+  limit: Option<u32>,
 }
 
 impl<'de, C: Deserialize<'de>> Deserialize<'de> for State<C> {
   fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
     Held::deserialize(deserializer).and_then(|held| {
-      let Held { fighters, chance, shots, stuck, bursts, packs, tick, serial } = held;
+      let Held { fighters, chance, shots, stuck, bursts, packs, tick, serial, limit } = held;
       if let Some(shot) = shots.iter().find(|shot| !fighters.contains_key(&shot.by)) {
         return Err(de::Error::custom(format!("a shot in flight has no fighter {:?}", shot.by)));
       }
       if let Some((id, _)) = fighters.iter().find(|(_, fighter)| fighter.life > fighter.most()) {
         return Err(de::Error::custom(format!("the fighter {id:?} holds more than its most life")));
       }
-      Ok(Self { fighters, chance, shots, stuck, bursts, packs, tick, serial })
+      Ok(Self { fighters, chance, shots, stuck, bursts, packs, tick, serial, limit })
     })
   }
 }

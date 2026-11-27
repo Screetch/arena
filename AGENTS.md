@@ -5,8 +5,9 @@ crate in `crates/`, and the crates of the game come one by one, each in a pull r
 crates: `crates/arena-sim`, the shared simulation, which holds the map of the world, the clips of the figure, of its
 effects, of the interface of the player and of the packs, the moves of the fighters and the hits of their shots, the
 death of a fighter at 0 life and its return after 100 steps at a point of the map, the packs of life and of death that
-the world places and that a fighter takes when he passes over one, and the lines of the log of the fights, which a step
-makes for each kill, each leave of the world and each take of a pack of death;
+the world places and that a fighter takes when he passes over one, the kills of each fighter in the round and the end of
+the round at the limit of kills of the world, and the lines of the log of the fights, which a step makes for each kill,
+each leave of the world, each take of a pack of death and each end of a round;
 `crates/arena-protocol`, the messages between a client and the server and their codec; `crates/arena-server`, the
 server, which holds a lobby and rooms. A player who signs in enters the lobby, and the server tells each player there
 the rooms, each with its settings, the names of the players of the lobby and the last lines of its chat when he enters
@@ -21,8 +22,13 @@ exist, or quick joins a room with a free place, else a new room with the default
 `crates/arena-protocol`: 10 players, 20 kills, packs and the first map, with a random name of two words that no other
 room holds. He says lines of at most 200 characters to the players of the lobby. A leave takes him back to the lobby.
 Each room runs one game on the map of its settings, in the mode DeathMatch, for at most its limit of players, with
-packs only when its settings ask for them, and keeps its limit of kills. It sends the state of its world to its own
-players alone, goes to the player who entered it first after its
+packs only when its settings ask for them, and ends a round at the kill that brings a fighter to its limit of kills. A
+kill counts for its killer, and a fall out of the world, a flight out of its top and a take of a pack of death count for
+nobody. The step of that kill logs `<name> won the round`, with the name that the fighter had then, and each fighter
+then comes back at once at a point of the map with its full life and no kill, the shots, the effects and the drops in
+flight end, and the packs place again. The next round starts at the next step, with no pause. The room sends the state
+of its world, which gives the kills of each fighter in the round, to its own players alone, goes to the player who
+entered it first after its
 creator when the creator leaves, and ends with its last player. The server keeps the link of a client for as long as
 its connection lives: it sends the client a ping of WebSocket each second, counts each frame of the client as a sign of
 life, a pong too, and ends the link of a connection that sends nothing for 5 seconds, so a player who sends no intents
@@ -40,17 +46,18 @@ word with a yellow glow, which shrinks and fades in less than a second, each tim
 another fighter, a parried shot too, each fighter that is down at half opacity, while his own fighter is down a screen
 with the name of his killer over the full veil, with the view on that killer, a log of the fights at the top right of
 the view, and a pointer of the game in place of the pointer of the system. The log shows the last 4
-lines that the server sent, one for each kill, each fall out of the world, each flight out of its top and each take of
-a pack of death, with the names that the fighters had then, the names in bold, in yellow when the fighter of the player
-killed, in red when it died, and in grey else. When the fighter of the player kills another, `You killed` and the
+lines that the server sent, one for each kill, each fall out of the world, each flight out of its top, each take of a
+pack of death and each end of a round, with the names that the fighters had then, the names in bold, in yellow when the
+fighter of the player killed or won the round, in red when it died, and in grey else. When the fighter of the player kills another, `You killed` and the
 name of that fighter show at the top of the view, in its middle, for 3 seconds, then fade in 4 seconds. When its window
 or its tab loses the focus or stops to show, the client lets go each key and the button of its player and sends these
 intents at once, plays on each second with no drawing while it shows no frame, and shows the last state of the server
 at once when it shows again. The client predicts the fighter of its player: it shows at once the
 moves of that fighter and what it starts, its shots, its effects, the effects of its specials, the packs that it takes
 and its "HIT!" when one of its shots strikes another fighter, and it ends each of these starts that the server did not
-make. It shows the rest about 100 ms in the past, as the server decided it: each other fighter, with a warp at the step
-of the warp, what each other fighter starts, the hits of each shot, the lines of the log, the life of the player, his
+make, and each of these starts that an end of a round ends. It shows the rest about 100 ms in the past, as the server
+decided it: each other fighter, with a warp at the step of the warp and the return of each fighter at the step of the
+end of a round, what each other fighter starts, the hits of each shot, the lines of the log, the life of the player, his
 veil and his death. Claude Code reads
 this file through `CLAUDE.md`, which holds only `@AGENTS.md`.
 

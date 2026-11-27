@@ -1,7 +1,7 @@
 //! The death of a fighter and its return: a fighter that leaves the world dies, a fighter at 0 life
 //! goes down, and a fighter that was down for [`DOWN`] steps rises at one of the [`SPAWNS`].
 
-use super::{Chance, Line, Start, Turn};
+use super::{Chance, Fighter, Line, Start, Turn};
 
 /// The points of the map where a fighter that was down rises, at its feet.
 pub const SPAWNS: [[f64; 2]; 9] = [
@@ -51,11 +51,18 @@ impl<C: Chance> Turn<'_, C> {
       fighter.down_time += 1;
       return;
     }
-    let [x, y] = SPAWNS[spawn(self.chance.chance())];
-    let fighter = &mut *self.fighter;
-    (fighter.x, fighter.y, fighter.life, fighter.energy) = (x, y, fighter.most(), RISEN);
-    (fighter.down_time, fighter.safe, fighter.last_hit, fighter.slot) = (0, SAFE, None, 1);
-    fighter.show_weapon(1 + (fighter.role - 1) * 3);
+    fighter.rise(&mut *self.chance);
+  }
+}
+
+impl Fighter {
+  /// Puts the fighter at one of the [`SPAWNS`], which `chance` chooses, with its full life, the
+  /// energy of a rise, the first weapon of its role, no last hitter and its protection.
+  pub(super) fn rise(&mut self, chance: &mut impl Chance) {
+    let [x, y] = SPAWNS[spawn(chance.chance())];
+    (self.x, self.y, self.life, self.energy) = (x, y, self.most(), RISEN);
+    (self.down_time, self.safe, self.last_hit, self.slot) = (0, SAFE, None, 1);
+    self.show_weapon(1 + (self.role - 1) * 3);
   }
 }
 
