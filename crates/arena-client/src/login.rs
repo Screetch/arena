@@ -1,5 +1,5 @@
 //! The sign-in screen: a box in which the player types his name, then sends it with Enter or with
-//! the button. The screen holds no font and no device: it gives the marks that draw it, in the
+//! the button. The screen holds no font and no device: it gives the parts that draw it, in the
 //! pixels of its box, from its top left corner.
 
 use std::mem;
@@ -9,7 +9,7 @@ use winit::keyboard::{Key, NamedKey};
 
 use crate::font::Family;
 use crate::picture::{Anchor, Line, Mark};
-use crate::stage::{STAGE, fit};
+use crate::stage::{Part, STAGE, fit};
 
 /// The width and the height of the box, with no fault.
 pub const SIZE: [f64; 2] = [288.0, 122.9];
@@ -123,13 +123,6 @@ impl Login {
     self.fault = Some(fault);
   }
 
-  /// The height of the box, where `width` gives the advance as in [`Login::marks`]: it grows down
-  /// when it shows a fault, by one line for each line that the message wraps to.
-  pub fn height(&self, width: impl Fn(&str, Family, f64) -> f64) -> f64 {
-    let lines = self.lines(&width);
-    if lines.is_empty() { SIZE[1] } else { FAULT_BOX[1] + grown(&lines) }
-  }
-
   /// Takes `key`, held with no modifier when `plain`: a letter or a digit goes into the field,
   /// Backspace takes the last character out, and Enter sends the box. Each key restarts the
   /// blink of the caret. A key that changes the field clears the fault.
@@ -181,40 +174,52 @@ impl Login {
     self.blink = (self.blink + 1) % BLINK;
   }
 
-  /// The marks that draw the box, in their order, where `width` gives the advance in units of a
-  /// text in a font of a family and a size in units. A message that is wider than the box wraps
+  /// The parts that draw the box, in their order: the ground, which holds the fault, the button,
+  /// the text of the field, and its caret while it blinks on. `width` gives the advance in units of
+  /// a text in a font of a family and a size in units. The box grows down when it shows a fault, by
+  /// one line for each line that the message wraps to: a message that is wider than the box wraps
   /// at its spaces, and a word that is wider than a line breaks between its characters.
-  pub fn marks(&self, width: impl Fn(&str, Family, f64) -> f64) -> Vec<Mark> {
+  pub fn parts(&self, width: impl Fn(&str, Family, f64) -> f64) -> Vec<Part> {
     let lines = self.lines(&width);
     let faulty = !lines.is_empty();
-    let mut marks =
+    let mut ground =
       vec![Mark::Round { rect: [0.0, 0.0, SIZE[0], SIZE[1]], radius: RADIUS, colour: BACK }];
     if faulty {
       let [x, y, w, _] = FAULT_BOX;
-      marks.push(Mark::Round { rect: [x, y, w, grown(&lines)], radius: RADIUS, colour: BACK });
+      ground.push(Mark::Round { rect: [x, y, w, grown(&lines)], radius: RADIUS, colour: BACK });
     }
-    marks.push(text("Login name :", LABEL, 13.0, WHITE, Anchor::Top));
+    ground.push(text("Login name :", LABEL, 13.0, WHITE, Anchor::Top));
     let [x, y, w, h] = FIELD;
-    marks.push(Mark::Fill { rect: FIELD, colour: WHITE });
+    ground.push(Mark::Fill { rect: FIELD, colour: WHITE });
     let (line, colour) = if faulty { (2.0, FAULT_FRAME) } else { (1.0, BLACK) };
     let half = line / 2.0;
-    marks.push(Mark::Frame { rect: [x + half, y + half, w - line, h - line], width: line, colour });
-    marks.push(text(&self.value, [x + 4.0, y + 2.0], 15.0, BLACK, Anchor::Top));
-    if self.blink < BLINK / 2 {
-      let caret = (x + 4.0 + width(&self.value, Family::Arial, 15.0) + 1.0).min(x + w - 3.0);
-      marks.push(Mark::Fill { rect: [caret, y + 3.0, 1.0, h - 6.0], colour: BLACK });
+    ground.push(Mark::Frame {
+      rect: [x + half, y + half, w - line, h - line],
+      width: line,
+      colour,
+    });
+    let mut at = FAULT_TEXT[1];
+    for line in &lines {
+      ground.push(text(line, [FAULT_TEXT[0], at], 12.0, FAULT_INK, Anchor::Top));
+      at += FAULT_LINE;
     }
+    let height = if faulty { FAULT_BOX[1] + grown(&lines) } else { SIZE[1] };
     let [bx, by, bw, bh] = BUTTON;
     let button = Some(Target::Button);
     let [top, bottom] = look(self.hover == button, self.pressed == button);
-    marks.push(Mark::Gradient { rect: BUTTON, top, bottom });
-    marks.push(text("LOGIN !", [bx + bw / 2.0, by + bh / 2.0 + 0.5], 16.0, WHITE, Anchor::Centre));
-    let mut y = FAULT_TEXT[1];
-    for line in &lines {
-      marks.push(text(line, [FAULT_TEXT[0], y], 12.0, FAULT_INK, Anchor::Top));
-      y += FAULT_LINE;
+    let label = text("LOGIN !", [bx + bw / 2.0, by + bh / 2.0 + 0.5], 16.0, WHITE, Anchor::Centre);
+    let typed = text(&self.value, [x + 4.0, y + 2.0], 15.0, BLACK, Anchor::Top);
+    let mut parts = vec![
+      Part { rect: [0.0, 0.0, SIZE[0], height], marks: ground },
+      Part { rect: BUTTON, marks: vec![Mark::Gradient { rect: BUTTON, top, bottom }, label] },
+      Part { rect: [x + 1.0, y + 1.0, w - 2.0, h - 2.0], marks: vec![typed] },
+    ];
+    if self.blink < BLINK / 2 {
+      let caret = (x + 4.0 + width(&self.value, Family::Arial, 15.0) + 1.0).min(x + w - 3.0);
+      let rect = [caret, y + 3.0, 1.0, h - 6.0];
+      parts.push(Part { rect, marks: vec![Mark::Fill { rect, colour: BLACK }] });
     }
-    marks
+    parts
   }
 
   /// The lines of the message of the fault, each as wide as the box allows, or none with no fault.

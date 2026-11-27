@@ -9,13 +9,13 @@ use crate::down;
 use crate::feed::{self, Block};
 use crate::font::{Family, Font, Glyphs, Writing, Written};
 use crate::hit;
-use crate::lobby::{Hall, Lobby, Part};
-use crate::login::{Login, SIZE, placed};
+use crate::lobby::{Hall, Lobby};
+use crate::login::{Login, placed};
 use crate::paint::{Painter, Plan, Tile};
 use crate::picture::{Mark, Picture};
 use crate::play::{Hit, Named, Shown};
 use crate::sprites::Drawn;
-use crate::stage::fit;
+use crate::stage::{Part, fit};
 use crate::veil;
 use crate::view::View;
 
@@ -44,12 +44,22 @@ pub struct Screen<G> {
   /// The message of a kill at full opacity, drawn for its last texts, with the pixel of its top
   /// left corner.
   said: Option<Texts>,
-  /// The parts of the lobby, drawn for the size of the target that showed them last.
-  staged: Option<([u32; 2], Vec<Staged>)>,
+  /// The parts of the sign-in screen or of the lobby that showed last, drawn for their place.
+  staged: Option<(Placed, Vec<Staged>)>,
+  /// The textures of the names that the last frame showed, by their text and the bits of their
+  /// size.
+  names: HashMap<(String, u64), Label>,
 }
 
-/// A part of the lobby, with its texture and the pixel of its top left corner.
+/// A part of the sign-in screen or of the lobby, with its texture and the pixel of its top left
+/// corner.
 type Staged = (Part, (Tile, [i32; 2]));
+
+/// The scale of the units of a screen in pixels, and the pixel at which its units start.
+type Placed = (f64, [f64; 2]);
+
+/// The texture of the name of a fighter, with the advance and the origin of its text.
+type Label = (Tile, f64, [f64; 2]);
 
 /// A block of texts, and its texture with the pixel of its top left corner, or none when it holds
 /// no text.
@@ -68,8 +78,8 @@ impl<G: Glyphs + Writing> Screen<G> {
   pub fn new(painter: Painter<G>, map: Map) -> Self {
     let (glyphs, kept) = (HashMap::new(), HashMap::new());
     let (veil, down, log, said) = (None, None, None, None);
-    let staged = None;
-    Self { painter, map, grid: None, glyphs, kept, frame: 0, veil, down, log, said, staged }
+    let (staged, names) = (None, HashMap::new());
+    Self { painter, map, grid: None, glyphs, kept, frame: 0, veil, down, log, said, staged, names }
   }
 
   /// Draws on `target` the part of the map that `view` shows, and over it what the play shows: the
@@ -97,7 +107,9 @@ impl<G: Glyphs + Writing> Screen<G> {
     }
     let mut baked: Vec<(Tile, [i32; 2])> =
       shown.sprites.iter().flat_map(|drawn| self.sprite(drawn)).collect();
-    baked.extend(shown.names.iter().map(|named| self.name(named)));
+    let mut names = HashMap::new();
+    baked.extend(shown.names.iter().map(|named| self.name(named, &mut names)));
+    self.names = names;
     if shown.veil > 0.0 {
       baked.push((self.veil(view.size()).faded(shown.veil), [0, 0]));
     }
@@ -122,22 +134,33 @@ impl<G: Glyphs + Writing> Screen<G> {
     }
   }
 
-  /// Draws the sign-in box of `login` at the centre of a black target of `size` pixels.
+  /// Draws the sign-in box of `login` at the centre of a black target of `size` pixels, as
+  /// [`Screen::staged`] draws its parts.
   pub fn login(&mut self, login: &Login, size: [u32; 2], target: &wgpu::TextureView) {
-    let (scale, corner) = placed(size);
-    let width = units(self.painter.font(), scale);
-    let marks = login.marks(&width);
-    let tile = self.marked(&marks, (scale, corner), [0.0, 0.0, SIZE[0], login.height(&width)]);
-    self.painter.paint(target, size, [0; 3], &[(&tile.0, tile.1)]);
+    let placed = placed(size);
+    let parts = login.parts(units(self.painter.font(), placed.0));
+    self.staged(parts, placed, size, target);
   }
 
-  /// Draws the lobby on its stage at the centre of a black target of `size` pixels. The screen
-  /// keeps the texture of each part, and draws again only a part that changes, and each part for a
-  /// new size.
+  /// Draws the lobby on its stage at the centre of a black target of `size` pixels, as
+  /// [`Screen::staged`] draws its parts.
   pub fn lobby(&mut self, lobby: &Lobby, hall: &Hall, size: [u32; 2], target: &wgpu::TextureView) {
     let placed = fit(size);
     let parts = lobby.parts(hall, units(self.painter.font(), placed.0));
-    let drawn = self.staged.take().filter(|(drawn, _)| *drawn == size);
+    self.staged(parts, placed, size, target);
+  }
+
+  /// Draws `parts` in their order, whose units of `scale` pixels start at the pixel `corner`, on a
+  /// black target of `size` pixels. The screen keeps the texture of each part, and draws again only
+  /// a part that changes, and each part for a new place.
+  fn staged(
+    &mut self,
+    parts: Vec<Part>,
+    placed: Placed,
+    size: [u32; 2],
+    target: &wgpu::TextureView,
+  ) {
+    let drawn = self.staged.take().filter(|(drawn, _)| *drawn == placed);
     let mut kept = drawn.map_or_else(Vec::new, |(_, kept)| kept);
     let staged: Vec<Staged> = parts
       .into_iter()
@@ -153,7 +176,7 @@ impl<G: Glyphs + Writing> Screen<G> {
     let tiles: Vec<(&Tile, [i32; 2])> =
       staged.iter().map(|(_, (tile, corner))| (tile, *corner)).collect();
     self.painter.paint(target, size, [0; 3], &tiles);
-    self.staged = Some((size, staged));
+    self.staged = Some((placed, staged));
   }
 
   /// The texture of `marks` on the rectangle `[x, y, width, height]` of units, whose units of
@@ -195,15 +218,17 @@ impl<G: Glyphs + Writing> Screen<G> {
   }
 
   /// The texture of the name of a fighter, white with a black glow, at the opacity of its fighter,
-  /// with the pixel of its top left corner.
-  fn name(&self, named: &Named) -> (Tile, [i32; 2]) {
-    let written = self.painter.font().write(&named.name, Family::SansSerif.into(), named.size);
-    let mut picture = Picture::new(written.size, 1.0, [0.0, 0.0]);
-    picture.shadow(&written, written.origin, GLOW, [0; 3], 1.0);
-    picture.text(&written, written.origin, [255; 3]);
+  /// with the pixel of its top left corner. The screen draws again only a name whose text and size
+  /// the last frame did not show, and keeps in `shown` the names of this frame.
+  fn name(&mut self, named: &Named, shown: &mut HashMap<(String, u64), Label>) -> (Tile, [i32; 2]) {
+    let key = (named.name.clone(), named.size.to_bits());
+    let (last, painter) = (&mut self.names, &self.painter);
+    let (tile, width, origin) = &*shown.entry(key).or_insert_with_key(|key| {
+      last.remove(key).unwrap_or_else(|| label(painter, &named.name, named.size))
+    });
     let [x, y] = named.at;
-    let corner = [x - written.width / 2.0 - written.origin[0], y - written.origin[1]];
-    (self.painter.picture(&picture).faded(named.opacity), corner.map(|at| pixel(at.round())))
+    let corner = [x - width / 2.0 - origin[0], y - origin[1]];
+    (tile.faded(named.opacity), corner.map(|at| pixel(at.round())))
   }
 
   /// The textures of the log of `feed` and of its message of a kill at its opacity on a view of
@@ -243,6 +268,16 @@ impl<G: Glyphs + Writing> Screen<G> {
     let origin = origin.map(|at| at - pixel(margin));
     vec![(glow, origin), (glyphs, origin)]
   }
+}
+
+/// The texture of the name `name` of a fighter in a font of `size` pixels, white with a black glow,
+/// with the advance and the origin of its text.
+fn label<G: Glyphs + Writing>(painter: &Painter<G>, name: &str, size: f64) -> Label {
+  let written = painter.font().write(name, Family::SansSerif.into(), size);
+  let mut picture = Picture::new(written.size, 1.0, [0.0, 0.0]);
+  picture.shadow(&written, written.origin, GLOW, [0; 3], 1.0);
+  picture.text(&written, written.origin, [255; 3]);
+  (painter.picture(&picture), written.width, written.origin)
 }
 
 /// The texture of `block` with the pixel of its top left corner, which `kept` holds while the
@@ -326,18 +361,18 @@ mod tests {
   use arena_sim::moves::{Id, Line};
   use winit::keyboard::Key;
 
-  use super::{Map, Screen, units};
+  use super::{Map, Placed, Screen, units};
   use crate::cells::{Glyph, Look, Patch};
   use crate::feed::Feed;
   use crate::font::SystemFont;
   use crate::gpu::{Gpu, Halves};
   use crate::hit::Counter;
   use crate::lobby::{Hall, Lobby};
-  use crate::login::Login;
+  use crate::login::{Login, placed};
   use crate::picture::Mark;
   use crate::play::{Down, Hit, Named, Shown};
   use crate::sprites::Drawn;
-  use crate::stage::{STAGE, fit};
+  use crate::stage::{Part, fit};
   use crate::view::View;
 
   #[test]
@@ -412,19 +447,102 @@ mod tests {
     let (hall, mut lobby, size) = (hall(), Lobby::default(), [700, 500]);
     lobby.key(&Key::Character("a".into()), true);
     lobby.point(&hall, [100.0, 95.0]);
-    let parts = gpu.painted(size, |target| screen.lobby(&lobby, &hall, size, target));
+    let staged = gpu.painted(size, |target| screen.lobby(&lobby, &hall, size, target));
     let placed = fit(size);
-    let marks: Vec<Mark> = lobby
-      .parts(&hall, units(screen.painter.font(), placed.0))
-      .into_iter()
-      .flat_map(|part| part.marks)
-      .collect();
-    let (tile, corner) = screen.marked(&marks, placed, [0.0, 0.0, STAGE[0], STAGE[1]]);
+    let parts = lobby.parts(&hall, units(screen.painter.font(), placed.0));
+    assert_eq!(far(&gpu, &screen, size, &staged, parts, placed), 0);
+  }
+
+  /// The pixels of `staged`, which `screen` drew from `parts` at `placed` on a target of `size`
+  /// pixels, that differ by more than 1 in a channel from one picture of all the marks of the parts
+  /// in their order, on the rectangle of the first part.
+  fn far(
+    gpu: &Gpu,
+    screen: &Screen<SystemFont>,
+    size: [u32; 2],
+    staged: &[[u8; 4]],
+    parts: Vec<Part>,
+    placed: Placed,
+  ) -> usize {
+    let rect = parts[0].rect;
+    let marks: Vec<Mark> = parts.into_iter().flat_map(|part| part.marks).collect();
+    let (tile, corner) = screen.marked(&marks, placed, rect);
     let one =
       gpu.painted(size, |target| screen.painter.paint(target, size, [0; 3], &[(&tile, corner)]));
     let far =
       |(part, one): (&[u8; 4], &[u8; 4])| part.iter().zip(one).any(|(a, b)| a.abs_diff(*b) > 1);
-    assert_eq!(parts.iter().zip(&one).filter(|&pair| far(pair)).count(), 0);
+    staged.iter().zip(&one).filter(|&pair| far(pair)).count()
+  }
+
+  /// Each part of the sign-in box but the caret writes at least one text, so the texts that a
+  /// frame writes count the parts that it draws again: 3 at first, then none for a frame with no
+  /// change, the field for a key, the button under the pointer, the ground with the label and the
+  /// line of a fault, and none for the blink of the caret.
+  #[test]
+  fn the_sign_in_box_draws_again_only_the_parts_that_change() {
+    let gpu = Gpu::held();
+    let mut screen = Screen::new(gpu.painter(), FIRST);
+    let (mut login, size) = (Login::new("Hello"), [700, 500]);
+    let written = |screen: &mut Screen<Halves>, login: &Login| {
+      gpu.painted(size, |target| screen.login(login, size, target));
+      screen.painter.font().written.take()
+    };
+    let mut counts = vec![written(&mut screen, &login)];
+    counts.push(written(&mut screen, &login));
+    login.key(&Key::Character("a".into()), true);
+    counts.push(written(&mut screen, &login));
+    login.point([100.0, 95.0]);
+    counts.push(written(&mut screen, &login));
+    login.key(&Key::Character("_".into()), true);
+    counts.push(written(&mut screen, &login));
+    for _ in 0..20 {
+      login.tick();
+    }
+    counts.push(written(&mut screen, &login));
+    assert_eq!(counts, [3, 0, 1, 1, 2, 0]);
+  }
+
+  /// The parts of a sign-in box with a fault, its caret and the button under the pointer, on a
+  /// target whose box starts between two pixels, stay within 1 in each channel of one picture of
+  /// all their marks in their order.
+  #[test]
+  fn the_parts_of_the_sign_in_box_show_within_1_of_one_picture_of_their_marks() {
+    let gpu = Gpu::held();
+    let font = SystemFont::find().expect("the system holds its fonts");
+    let mut screen = Screen::new(gpu.painter_of(font), FIRST);
+    let (mut login, size) = (Login::new("Hello"), [1013, 677]);
+    login.key(&Key::Character("_".into()), true);
+    login.point([100.0, 95.0]);
+    let staged = gpu.painted(size, |target| screen.login(&login, size, target));
+    let placed = placed(size);
+    let parts = login.parts(units(screen.painter.font(), placed.0));
+    assert_eq!(far(&gpu, &screen, size, &staged, parts, placed), 0);
+  }
+
+  /// The texture of the name of a fighter stays while its text and its size stay. The frames write
+  /// the name at first, nothing for the same name at another place and opacity, the name at a new
+  /// size, a new name beside it, and the name at its first size, which the last frame did not show.
+  #[test]
+  fn the_name_of_a_fighter_is_written_again_only_for_a_new_text_or_size() {
+    let gpu = Gpu::held();
+    let mut screen = Screen::new(gpu.painter(), Map { blocks: &[], ramps: &[], ..FIRST });
+    let view = View::new(&FIRST, [80, 50]);
+    let named =
+      |name: &str, size| Named { name: name.to_owned(), at: [40.0, 20.0], size, opacity: 1.0 };
+    let frames = [
+      vec![named("A", 12.0)],
+      vec![Named { at: [30.0, 10.0], opacity: 0.5, ..named("A", 12.0) }],
+      vec![named("A", 24.0)],
+      vec![named("A", 24.0), named("B", 24.0)],
+      vec![named("A", 12.0)],
+    ];
+    let mut counts = Vec::new();
+    for names in frames {
+      let shown = Shown { names, ..Shown::default() };
+      gpu.painted([80, 50], |target| screen.draw(&view, &shown, target));
+      counts.push(screen.painter.font().written.take());
+    }
+    assert_eq!(counts, [1, 0, 1, 1, 1]);
   }
 
   #[test]

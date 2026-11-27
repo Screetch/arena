@@ -12,7 +12,7 @@ use winit::keyboard::{Key, NamedKey};
 use crate::font::Family;
 use crate::login::look;
 use crate::picture::{Anchor, Line, Mark};
-use crate::stage::{STAGE, sentence};
+use crate::stage::{Part, STAGE, sentence};
 
 /// The lines that the chat keeps.
 pub const CHAT_KEEP: usize = 100;
@@ -102,18 +102,6 @@ enum Target {
   Create,
   Room(RoomId),
   Field,
-}
-
-/// A part of the screen that changes apart from the others: the marks that draw it in their order,
-/// in the units of the stage. The ground lies under each other part, and the other parts lie apart,
-/// but for the caret over the field, so a screen that keeps the picture of each part draws again
-/// only the parts that change, and shows the pixels of all the marks in their order.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Part {
-  /// The rectangle `[x, y, width, height]` that holds each mark of the part.
-  pub rect: [f64; 4],
-  /// The marks of the part, in their order.
-  pub marks: Vec<Mark>,
 }
 
 /// What the player asks in the lobby.
