@@ -95,6 +95,7 @@ fn ground() -> Part {
     head("Type:", [408.65, 345.0], 13.5),
     head("Players:", [490.95, 345.0], 13.5),
     head("Map:", [570.95, 345.0], 13.5),
+    Mark::Fill { rect: [130.0, 64.0, 545.5, 21.05], colour: [0x14; 3] },
   ];
   Part { rect: [0.0, 0.0, 700.0, 500.0], marks }
 }
@@ -120,23 +121,29 @@ fn cancel(top: [u8; 3], bottom: [u8; 3]) -> Part {
   Part { rect, marks }
 }
 
-/// A row of the preview at the height `top`, with its back and the marks after it.
-fn row(top: f64, back: Vec<Mark>, [name, count]: [&str; 2]) -> Part {
-  let rect = [24.0, top, 647.95, 23.0];
+/// The parts of a row of the preview at the height `top`: its back of `back`, its name, its mode,
+/// its count and its map.
+fn row(top: f64, back: Vec<Mark>, [name, count]: [&str; 2]) -> Vec<Part> {
   let white =
     |words: &str, x: f64, down: f64| text(words, [x, top + down], 12.0, WHITE, Anchor::Baseline);
-  let mut marks = back;
-  marks.extend([
-    Mark::Clipped { rect: [24.0, top, 406.95, 23.0], marks: vec![white(name, 32.0, 14.9)] },
-    white("DM", 436.95, 13.4),
-    white(count, 490.95, 13.4),
-    Mark::Clipped { rect: [24.0, top, 641.95, 23.0], marks: vec![white("Grey map", 570.95, 13.4)] },
-  ]);
-  Part { rect, marks }
+  let clipped = |right: f64, mark: Mark| {
+    let rect = [24.0, top, right, 23.0];
+    Part { rect, marks: vec![Mark::Clipped { rect, marks: vec![mark] }] }
+  };
+  vec![
+    Part { rect: [24.0, top, 647.95, 23.0], marks: back },
+    clipped(406.95, white(name, 32.0, 14.9)),
+    Part { rect: [436.95, top, 54.0, 23.0], marks: vec![white("DM", 436.95, 13.4)] },
+    Part {
+      rect: [490.95, top, 80.000_000_000_000_06, 23.0],
+      marks: vec![white(count, 490.95, 13.4)],
+    },
+    clipped(641.95, white("Grey map", 570.95, 13.4)),
+  ]
 }
 
 /// The row of the room of the player, with `name` and a limit of `limit` players.
-fn mine(name: &str, limit: &str) -> Part {
+fn mine(name: &str, limit: &str) -> Vec<Part> {
   let back = vec![
     Mark::Round { rect: [24.0, 352.0, 647.95, 23.0], radius: 3.0, colour: [0x80, 0x55, 0x55] },
     Mark::Stroke {
@@ -149,7 +156,7 @@ fn mine(name: &str, limit: &str) -> Part {
 }
 
 /// The row of a room of the server under the row of the player.
-fn other(name: &str, count: &str) -> Part {
+fn other(name: &str, count: &str) -> Vec<Part> {
   let back = vec![Mark::Round {
     rect: [24.0, 377.0, 647.95, 23.0],
     radius: 3.0,
@@ -167,12 +174,10 @@ fn field(name: &str, empty: bool, caret: Option<f64>) -> Vec<Part> {
     Mark::Frame { rect: [130.5, 64.5, 544.5, 20.05], width: 1.0, colour: [0x8a; 3] }
   };
   let typed = text(name, [133.0, 75.025], 13.0, WHITE, Anchor::Middle);
-  let marks = vec![
-    Mark::Fill { rect: [130.0, 64.0, 545.5, 21.05], colour: [0x14; 3] },
-    frame,
-    Mark::Clipped { rect: inside, marks: vec![typed] },
+  let mut parts = vec![
+    Part { rect: [130.0, 64.0, 545.5, 21.05], marks: vec![frame] },
+    Part { rect: inside, marks: vec![Mark::Clipped { rect: inside, marks: vec![typed] }] },
   ];
-  let mut parts = vec![Part { rect: [130.0, 64.0, 545.5, 21.05], marks }];
   parts.extend(caret.map(|x| {
     let rect = [x, 67.0, 1.0, 15.05];
     let caret = vec![Mark::Fill { rect, colour: WHITE }];
@@ -183,7 +188,7 @@ fn field(name: &str, empty: bool, caret: Option<f64>) -> Vec<Part> {
 
 /// A list on `rect` with `value`, grey and faded when `fixed`, with an edge of `edge` units in
 /// `colour`.
-fn list(rect: [f64; 4], value: &str, fixed: bool, (edge, colour): (f64, [u8; 3])) -> Part {
+fn list(rect: [f64; 4], value: &str, fixed: bool, (edge, colour): (f64, [u8; 3])) -> Vec<Part> {
   let [x, y, w, h] = rect;
   let arrow = x + w - 22.0;
   let opener = vec![
@@ -194,20 +199,22 @@ fn list(rect: [f64; 4], value: &str, fixed: bool, (edge, colour): (f64, [u8; 3])
     },
   ];
   let ink = if fixed { [0x8a; 3] } else { [0xe6; 3] };
-  let marks = vec![
+  let back = vec![
     Mark::Gradient { rect, radius: 3.0, top: [0x26; 3], bottom: [0x1b; 3] },
-    Mark::Stroke {
-      segments: outline([x + 0.5, y + 0.5, w - 1.0, h - 1.0], 3.0),
-      width: edge,
-      colour,
-    },
     Mark::Faded { opacity: if fixed { 0.3 } else { 1.0 }, marks: opener },
-    Mark::Clipped {
-      rect: [x + 1.0, y, w - 24.0, h],
-      marks: vec![text(value, [x + 6.0, y + 11.5], 12.0, ink, Anchor::Middle)],
-    },
   ];
-  Part { rect: [x - 0.25, y - 0.25, w + 0.5, h + 0.5], marks }
+  let line = Mark::Stroke {
+    segments: outline([x + 0.5, y + 0.5, w - 1.0, h - 1.0], 3.0),
+    width: edge,
+    colour,
+  };
+  let shown = [x + 1.0, y, w - 24.0, h];
+  let value = text(value, [x + 6.0, y + 11.5], 12.0, ink, Anchor::Middle);
+  vec![
+    Part { rect, marks: back },
+    Part { rect: [x - 0.25, y - 0.25, w + 0.5, h + 0.5], marks: vec![line] },
+    Part { rect: shown, marks: vec![Mark::Clipped { rect: shown, marks: vec![value] }] },
+  ]
 }
 
 const UP: (f64, [u8; 3]) = (1.0, EDGE);
@@ -216,13 +223,14 @@ const DOWN: (f64, [u8; 3]) = (1.5, [0x76, 0x34, 0x34]);
 
 /// The five lists with their values, in the looks of `looks`.
 fn lists(values: [&str; 3], looks: [(f64, [u8; 3]); 3]) -> Vec<Part> {
-  vec![
+  [
     list([130.0, 104.0, 150.0, 22.0], values[0], false, looks[0]),
     list([130.0, 140.0, 150.0, 22.0], values[1], false, looks[1]),
     list([130.0, 176.0, 150.0, 22.0], values[2], false, looks[2]),
     list([475.0, 104.0, 200.0, 22.0], "DeathMatch", true, UP),
     list([475.0, 140.0, 200.0, 22.0], "Grey map", true, UP),
   ]
+  .concat()
 }
 
 const NAME: &str = "Come and join my room !";
@@ -243,11 +251,10 @@ fn defaults() -> Vec<Part> {
     start(GREEN_UP[0], GREEN_UP[1]),
     cancel(GREY_UP[0], GREY_UP[1]),
     alone(rule, RULE, 13.0, WHITE),
-    mine(NAME, "10"),
-    other("Cibles (local)", "4/10"),
-    alone(summary, SUMMARY, 12.0, HEAD),
-    alone(HELP_LINE, HELP, 12.0, NOTE),
   ];
+  parts.extend(mine(NAME, "10"));
+  parts.extend(other("Cibles (local)", "4/10"));
+  parts.extend([alone(summary, SUMMARY, 12.0, HEAD), alone(HELP_LINE, HELP, 12.0, NOTE)]);
   parts.extend(field(NAME, false, Some(295.0)));
   parts.extend(lists(["10", "20", "Health packs"], [UP; 3]));
   parts
@@ -270,7 +277,9 @@ fn the_preview_shows_the_room_of_the_player_then_the_first_room_of_the_server() 
   let creation = Creation::default();
   let summary = "Players 10   ·   Kills 20   ·   Health packs yes   ·   Grey map";
   let empty = parts(&creation, &hall(Vec::new()));
-  assert_eq!(empty[4..6], [mine(NAME, "10"), alone(summary, SUMMARY, 12.0, HEAD)]);
+  let mut alone_mine = mine(NAME, "10");
+  alone_mine.push(alone(summary, SUMMARY, 12.0, HEAD));
+  assert_eq!(empty[4..10], alone_mine);
   let two = hall(vec![room(7, "Cibles (local)", 4), room(8, "Second", 1)]);
   assert_eq!(parts(&creation, &two), defaults());
 }
@@ -288,8 +297,8 @@ fn the_field_takes_50_characters_and_the_preview_clips_the_name_before_the_type(
   creation.key(&Key::Character("x".into()), false);
   let long = "W".repeat(50);
   let shown = parts(&creation, &cibles());
-  assert_eq!(shown[4], mine(&long, "10"));
-  assert_eq!(shown[8..10], field(&long, false, Some(484.0)));
+  assert_eq!(shown[4..9], mine(&long, "10"));
+  assert_eq!(shown[16..19], field(&long, false, Some(484.0)));
   key(&mut creation, &named(NamedKey::Space));
   key(&mut creation, &named(NamedKey::Backspace));
   key(&mut creation, &named(NamedKey::Space));
@@ -305,34 +314,35 @@ fn start_with_an_empty_name_frames_the_field_in_red_and_a_key_takes_the_red_off(
   key(&mut creation, &named(NamedKey::Space));
   assert_eq!(click(&mut creation, START), None);
   assert_eq!(key(&mut creation, &named(NamedKey::Enter)), None);
-  assert_eq!(parts(&creation, &cibles())[8..10], field(" ", true, Some(141.0)));
+  assert_eq!(parts(&creation, &cibles())[16..19], field(" ", true, Some(141.0)));
   key(&mut creation, &Key::Character("A".into()));
-  assert_eq!(parts(&creation, &cibles())[8..10], field(" A", false, Some(148.0)));
+  assert_eq!(parts(&creation, &cibles())[16..19], field(" A", false, Some(148.0)));
   let settings = Settings { name: "A".to_owned(), ..Settings::new(String::new()) };
   assert_eq!(click(&mut creation, START), Some(Choice::Ask(Asked::Create(settings))));
 }
 
 /// The values of a list on `rect`, with the chosen one at `chosen` and the lit one at `lit`.
-fn values(rect: [f64; 4], shown: &[&str], chosen: usize, lit: usize) -> Part {
+fn values(rect: [f64; 4], shown: &[&str], chosen: usize, lit: usize) -> Vec<Part> {
   let [x, top, w, h] = rect;
-  let mut marks = vec![Mark::Fill { rect, colour: [0x1b; 3] }];
+  let mut parts = vec![Part { rect, marks: vec![Mark::Fill { rect, colour: [0x1b; 3] }] }];
   for ((index, value), y) in
     shown.iter().enumerate().zip((0..).map(|row| top + 20.0 * f64::from(row)))
   {
+    let row = [x, y, w, 20.0];
+    let mut marks = Vec::new();
     if index == lit {
-      marks.push(Mark::Fill { rect: [x, y, w, 20.0], colour: [0x76, 0x34, 0x34] });
+      marks.push(Mark::Fill { rect: row, colour: [0x76, 0x34, 0x34] });
     } else if index == chosen {
-      marks.push(Mark::Fill { rect: [x, y, w, 20.0], colour: [0x2c; 3] });
+      marks.push(Mark::Fill { rect: row, colour: [0x2c; 3] });
     }
     let ink = if index == lit { WHITE } else { [0xe6; 3] };
     marks.push(text(value, [x + 6.0, y + 10.5], 12.0, ink, Anchor::Middle));
+    parts.push(Part { rect: row, marks });
   }
-  marks.push(Mark::Frame {
-    rect: [x + 0.5, top + 0.5, w - 1.0, h - 1.0],
-    width: 1.0,
-    colour: EDGE,
-  });
-  Part { rect, marks }
+  let frame =
+    Mark::Frame { rect: [x + 0.5, top + 0.5, w - 1.0, h - 1.0], width: 1.0, colour: EDGE };
+  parts.push(Part { rect, marks: vec![frame] });
+  parts
 }
 
 const LIMITS: [&str; 7] = ["4", "6", "8", "10", "12", "14", "16"];
@@ -350,9 +360,9 @@ fn each_list_opens_its_values_under_it_with_its_chosen_value_lit_over_the_other_
     assert_eq!(click(&mut creation, at), None);
     creation.point([0.0, 0.0]);
     let mut expected = defaults();
-    expected.truncate(10);
+    expected.truncate(19);
     expected.extend(lists(["10", "20", "Health packs"], looks));
-    expected.push(values(rect, shown, chosen, chosen));
+    expected.extend(values(rect, shown, chosen, chosen));
     assert_eq!(parts(&creation, &cibles()), expected);
   }
 }
@@ -364,15 +374,15 @@ fn the_pointer_and_the_arrows_light_a_value_and_a_click_or_enter_chooses_it() {
   creation.point([200.0, 240.0]);
   assert_eq!(creation.cursor(), Cursor::Hand);
   let rect = [130.0, 126.0, 150.0, 140.0];
-  assert_eq!(parts(&creation, &cibles())[15], values(rect, &LIMITS, 3, 5));
+  assert_eq!(parts(&creation, &cibles())[34..], values(rect, &LIMITS, 3, 5));
   for _ in 0..3 {
     key(&mut creation, &named(NamedKey::ArrowDown));
   }
-  assert_eq!(parts(&creation, &cibles())[15], values(rect, &LIMITS, 3, 6));
+  assert_eq!(parts(&creation, &cibles())[34..], values(rect, &LIMITS, 3, 6));
   key(&mut creation, &named(NamedKey::ArrowUp));
   key(&mut creation, &Key::Character("x".into()));
   assert_eq!(key(&mut creation, &named(NamedKey::Enter)), None);
-  assert_eq!(parts(&creation, &cibles()).len(), 15);
+  assert_eq!(parts(&creation, &cibles()).len(), 34);
   assert_eq!(creation.settings().limit, 14);
   click(&mut creation, PLAYERS);
   assert_eq!(click(&mut creation, [200.0, 266.0]), None);
@@ -387,11 +397,11 @@ fn the_pointer_and_the_arrows_light_a_value_and_a_click_or_enter_chooses_it() {
   let rule = "DeathMatch: each fighter plays alone, and the first to 80 kills wins the round.";
   let shown = parts(&creation, &cibles());
   assert_eq!(
-    [&shown[3], &shown[6]],
+    [&shown[3], &shown[14]],
     [&alone(rule, RULE, 13.0, WHITE), &alone(summary, SUMMARY, 12.0, HEAD)]
   );
-  assert_eq!(shown[4], mine(NAME, "16"));
-  assert_eq!(shown[10..13], lists(["16", "80", "No"], [UP; 3])[..3]);
+  assert_eq!(shown[4..9], mine(NAME, "16"));
+  assert_eq!(shown[19..28], lists(["16", "80", "No"], [UP; 3])[..9]);
 }
 
 #[test]
@@ -455,15 +465,15 @@ fn each_button_and_list_shows_its_look_up_over_and_down_and_the_pointer_of_its_p
   assert_eq!(parts(&creation, &cibles())[2], cancel([0x6a; 3], [0xbb; 3]));
   creation.point(PLAYERS);
   assert_eq!(
-    parts(&creation, &cibles())[10..13],
-    lists(["10", "20", "Health packs"], [OVER, UP, UP])[..3]
+    parts(&creation, &cibles())[19..28],
+    lists(["10", "20", "Health packs"], [OVER, UP, UP])[..9]
   );
   assert_eq!(creation.release(PLAYERS), None);
   creation.press(PLAYERS);
   creation.point(PLAYERS);
   assert_eq!(
-    parts(&creation, &cibles())[10..13],
-    lists(["10", "20", "Health packs"], [DOWN, UP, UP])[..3]
+    parts(&creation, &cibles())[19..28],
+    lists(["10", "20", "Health packs"], [DOWN, UP, UP])[..9]
   );
   creation.point([140.0, 75.0]);
   assert_eq!(creation.cursor(), Cursor::Text);
@@ -476,7 +486,7 @@ fn each_button_and_list_shows_its_look_up_over_and_down_and_the_pointer_of_its_p
 #[test]
 fn the_caret_blinks_off_after_20_frames_and_each_key_or_press_shows_it_again() {
   let mut creation = Creation::default();
-  let caret = |creation: &Creation| parts(creation, &cibles()).len() == 15;
+  let caret = |creation: &Creation| parts(creation, &cibles()).len() == 34;
   for _ in 0..19 {
     creation.tick();
   }
@@ -528,11 +538,11 @@ fn a_refusal_shows_its_reason_in_place_of_the_help_until_a_setting_changes() {
     },
   ] {
     creation.refuse(Declined::Full);
-    assert_eq!(parts(&creation, &cibles())[7], reason);
+    assert_eq!(parts(&creation, &cibles())[15], reason);
     click(&mut creation, [500.0, 115.0]);
-    assert_eq!(parts(&creation, &cibles())[7], reason);
+    assert_eq!(parts(&creation, &cibles())[15], reason);
     change(&mut creation);
-    assert_eq!(parts(&creation, &cibles())[7], alone(HELP_LINE, HELP, 12.0, NOTE));
+    assert_eq!(parts(&creation, &cibles())[15], alone(HELP_LINE, HELP, 12.0, NOTE));
   }
 }
 
