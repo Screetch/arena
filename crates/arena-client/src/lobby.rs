@@ -1,6 +1,6 @@
 //! The lobby: the screen after the sign-in, on which the player sees the rooms of the server,
 //! enters one, creates one, and talks with the players of the lobby in its chat. The screen holds
-//! no font and no device: it gives the marks that draw it on the stage, from its top left corner,
+//! no font and no device: it gives the parts that draw it on the stage, from its top left corner,
 //! in its units. [`Hall`] holds what the server said of the lobby, which the screen shows.
 
 use std::collections::VecDeque;
@@ -102,6 +102,18 @@ enum Target {
   Create,
   Room(RoomId),
   Field,
+}
+
+/// A part of the screen that changes apart from the others: the marks that draw it in their order,
+/// in the units of the stage. The ground lies under each other part, and the other parts lie apart,
+/// but for the caret over the field, so a screen that keeps the picture of each part draws again
+/// only the parts that change, and shows the pixels of all the marks in their order.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Part {
+  /// The rectangle `[x, y, width, height]` that holds each mark of the part.
+  pub rect: [f64; 4],
+  /// The marks of the part, in their order.
+  pub marks: Vec<Mark>,
 }
 
 /// What the player asks in the lobby.
@@ -243,58 +255,46 @@ impl Lobby {
     self.blink = (self.blink + 1) % BLINK;
   }
 
-  /// The marks that draw the screen with what `hall` holds, in their order, where `width` gives
-  /// the advance in units of a text in a font of a family and a size in units.
-  pub fn marks(&self, hall: &Hall, width: impl Fn(&str, Family, f64) -> f64) -> Vec<Mark> {
-    let [left, right, y] = ARROW;
-    let arrow = vec![
-      [[left, y], [right, y]],
-      [[right - 7.0, y - 5.5], [right, y]],
-      [[right, y], [right - 7.0, y + 5.5]],
-    ];
-    let panels = PANELS.map(|rect| Mark::Round { rect, radius: RADIUS, colour: PANEL });
-    let mut marks = vec![
-      Mark::Fill { rect: [0.0, 0.0, STAGE[0], STAGE[1]], colour: BLACK },
-      Mark::Round { rect: BAR, radius: RADIUS, colour: BAR_BACK },
-      Mark::Faded { opacity: PANEL_OPACITY, marks: panels.to_vec() },
-      text("No time to choose ? Click QUICK JOIN !", HINT, 15.5, WHITE, Anchor::Baseline),
-      Mark::Stroke { segments: arrow, width: 2.0, colour: WHITE },
-    ];
-    marks.extend(self.buttons());
-    marks.extend(HEADS.map(|(head, at, size)| text(head, at, size, HEAD, Anchor::Baseline)));
-    marks.extend(self.rows(hall));
-    marks.push(chat(hall, &width));
-    marks.push(Mark::Stroke { segments: vec![SPLIT], width: 1.0, colour: SPLIT_INK });
-    marks.push(text("Players in lobby:", IN_LOBBY, 12.0, HEAD, Anchor::Baseline));
-    marks.extend(players(hall));
-    marks.extend(self.field(&width));
-    marks
+  /// The parts that draw the screen with what `hall` holds, in their order: the ground, the
+  /// buttons, the rows of the rooms, the chat, the players, the field, and its caret while it
+  /// blinks on. `width` gives the advance in units of a text in a font of a family and a size in
+  /// units.
+  pub fn parts(&self, hall: &Hall, width: impl Fn(&str, Family, f64) -> f64) -> Vec<Part> {
+    let mut parts = vec![ground()];
+    parts.extend(self.buttons());
+    parts.extend(self.rows(hall));
+    parts.push(chat(hall, &width));
+    parts.push(players(hall));
+    parts.extend(self.field(&width));
+    parts
   }
 
   /// The buttons Quick Join, with its green edge, and "Create a new room", each in its look.
-  fn buttons(&self) -> [Mark; 5] {
+  fn buttons(&self) -> [Part; 2] {
     let look = |target| look(self.hover == Some(target), self.pressed == Some(target));
     let [x, y, w, h] = QUICK;
-    let edge = [x - 0.375, y - 0.375, w + 0.75, h + 0.75];
+    let (edge, line) = ([x - 0.375, y - 0.375, w + 0.75, h + 0.75], 0.75);
     let [top, bottom] = look(Target::Quick);
-    let quick = Mark::Gradient { rect: QUICK, top, bottom };
-    let [top, bottom] = look(Target::Create);
-    let create = Mark::Gradient { rect: CREATE, top, bottom };
-    [
+    let quick = vec![
       Mark::Faded {
         opacity: 0.45,
-        marks: vec![Mark::Frame { rect: edge, width: 0.75, colour: GLOW }],
+        marks: vec![Mark::Frame { rect: edge, width: line, colour: GLOW }],
       },
-      quick,
+      Mark::Gradient { rect: QUICK, top, bottom },
       label("Quick Join", QUICK, 15.0),
-      Mark::Faded { opacity: 0.4, marks: vec![create] },
+    ];
+    let [top, bottom] = look(Target::Create);
+    let create = vec![
+      Mark::Faded { opacity: 0.4, marks: vec![Mark::Gradient { rect: CREATE, top, bottom }] },
       label("Create a new room", CREATE, 16.0),
-    ]
+    ];
+    let reach = [x - line, y - line, w + 2.0 * line, h + 2.0 * line];
+    [Part { rect: reach, marks: quick }, Part { rect: CREATE, marks: create }]
   }
 
   /// The rows of the rooms that fit in their panel, each with its name clipped before the column
   /// of the mode, the short name of its mode, and its count of players over its limit.
-  fn rows(&self, hall: &Hall) -> Vec<Mark> {
+  fn rows(&self, hall: &Hall) -> Vec<Part> {
     let [x, top, w] = LIST;
     let rooms = hall.listed.rooms.iter().take(ROWS).zip(0_u32..);
     let row = |(room, row): (&arena_protocol::Room, u32)| {
@@ -302,33 +302,35 @@ impl Lobby {
       let colour = if self.hover == Some(Target::Room(room.id)) { ROW_OVER } else { ROW };
       let name = text(&room.name, [x + COLUMNS[0], y + 14.9], 12.0, WHITE, Anchor::Baseline);
       let count = format!("{}/{}", room.players, room.limit);
-      [
-        Mark::Round { rect: [x, y, w, ROW_H], radius: ROW_RADIUS, colour },
+      let rect = [x, y, w, ROW_H];
+      let marks = vec![
+        Mark::Round { rect, radius: ROW_RADIUS, colour },
         Mark::Clipped { rect: [x, y, COLUMNS[1] - 6.0, ROW_H], marks: vec![name] },
         text(short(room.mode), [x + COLUMNS[1], y + 13.4], 12.0, WHITE, Anchor::Baseline),
         text(&count, [x + COLUMNS[2], y + 13.4], 12.0, WHITE, Anchor::Baseline),
-      ]
+      ];
+      Part { rect, marks }
     };
-    rooms.flat_map(row).collect()
+    rooms.map(row).collect()
   }
 
-  /// The field of the chat, with its text pushed left as far as it passes the field, and its
-  /// caret while it blinks on.
-  fn field(&self, width: impl Fn(&str, Family, f64) -> f64) -> [Mark; 3] {
+  /// The text of the field of the chat, pushed left as far as it passes the field, and its caret
+  /// while it blinks on, a part of its own, since it blinks.
+  fn field(&self, width: impl Fn(&str, Family, f64) -> f64) -> Vec<Part> {
     let [x, y, w, h] = FIELD;
     let typed = width(&self.value, Family::Arial, 13.0);
     let shift = (typed - (w - 8.0)).max(0.0);
-    let mut inside =
-      vec![text(&self.value, [x + 2.0 - shift, y + 2.0 + 11.77], 13.0, WHITE, Anchor::Baseline)];
+    let inside = [x + 1.0, y + 1.0, w - 2.0, h - 2.0];
+    let typed_text =
+      text(&self.value, [x + 2.0 - shift, y + 2.0 + 11.77], 13.0, WHITE, Anchor::Baseline);
+    let marks = vec![Mark::Clipped { rect: inside, marks: vec![typed_text] }];
+    let mut parts = vec![Part { rect: inside, marks }];
     if self.blink < BLINK / 2 {
-      let caret = (x + 2.0 + typed - shift + 1.0).min(x + w - 3.0);
-      inside.push(Mark::Fill { rect: [caret, y + 3.0, 1.0, h - 6.0], colour: WHITE });
+      let rect = [(x + 2.0 + typed - shift + 1.0).min(x + w - 3.0), y + 3.0, 1.0, h - 6.0];
+      let caret = Mark::Fill { rect, colour: WHITE };
+      parts.push(Part { rect, marks: vec![Mark::Clipped { rect: inside, marks: vec![caret] }] });
     }
-    [
-      Mark::Fill { rect: FIELD, colour: FIELD_BACK },
-      Mark::Frame { rect: [x + 0.5, y + 0.5, w - 1.0, h - 1.0], width: 1.0, colour: FIELD_FRAME },
-      Mark::Clipped { rect: [x + 1.0, y + 1.0, w - 2.0, h - 2.0], marks: inside },
-    ]
+    parts
   }
 
   fn typed(&mut self, character: char) {
@@ -338,19 +340,52 @@ impl Lobby {
   }
 }
 
+/// The marks of the stage that no state changes, with the backs of the list of the players and of
+/// the field, under each other part. No mark of it touches a part that it draws under, so it draws
+/// first with no change of a pixel.
+fn ground() -> Part {
+  let [left, right, y] = ARROW;
+  let arrow = vec![
+    [[left, y], [right, y]],
+    [[right - 7.0, y - 5.5], [right, y]],
+    [[right, y], [right - 7.0, y + 5.5]],
+  ];
+  let panels = PANELS.map(|rect| Mark::Round { rect, radius: RADIUS, colour: PANEL });
+  let mut marks = vec![
+    Mark::Fill { rect: [0.0, 0.0, STAGE[0], STAGE[1]], colour: BLACK },
+    Mark::Round { rect: BAR, radius: RADIUS, colour: BAR_BACK },
+    Mark::Faded { opacity: PANEL_OPACITY, marks: panels.to_vec() },
+    text("No time to choose ? Click QUICK JOIN !", HINT, 15.5, WHITE, Anchor::Baseline),
+    Mark::Stroke { segments: arrow, width: 2.0, colour: WHITE },
+  ];
+  marks.extend(HEADS.map(|(head, at, size)| text(head, at, size, HEAD, Anchor::Baseline)));
+  marks.push(Mark::Stroke { segments: vec![SPLIT], width: 1.0, colour: SPLIT_INK });
+  marks.push(text("Players in lobby:", IN_LOBBY, 12.0, HEAD, Anchor::Baseline));
+  for (rect, colour, edge) in [(PLAYERS, LIST_BACK, LIST_FRAME), (FIELD, FIELD_BACK, FIELD_FRAME)] {
+    let [x, y, w, h] = rect;
+    marks.push(Mark::Fill { rect, colour });
+    marks.push(Mark::Frame {
+      rect: [x + 0.5, y + 0.5, w - 1.0, h - 1.0],
+      width: 1.0,
+      colour: edge,
+    });
+  }
+  Part { rect: [0.0, 0.0, STAGE[0], STAGE[1]], marks }
+}
+
 /// The last lines of the chat that fit in it, each line of the chat wrapped to its width.
-fn chat(hall: &Hall, width: impl Fn(&str, Family, f64) -> f64) -> Mark {
+fn chat(hall: &Hall, width: impl Fn(&str, Family, f64) -> f64) -> Part {
   let [x, y, w, _] = CHAT;
   let fits = |line: &str| width(line, Family::Arial, 11.0) <= w - 4.0;
   let lines: Vec<String> = hall.lines().flat_map(|said| wrapped(&said, fits)).collect();
   let shown = lines[lines.len().saturating_sub(CHAT_LINES)..].iter().zip(0_u32..);
   let at = |row: u32| [x + 2.0, y + 2.0 + 9.95 + f64::from(row) * CHAT_LINE];
   let marks = shown.map(|(line, row)| text(line, at(row), 11.0, WHITE, Anchor::Baseline)).collect();
-  Mark::Clipped { rect: CHAT, marks }
+  Part { rect: CHAT, marks: vec![Mark::Clipped { rect: CHAT, marks }] }
 }
 
-/// The list of the players of the lobby, each name in its row while the row fits in the list.
-fn players(hall: &Hall) -> [Mark; 3] {
+/// The names of the players of the lobby in their list, each in its row while the row fits.
+fn players(hall: &Hall) -> Part {
   let [x, y, w, h] = PLAYERS;
   let mut names = Vec::new();
   for (name, row) in hall.listed.players.iter().zip(0_u32..) {
@@ -362,11 +397,8 @@ fn players(hall: &Hall) -> [Mark; 3] {
     let (family, colour, anchor) = (Family::Verdana, LIST_INK, Anchor::Middle);
     names.push(Mark::Text(Line { text: name.clone(), at, family, size: 11.0, colour, anchor }));
   }
-  [
-    Mark::Fill { rect: PLAYERS, colour: LIST_BACK },
-    Mark::Frame { rect: [x + 0.5, y + 0.5, w - 1.0, h - 1.0], width: 1.0, colour: LIST_FRAME },
-    Mark::Clipped { rect: [x + 1.0, y + 1.0, w - 2.0, h - 2.0], marks: names },
-  ]
+  let inside = [x + 1.0, y + 1.0, w - 2.0, h - 2.0];
+  Part { rect: inside, marks: vec![Mark::Clipped { rect: inside, marks: names }] }
 }
 
 /// The part of the screen under `at`: the buttons, then the rows, then the field. Each holds its

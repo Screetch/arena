@@ -298,7 +298,9 @@ mod tests {
       })
     }
     let width = |text: &str, _: Family, _: f64| f64::from(u16::try_from(text.len()).unwrap_or(0));
-    session.lobby().is_some_and(|hall| holds(&Lobby::default().marks(hall, width), wanted))
+    session.lobby().is_some_and(|hall| {
+      Lobby::default().parts(hall, width).iter().any(|part| holds(&part.marks, wanted))
+    })
   }
 
   /// Presses and lets go the button of the pointer at the point `at` of the lobby of `session`, and

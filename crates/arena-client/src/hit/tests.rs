@@ -128,7 +128,7 @@ fn pixels(steps: usize) -> (Vec<[u8; 4]>, [i32; 2]) {
   for _ in 0..steps {
     counter.step();
   }
-  let (drawn, corner) = picture(&counter.clip, [1.0, 0.0, 0.0, 1.0, 0.0, 0.0], &Halves);
+  let (drawn, corner) = picture(&counter.clip, [1.0, 0.0, 0.0, 1.0, 0.0, 0.0], &Halves::default());
   assert_eq!(drawn.size(), [105, 53]);
   (drawn.bytes(), corner)
 }

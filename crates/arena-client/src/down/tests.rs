@@ -212,8 +212,8 @@ fn the_screen_draws_the_full_veil_and_each_text_in_white_over_it() {
   let size = [1400, 800];
   let at = |bytes: &[[u8; 4]], x: u32, y: u32| bytes[(y * size[0] + x) as usize];
   let veil = veil::picture(size).bytes();
-  let killed = picture(size, Some("Killer"), &Halves).bytes();
-  let alone = picture(size, None, &Halves).bytes();
+  let killed = picture(size, Some("Killer"), &Halves::default()).bytes();
+  let alone = picture(size, None, &Halves::default()).bytes();
   assert_eq!(at(&killed, 5, 5), [143, 1, 1, 255]);
   assert_eq!([at(&killed, 430, 109), at(&killed, 554, 117)], [[255; 4]; 2]);
   assert_eq!(at(&alone, 529, 117), [255; 4]);
