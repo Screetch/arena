@@ -13,7 +13,8 @@ server, which holds a lobby and rooms. A player who signs in enters the lobby, a
 the rooms, each with its settings, the names of the players of the lobby and the last lines of its chat when he enters
 it, and the rooms and the players again each time they change. From the lobby, a player creates a room with its
 settings: its name, its mode, its limit of players, its limit of kills, its packs on or off and its map. The name loses
-the spaces at its two ends, and holds 1 to 50 characters and no control character. Two rooms can hold the same name.
+the white space at its two ends, unless it is a control character, and holds 1 to 50 characters and no control
+character, a tab or a new line at an end too. Two rooms can hold the same name.
 The mode is DeathMatch. The limit of players is 4, 6, 8, 10, 12, 14 or 16, and the limit of kills is 10, 20, 40, 60, 80
 or 100, as the lists `LIMITS` and `KILLS` of `crates/arena-protocol` say. The map is one of the list `MAPS` of
 `crates/arena-sim`, which holds the first map, "Grey map", alone. The server refuses a setting out of these rules with
