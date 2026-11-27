@@ -28,7 +28,7 @@ its connection lives: it sends the client a ping of WebSocket each second, count
 life, a pong too, and ends the link of a connection that sends nothing for 5 seconds, so a player who sends no intents
 stays on the server; and
 `crates/arena-client`, the client, which shows the lobby of that server after its sign-in screen: the rooms, each
-with its name, its mode and its count of players, the buttons Quick Join and "Create a new room", the players of the
+with its name, its mode, its count of players and its map, the buttons Quick Join and "Create a new room", the players of the
 lobby and its chat, whose field sends a line with Enter, a line that shows when the server sends it back. A click on a
 button or on the row of a room asks the server, and "Create a new room" asks for a room of the default settings with
 the name `Come and join my room !`. The client plays a fighter in the room where the server puts the
