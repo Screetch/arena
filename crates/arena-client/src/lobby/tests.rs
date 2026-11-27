@@ -125,8 +125,9 @@ fn ground() -> Part {
     white("No time to choose ? Click QUICK JOIN !", [26.0, 32.4], 15.5),
     Mark::Stroke { segments: arrow, width: 2.0, colour: WHITE },
     text("Room name:", [28.25, 79.2], 16.0, HEAD, Anchor::Baseline),
-    text("Type:", [488.65, 75.5], 13.5, HEAD, Anchor::Baseline),
-    text("Players:", [570.95, 75.7], 13.5, HEAD, Anchor::Baseline),
+    text("Type:", [408.65, 75.5], 13.5, HEAD, Anchor::Baseline),
+    text("Players:", [490.95, 75.7], 13.5, HEAD, Anchor::Baseline),
+    text("Map:", [570.95, 75.7], 13.5, HEAD, Anchor::Baseline),
     Mark::Stroke {
       segments: vec![[[524.95, 305.45], [524.95, 483.25]]],
       width: 1.0,
@@ -162,7 +163,7 @@ fn lower() -> Vec<Part> {
 }
 
 #[test]
-fn the_panel_shows_8_rows_each_with_its_name_clipped_its_mode_and_its_count_and_lights_a_row() {
+fn the_panel_shows_8_rows_each_with_its_name_clipped_its_mode_count_and_map_and_lights_a_row() {
   let long = "A very long name of a room that runs past the column of the type of the room";
   let names = ["Room 2", "Room 3", "Room 4", "Room 5", "Room 6", "Room 7", "Room 8", "Room 9"];
   let rooms = [room(1, long)].into_iter().chain((2..).zip(names).map(|(id, name)| room(id, name)));
@@ -180,11 +181,15 @@ fn the_panel_shows_8_rows_each_with_its_name_clipped_its_mode_and_its_count_and_
     let marks = vec![
       Mark::Round { rect, radius: 3.0, colour },
       Mark::Clipped {
-        rect: [24.0, top, 486.95, 23.0],
+        rect: [24.0, top, 406.95, 23.0],
         marks: vec![white(name, [32.0, names_at[row]], 12.0)],
       },
-      white("DM", [516.95, texts_at[row]], 12.0),
-      white(&format!("{}/16", row + 1), [570.95, texts_at[row]], 12.0),
+      white("DM", [436.95, texts_at[row]], 12.0),
+      white(&format!("{}/16", row + 1), [490.95, texts_at[row]], 12.0),
+      Mark::Clipped {
+        rect: [24.0, top, 641.95, 23.0],
+        marks: vec![white("Grey map", [570.95, texts_at[row]], 12.0)],
+      },
     ];
     expected.push(Part { rect, marks });
   }

@@ -28,15 +28,17 @@ const HINT: [f64; 2] = [26.0, 32.4];
 const ARROW: [f64; 3] = [313.0, 343.0, 28.0];
 const QUICK: [f64; 4] = [350.55, 17.07, 156.8, 21.87];
 const CREATE: [f64; 4] = [523.55, 17.07, 156.8, 21.87];
-const HEADS: [(&str, [f64; 2], f64); 3] = [
+const HEADS: [(&str, [f64; 2], f64); 4] = [
   ("Room name:", [28.25, 79.2], 16.0),
-  ("Type:", [488.65, 75.5], 13.5),
-  ("Players:", [570.95, 75.7], 13.5),
+  ("Type:", [408.65, 75.5], 13.5),
+  ("Players:", [490.95, 75.7], 13.5),
+  ("Map:", [570.95, 75.7], 13.5),
 ];
 /// The left edge, the top and the width of the rows of the rooms.
 const LIST: [f64; 3] = [24.0, 85.0, 647.95];
-/// The left edge of the name, of the mode and of the count of the players of a row, from its own.
-const COLUMNS: [f64; 3] = [8.0, 492.95, 546.95];
+/// The left edge of the name, of the mode, of the count of the players and of the map of a row,
+/// from its own.
+const COLUMNS: [f64; 4] = [8.0, 412.95, 466.95, 546.95];
 const ROW_STEP: f64 = 25.0;
 const ROW_H: f64 = 23.0;
 const ROW_RADIUS: f64 = 3.0;
@@ -281,7 +283,8 @@ impl Lobby {
   }
 
   /// The rows of the rooms that fit in their panel, each with its name clipped before the column
-  /// of the mode, the short name of its mode, and its count of players over its limit.
+  /// of the mode, the short name of its mode, its count of players over its limit, and the name
+  /// of its map clipped before the end of the row.
   fn rows(&self, hall: &Hall) -> Vec<Part> {
     let [x, top, w] = LIST;
     let rooms = hall.listed.rooms.iter().take(ROWS).zip(0_u32..);
@@ -291,12 +294,15 @@ impl Lobby {
       let name =
         text(&room.settings.name, [x + COLUMNS[0], y + 14.9], 12.0, WHITE, Anchor::Baseline);
       let count = format!("{}/{}", room.players, room.settings.limit);
+      let map = room.settings.map.map().map_or("", |(map, _)| map);
+      let map = text(map, [x + COLUMNS[3], y + 13.4], 12.0, WHITE, Anchor::Baseline);
       let rect = [x, y, w, ROW_H];
       let marks = vec![
         Mark::Round { rect, radius: ROW_RADIUS, colour },
         Mark::Clipped { rect: [x, y, COLUMNS[1] - 6.0, ROW_H], marks: vec![name] },
         text(short(room.settings.mode), [x + COLUMNS[1], y + 13.4], 12.0, WHITE, Anchor::Baseline),
         text(&count, [x + COLUMNS[2], y + 13.4], 12.0, WHITE, Anchor::Baseline),
+        Mark::Clipped { rect: [x, y, w - 6.0, ROW_H], marks: vec![map] },
       ];
       Part { rect, marks }
     };
