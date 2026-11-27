@@ -9,13 +9,13 @@ use crate::down;
 use crate::feed::{self, Block};
 use crate::font::{Family, Font, Glyphs, Writing, Written};
 use crate::hit;
-use crate::lobby::{Hall, Lobby};
+use crate::lobby::{Hall, Lobby, Part};
 use crate::login::{Login, SIZE, placed};
 use crate::paint::{Painter, Plan, Tile};
 use crate::picture::{Mark, Picture};
 use crate::play::{Hit, Named, Shown};
 use crate::sprites::Drawn;
-use crate::stage::{STAGE, fit};
+use crate::stage::fit;
 use crate::veil;
 use crate::view::View;
 
@@ -44,13 +44,12 @@ pub struct Screen<G> {
   /// The message of a kill at full opacity, drawn for its last texts, with the pixel of its top
   /// left corner.
   said: Option<Texts>,
-  /// The lobby, drawn for the size of the target and the marks that showed it last, with the
-  /// pixel of its top left corner.
-  staged: Option<(Staged, (Tile, [i32; 2]))>,
+  /// The parts of the lobby, drawn for the size of the target that showed them last.
+  staged: Option<([u32; 2], Vec<Staged>)>,
 }
 
-/// The size of a target and the marks of the lobby, for which the lobby draws.
-type Staged = ([u32; 2], Vec<Mark>);
+/// A part of the lobby, with its texture and the pixel of its top left corner.
+type Staged = (Part, (Tile, [i32; 2]));
 
 /// A block of texts, and its texture with the pixel of its top left corner, or none when it holds
 /// no text.
@@ -128,35 +127,46 @@ impl<G: Glyphs + Writing> Screen<G> {
     let (scale, corner) = placed(size);
     let width = units(self.painter.font(), scale);
     let marks = login.marks(&width);
-    let tile = self.marked(&marks, (scale, corner), [SIZE[0], login.height(&width)]);
+    let tile = self.marked(&marks, (scale, corner), [0.0, 0.0, SIZE[0], login.height(&width)]);
     self.painter.paint(target, size, [0; 3], &[(&tile.0, tile.1)]);
   }
 
   /// Draws the lobby on its stage at the centre of a black target of `size` pixels. The screen
-  /// draws its texture again only for new marks or a new size.
+  /// keeps the texture of each part, and draws again only a part that changes, and each part for a
+  /// new size.
   pub fn lobby(&mut self, lobby: &Lobby, hall: &Hall, size: [u32; 2], target: &wgpu::TextureView) {
     let placed = fit(size);
-    let drawn = (size, lobby.marks(hall, units(self.painter.font(), placed.0)));
-    let kept = self.staged.take().filter(|(staged, _)| *staged == drawn);
-    let (_, (tile, corner)) = if let Some(kept) = kept {
-      self.staged.insert(kept)
-    } else {
-      let tile = self.marked(&drawn.1, placed, STAGE);
-      self.staged.insert((drawn, tile))
-    };
-    self.painter.paint(target, size, [0; 3], &[(tile, *corner)]);
+    let parts = lobby.parts(hall, units(self.painter.font(), placed.0));
+    let drawn = self.staged.take().filter(|(drawn, _)| *drawn == size);
+    let mut kept = drawn.map_or_else(Vec::new, |(_, kept)| kept);
+    let staged: Vec<Staged> = parts
+      .into_iter()
+      .map(|part| {
+        if let Some(at) = kept.iter().position(|(drawn, _)| *drawn == part) {
+          kept.swap_remove(at)
+        } else {
+          let tile = self.marked(&part.marks, placed, part.rect);
+          (part, tile)
+        }
+      })
+      .collect();
+    let tiles: Vec<(&Tile, [i32; 2])> =
+      staged.iter().map(|(_, (tile, corner))| (tile, *corner)).collect();
+    self.painter.paint(target, size, [0; 3], &tiles);
+    self.staged = Some((size, staged));
   }
 
-  /// The texture of `marks` on a box of `extent` units, whose units of `scale` pixels start at the
-  /// pixel `corner`, with the pixel of its top left corner.
+  /// The texture of `marks` on the rectangle `[x, y, width, height]` of units, whose units of
+  /// `scale` pixels start at the pixel `corner`, with the pixel of its top left corner.
   fn marked(
     &self,
     marks: &[Mark],
     (scale, corner): (f64, [f64; 2]),
-    extent: [f64; 2],
+    rect: [f64; 4],
   ) -> (Tile, [i32; 2]) {
-    let left = corner.map(f64::floor);
-    let extent = extent.map(|side| whole((side * scale).ceil()) + 1);
+    let edge = |axis: usize, end: f64| corner[axis] + (rect[axis] + end * rect[axis + 2]) * scale;
+    let left = [0, 1].map(|axis| edge(axis, 0.0).floor());
+    let extent = [0, 1].map(|axis| whole(edge(axis, 1.0).ceil() - left[axis]));
     let mut picture = Picture::new(extent, scale, [corner[0] - left[0], corner[1] - left[1]]);
     picture.marks(marks, self.painter.font());
     (self.painter.picture(&picture), left.map(pixel))
@@ -309,24 +319,25 @@ fn whole(value: f64) -> u32 {
 
 #[cfg(test)]
 mod tests {
-  use std::collections::BTreeSet;
+  use std::collections::{BTreeMap, BTreeSet};
 
-  use std::collections::BTreeMap;
-
+  use arena_protocol::{Lobby as Listed, Mode, Room, RoomId, Said};
   use arena_sim::map::FIRST;
   use arena_sim::moves::{Id, Line};
   use winit::keyboard::Key;
 
-  use super::{Map, Screen};
+  use super::{Map, Screen, units};
   use crate::cells::{Glyph, Look, Patch};
   use crate::feed::Feed;
   use crate::font::SystemFont;
-  use crate::gpu::Gpu;
+  use crate::gpu::{Gpu, Halves};
   use crate::hit::Counter;
   use crate::lobby::{Hall, Lobby};
   use crate::login::Login;
+  use crate::picture::Mark;
   use crate::play::{Down, Hit, Named, Shown};
   use crate::sprites::Drawn;
+  use crate::stage::{STAGE, fit};
   use crate::view::View;
 
   #[test]
@@ -344,6 +355,76 @@ mod tests {
       [at(0, 0), at(340, 23), at(207, 269)],
       [[0, 0, 0, 255], [0x22, 0x22, 0x22, 255], [38, 38, 38, 255]]
     );
+  }
+
+  /// A lobby with two rooms, two players and a line of the chat.
+  fn hall() -> Hall {
+    let room = |id: u64| {
+      let (name, creator, mode) = (format!("Room {id}"), String::new(), Mode::DeathMatch);
+      Room { id: RoomId(id), name, creator, mode, players: 1, limit: 16 }
+    };
+    let mut hall = Hall::default();
+    let players = vec!["Ann".to_owned(), "Bob".to_owned()];
+    hall.list(Listed { rooms: vec![room(1), room(2)], players });
+    hall.hear(vec![Said { name: "Bob".to_owned(), line: "Hello".to_owned() }], false);
+    hall
+  }
+
+  /// Each part of the lobby but the caret writes at least one text, so the texts that a frame
+  /// writes count the parts that it draws again: 17 at first, 5 of them on the ground, then none
+  /// for a frame with no change, the field for a key, the button under the pointer, the row under
+  /// it with the button that it left, and the two lines of the chat. The caret hides with no
+  /// drawing.
+  #[test]
+  fn the_lobby_draws_again_only_the_parts_that_change() {
+    let gpu = Gpu::held();
+    let mut screen = Screen::new(gpu.painter(), FIRST);
+    let (mut hall, mut lobby, size) = (hall(), Lobby::default(), [700, 500]);
+    let written = |screen: &mut Screen<Halves>, lobby: &Lobby, hall: &Hall| {
+      gpu.painted(size, |target| screen.lobby(lobby, hall, size, target));
+      screen.painter.font().written.take()
+    };
+    let mut counts = vec![written(&mut screen, &lobby, &hall)];
+    counts.push(written(&mut screen, &lobby, &hall));
+    lobby.key(&Key::Character("a".into()), true);
+    counts.push(written(&mut screen, &lobby, &hall));
+    lobby.point(&hall, [400.0, 20.0]);
+    counts.push(written(&mut screen, &lobby, &hall));
+    lobby.point(&hall, [100.0, 95.0]);
+    counts.push(written(&mut screen, &lobby, &hall));
+    hall.hear(vec![Said { name: "Bob".to_owned(), line: "Hi".to_owned() }], false);
+    counts.push(written(&mut screen, &lobby, &hall));
+    for _ in 0..20 {
+      lobby.tick();
+    }
+    counts.push(written(&mut screen, &lobby, &hall));
+    assert_eq!(counts, [17, 0, 1, 1, 4, 2, 0]);
+  }
+
+  /// The parts of a lobby with a key in its field, its caret and a row under the pointer, each
+  /// drawn in a texture of its own, stay within 1 in each channel of one picture of all their
+  /// marks in their order.
+  #[test]
+  fn the_parts_of_the_lobby_show_within_1_of_one_picture_of_their_marks() {
+    let gpu = Gpu::held();
+    let font = SystemFont::find().expect("the system holds its fonts");
+    let mut screen = Screen::new(gpu.painter_of(font), FIRST);
+    let (hall, mut lobby, size) = (hall(), Lobby::default(), [700, 500]);
+    lobby.key(&Key::Character("a".into()), true);
+    lobby.point(&hall, [100.0, 95.0]);
+    let parts = gpu.painted(size, |target| screen.lobby(&lobby, &hall, size, target));
+    let placed = fit(size);
+    let marks: Vec<Mark> = lobby
+      .parts(&hall, units(screen.painter.font(), placed.0))
+      .into_iter()
+      .flat_map(|part| part.marks)
+      .collect();
+    let (tile, corner) = screen.marked(&marks, placed, [0.0, 0.0, STAGE[0], STAGE[1]]);
+    let one =
+      gpu.painted(size, |target| screen.painter.paint(target, size, [0; 3], &[(&tile, corner)]));
+    let far =
+      |(part, one): (&[u8; 4], &[u8; 4])| part.iter().zip(one).any(|(a, b)| a.abs_diff(*b) > 1);
+    assert_eq!(parts.iter().zip(&one).filter(|&pair| far(pair)).count(), 0);
   }
 
   #[test]

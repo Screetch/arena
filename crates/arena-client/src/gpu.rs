@@ -1,5 +1,6 @@
 //! The graphics adapter of the tests, which draw to a texture and never to a window.
 
+use std::cell::Cell;
 use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 
 use crate::font::{Font, Glyphs, PAD, Writing, Written};
@@ -7,7 +8,11 @@ use crate::paint::Painter;
 
 /// Covers the left half of each cell, so that a pixel there shows the ink, and a pixel of the
 /// right half the fill.
-pub(crate) struct Halves;
+#[derive(Default)]
+pub(crate) struct Halves {
+  /// The texts that it wrote, which count the work of a picture that writes them.
+  pub(crate) written: Cell<u32>,
+}
 
 impl Glyphs for Halves {
   fn draw(&self, _: char, size: [u32; 2]) -> Vec<u8> {
@@ -24,6 +29,7 @@ impl Writing for Halves {
   }
 
   fn write(&self, text: &str, font: Font, size: f64) -> Written {
+    self.written.set(self.written.get() + 1);
     let width = self.width(text, font, size);
     let across = 2 * PAD + 1;
     let mut mask = vec![0; (across * across) as usize];
@@ -60,7 +66,7 @@ impl Gpu {
   }
 
   pub(crate) fn painter(&self) -> Painter<Halves> {
-    self.painter_of(Halves)
+    self.painter_of(Halves::default())
   }
 
   /// A painter whose glyphs and text `font` draws.

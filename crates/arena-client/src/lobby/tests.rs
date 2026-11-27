@@ -1,7 +1,7 @@
 use arena_protocol::{Declined, LINE_MOST, Lobby as Listed, Mode, Room, RoomId, Said};
 use winit::keyboard::{Key, NamedKey};
 
-use super::{Asked, CHAT_KEEP, Cursor, Hall, Lobby, wrapped};
+use super::{Asked, CHAT_KEEP, Cursor, Hall, Lobby, Part, wrapped};
 use crate::font::Family;
 use crate::picture::{Anchor, Line, Mark};
 
@@ -41,7 +41,7 @@ fn said(name: &str, line: &str) -> Said {
 }
 
 /// The two gradients of the buttons, Quick Join and "Create a new room".
-fn looks(marks: &[Mark]) -> [[[u8; 3]; 2]; 2] {
+fn looks(parts: &[Part]) -> [[[u8; 3]; 2]; 2] {
   let gradient = |mark: &Mark| match mark {
     Mark::Gradient { top, bottom, .. } => [*top, *bottom],
     Mark::Faded { marks, .. } => match &marks[..] {
@@ -50,7 +50,7 @@ fn looks(marks: &[Mark]) -> [[[u8; 3]; 2]; 2] {
     },
     other => panic!("{other:?}"),
   };
-  [gradient(&marks[6]), gradient(&marks[8])]
+  [gradient(&parts[1].marks[1]), gradient(&parts[2].marks[0])]
 }
 
 fn clipped(mark: &Mark) -> &[Mark] {
@@ -62,31 +62,17 @@ fn clipped(mark: &Mark) -> &[Mark] {
 
 #[test]
 fn an_empty_lobby_draws_each_mark_of_the_stage_at_its_place_size_and_colour() {
-  let marks = Lobby::default().marks(&hall(Vec::new(), &["Name"]), width);
-  assert_eq!(marks, empty());
+  let parts = Lobby::default().parts(&hall(Vec::new(), &["Name"]), width);
+  assert_eq!(parts, empty());
 }
 
-/// The marks of a lobby with no room, no line and the player `Name`, with its caret, as the
+/// The parts of a lobby with no room, no line and the player `Name`, with its caret, as the
 /// drawing that the expected values come from draws them.
-fn empty() -> Vec<Mark> {
-  let arrow = vec![
-    [[313.0, 28.0], [343.0, 28.0]],
-    [[336.0, 22.5], [343.0, 28.0]],
-    [[343.0, 28.0], [336.0, 33.5]],
-  ];
-  let panel = |rect| Mark::Round { rect, radius: 5.0, colour: [0x33; 3] };
+fn empty() -> Vec<Part> {
   let edge =
     Mark::Frame { rect: [350.175, 16.695, 157.55, 22.62], width: 0.75, colour: [0, 0xff, 0] };
   let [top, bottom] = UP;
-  vec![
-    Mark::Fill { rect: [0.0, 0.0, 700.0, 500.0], colour: [0; 3] },
-    Mark::Round { rect: [9.95, 9.0, 679.0, 38.45], radius: 5.0, colour: [0x22; 3] },
-    Mark::Faded {
-      opacity: 0.749,
-      marks: vec![panel([10.5, 53.45, 678.95, 237.0]), panel([10.5, 296.9, 678.95, 193.0])],
-    },
-    white("No time to choose ? Click QUICK JOIN !", [26.0, 32.4], 15.5),
-    Mark::Stroke { segments: arrow, width: 2.0, colour: WHITE },
+  let quick = vec![
     Mark::Faded { opacity: 0.45, marks: vec![edge] },
     Mark::Gradient { rect: [350.55, 17.07, 156.8, 21.87], top, bottom },
     text(
@@ -96,6 +82,8 @@ fn empty() -> Vec<Mark> {
       WHITE,
       Anchor::Centre,
     ),
+  ];
+  let create = vec![
     Mark::Faded {
       opacity: 0.4,
       marks: vec![Mark::Gradient { rect: [523.55, 17.07, 156.8, 21.87], top, bottom }],
@@ -107,27 +95,37 @@ fn empty() -> Vec<Mark> {
       WHITE,
       Anchor::Centre,
     ),
-    text("Room name:", [28.25, 79.2], 16.0, HEAD, Anchor::Baseline),
-    text("Type:", [488.65, 75.5], 13.5, HEAD, Anchor::Baseline),
-    text("Players:", [570.95, 75.7], 13.5, HEAD, Anchor::Baseline),
+  ];
+  vec![
+    ground(),
+    Part { rect: [349.8, 16.32, 158.3, 23.37], marks: quick },
+    Part { rect: [523.55, 17.07, 156.8, 21.87], marks: create },
   ]
   .into_iter()
   .chain(lower())
   .collect()
 }
 
-/// The marks of [`empty`] from the chat on.
-fn lower() -> Vec<Mark> {
-  let name = Line {
-    text: "Name".to_owned(),
-    at: [538.5, 327.8],
-    family: Family::Verdana,
-    size: 11.0,
-    colour: [0xe6; 3],
-    anchor: Anchor::Middle,
-  };
-  vec![
-    Mark::Clipped { rect: [20.75, 302.0, 503.2, 151.95], marks: Vec::new() },
+/// The ground of [`empty`]: the marks that no state changes.
+fn ground() -> Part {
+  let arrow = vec![
+    [[313.0, 28.0], [343.0, 28.0]],
+    [[336.0, 22.5], [343.0, 28.0]],
+    [[343.0, 28.0], [336.0, 33.5]],
+  ];
+  let panel = |rect| Mark::Round { rect, radius: 5.0, colour: [0x33; 3] };
+  let marks = vec![
+    Mark::Fill { rect: [0.0, 0.0, 700.0, 500.0], colour: [0; 3] },
+    Mark::Round { rect: [9.95, 9.0, 679.0, 38.45], radius: 5.0, colour: [0x22; 3] },
+    Mark::Faded {
+      opacity: 0.749,
+      marks: vec![panel([10.5, 53.45, 678.95, 237.0]), panel([10.5, 296.9, 678.95, 193.0])],
+    },
+    white("No time to choose ? Click QUICK JOIN !", [26.0, 32.4], 15.5),
+    Mark::Stroke { segments: arrow, width: 2.0, colour: WHITE },
+    text("Room name:", [28.25, 79.2], 16.0, HEAD, Anchor::Baseline),
+    text("Type:", [488.65, 75.5], 13.5, HEAD, Anchor::Baseline),
+    text("Players:", [570.95, 75.7], 13.5, HEAD, Anchor::Baseline),
     Mark::Stroke {
       segments: vec![[[524.95, 305.45], [524.95, 483.25]]],
       width: 1.0,
@@ -136,16 +134,32 @@ fn lower() -> Vec<Mark> {
     text("Players in lobby:", [534.9, 310.6], 12.0, HEAD, Anchor::Baseline),
     Mark::Fill { rect: [533.5, 317.8, 146.0, 165.45], colour: [0x1b; 3] },
     Mark::Frame { rect: [534.0, 318.3, 145.0, 164.45], width: 1.0, colour: [0x55; 3] },
-    Mark::Clipped { rect: [534.5, 318.8, 144.0, 163.45], marks: vec![Mark::Text(name)] },
     Mark::Fill { rect: [18.0, 462.2, 497.0, 21.05], colour: [0x14; 3] },
     Mark::Frame { rect: [18.5, 462.7, 496.0, 20.05], width: 1.0, colour: [0x66; 3] },
-    Mark::Clipped {
-      rect: [19.0, 463.2, 495.0, 19.05],
-      marks: vec![
-        white("", [20.0, 475.969_999_999_999_97], 13.0),
-        Mark::Fill { rect: [21.0, 465.2, 1.0, 15.05], colour: WHITE },
-      ],
-    },
+  ];
+  Part { rect: [0.0, 0.0, 700.0, 500.0], marks }
+}
+
+/// The parts of [`empty`] from the chat on.
+fn lower() -> Vec<Part> {
+  let name = Line {
+    text: "Name".to_owned(),
+    at: [538.5, 327.8],
+    family: Family::Verdana,
+    size: 11.0,
+    colour: [0xe6; 3],
+    anchor: Anchor::Middle,
+  };
+  let chat = [20.75, 302.0, 503.2, 151.95];
+  let (inside, caret) = ([19.0, 463.2, 495.0, 19.05], [21.0, 465.2, 1.0, 15.05]);
+  let typed = white("", [20.0, 475.969_999_999_999_97], 13.0);
+  let list = [534.5, 318.8, 144.0, 163.45];
+  let caret_marks = vec![Mark::Fill { rect: caret, colour: WHITE }];
+  vec![
+    Part { rect: chat, marks: vec![Mark::Clipped { rect: chat, marks: Vec::new() }] },
+    Part { rect: list, marks: vec![Mark::Clipped { rect: list, marks: vec![Mark::Text(name)] }] },
+    Part { rect: inside, marks: vec![Mark::Clipped { rect: inside, marks: vec![typed] }] },
+    Part { rect: caret, marks: vec![Mark::Clipped { rect: inside, marks: caret_marks }] },
   ]
 }
 
@@ -157,24 +171,26 @@ fn the_panel_shows_8_rows_each_with_its_name_clipped_its_mode_and_its_count_and_
   let hall = hall(rooms.collect(), &["Name"]);
   let mut lobby = Lobby::default();
   lobby.point(&hall, [100.0, 140.0]);
-  let marks = lobby.marks(&hall, width);
+  let parts = lobby.parts(&hall, width);
   let tops = [85.0, 110.0, 135.0, 160.0, 185.0, 210.0, 235.0, 260.0];
   let names_at = [99.9, 124.9, 149.9, 174.9, 199.9, 224.9, 249.9, 274.9];
   let texts_at = [98.4, 123.4, 148.4, 173.4, 198.4, 223.4, 248.4, 273.4];
   let mut expected = Vec::new();
   for (row, name) in [long].into_iter().chain(names.into_iter().take(7)).enumerate() {
     let (top, colour) = (tops[row], if row == 2 { [0x80, 0x55, 0x55] } else { [0x76, 0x34, 0x34] });
-    expected.extend([
-      Mark::Round { rect: [24.0, top, 647.95, 23.0], radius: 3.0, colour },
+    let rect = [24.0, top, 647.95, 23.0];
+    let marks = vec![
+      Mark::Round { rect, radius: 3.0, colour },
       Mark::Clipped {
         rect: [24.0, top, 486.95, 23.0],
         marks: vec![white(name, [32.0, names_at[row]], 12.0)],
       },
       white("DM", [516.95, texts_at[row]], 12.0),
       white(&format!("{}/16", row + 1), [570.95, texts_at[row]], 12.0),
-    ]);
+    ];
+    expected.push(Part { rect, marks });
   }
-  assert_eq!(marks[13..45], expected);
+  assert_eq!(parts[3..11], expected);
   assert_eq!(lobby.cursor(), Cursor::Hand);
   lobby.press(&hall, [30.0, 280.0]);
   assert_eq!(lobby.release(&hall, [670.0, 260.0]), Some(Asked::Join(RoomId(8))));
@@ -187,16 +203,16 @@ fn the_panel_shows_8_rows_each_with_its_name_clipped_its_mode_and_its_count_and_
 fn each_button_shows_its_look_up_over_and_down_and_a_press_and_a_release_on_it_ask_its_request() {
   let hall = hall(Vec::new(), &[]);
   let mut lobby = Lobby::default();
-  assert_eq!(looks(&lobby.marks(&hall, width)), [UP, UP]);
+  assert_eq!(looks(&lobby.parts(&hall, width)), [UP, UP]);
   lobby.point(&hall, [400.0, 20.0]);
-  assert_eq!(looks(&lobby.marks(&hall, width)), [OVER, UP]);
+  assert_eq!(looks(&lobby.parts(&hall, width)), [OVER, UP]);
   lobby.press(&hall, [400.0, 20.0]);
-  assert_eq!(looks(&lobby.marks(&hall, width)), [DOWN, UP]);
+  assert_eq!(looks(&lobby.parts(&hall, width)), [DOWN, UP]);
   lobby.point(&hall, [600.0, 20.0]);
-  assert_eq!(looks(&lobby.marks(&hall, width)), [UP, OVER]);
+  assert_eq!(looks(&lobby.parts(&hall, width)), [UP, OVER]);
   assert_eq!(lobby.release(&hall, [600.0, 20.0]), None);
   lobby.press(&hall, [600.0, 20.0]);
-  assert_eq!(looks(&lobby.marks(&hall, width)), [UP, DOWN]);
+  assert_eq!(looks(&lobby.parts(&hall, width)), [UP, DOWN]);
   assert_eq!(
     (lobby.release(&hall, [600.0, 20.0]), lobby.cursor()),
     (Some(Asked::Create), Cursor::Hand)
@@ -220,7 +236,7 @@ fn the_chat_wraps_each_line_to_its_width_and_shows_the_last_11_and_the_field_its
   for _ in 0..25 {
     lobby.tick();
   }
-  let marks = lobby.marks(&hall, width);
+  let parts = lobby.parts(&hall, width);
   let words = |count: usize| ["word"; 14][..count].join(" ");
   let shown = [
     "Name: line 5".to_owned(),
@@ -250,27 +266,30 @@ fn the_chat_wraps_each_line_to_its_width_and_shows_the_last_11_and_the_field_its
   ];
   let expected: Vec<Mark> =
     shown.iter().zip(ys).map(|(line, y)| white(line, [22.75, y], 11.0)).collect();
-  assert_eq!(clipped(&marks[13]), expected);
-  assert_eq!(clipped(&marks[21]), [white(&"x".repeat(80), [-51.0, 475.969_999_999_999_97], 13.0)]);
+  assert_eq!(clipped(&parts[3].marks[0]), expected);
+  assert_eq!(
+    clipped(&parts[5].marks[0]),
+    [white(&"x".repeat(80), [-51.0, 475.969_999_999_999_97], 13.0)]
+  );
 }
 
 #[test]
 fn the_list_shows_the_players_in_their_order_while_their_rows_fit() {
   let players = ["Name", "B1", "B2", "B3", "B4", "B5", "B6", "B7", "B8", "B9"];
-  let marks = Lobby::default().marks(&hall(Vec::new(), &players), width);
+  let parts = Lobby::default().parts(&hall(Vec::new(), &players), width);
   let ys = [327.8, 347.8, 367.8, 387.8, 407.8, 427.8, 447.8, 467.8];
   let row = |(name, y): (&str, f64)| {
     let (family, size, colour, anchor) = (Family::Verdana, 11.0, [0xe6; 3], Anchor::Middle);
     Mark::Text(Line { text: name.to_owned(), at: [538.5, y], family, size, colour, anchor })
   };
   let expected: Vec<Mark> = players.into_iter().zip(ys).map(row).collect();
-  assert_eq!(clipped(&marks[18]), expected);
+  assert_eq!(clipped(&parts[4].marks[0]), expected);
 }
 
 #[test]
 fn the_field_takes_characters_up_to_a_line_and_enter_says_it_with_no_space_at_its_ends() {
   let mut lobby = Lobby::default();
-  let caret = |lobby: &Lobby| clipped(&lobby.marks(&Hall::default(), width)[21]).len() == 2;
+  let caret = |lobby: &Lobby| lobby.parts(&Hall::default(), width).len() == 7;
   for _ in 0..20 {
     lobby.tick();
   }

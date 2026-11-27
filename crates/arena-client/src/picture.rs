@@ -223,7 +223,9 @@ impl Picture {
   }
 
   fn covered(&mut self, written: &Written, covers: &[f64], at: [f64; 2], colour: [u8; 3]) {
-    let left = [0, 1].map(|axis| (at[axis] - written.origin[axis]).round());
+    // A half pixel goes to the next pixel on each side of 0, so that a text stands at the same
+    // pixels of the screen wherever the picture that draws it starts.
+    let left = [0, 1].map(|axis| (at[axis] - written.origin[axis] + 0.5).floor());
     let width = written.size[0] as usize;
     for (index, &cover) in covers.iter().enumerate() {
       let spot = [left[0] + whole(index % width), left[1] + whole(index / width)];
