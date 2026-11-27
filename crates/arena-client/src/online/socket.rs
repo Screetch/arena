@@ -144,7 +144,9 @@ mod tests {
   use std::thread;
   use std::time::{Duration, Instant};
 
-  use arena_protocol::{Answer, Client, Hello, Refusal, Server, VERSION, Welcome};
+  use arena_protocol::{
+    Answer, Client, Hello, Refusal, RoomId, Server, Settings, VERSION, Welcome,
+  };
   use arena_server::serve;
   use arena_sim::clip::Clip;
   use arena_sim::map::FIRST;
@@ -156,10 +158,12 @@ mod tests {
   use tokio_tungstenite::tungstenite::{Bytes, Message};
 
   use super::Socket;
+  use crate::creation::Creation;
   use crate::font::Family;
   use crate::lobby::{Asked, Lobby};
   use crate::online::{Heard, Seen, Session, Transport};
   use crate::picture::Mark;
+  use crate::stage::Choice;
 
   /// The longest wait of a test for the network, which a loaded machine does not cross.
   const LIMIT: Duration = Duration::from_secs(60);
@@ -304,18 +308,29 @@ mod tests {
   }
 
   /// Presses and lets go the button of the pointer at the point `at` of the lobby of `session`, and
-  /// sends what the click asks.
-  fn click(session: &mut Session<Socket>, at: [f64; 2]) {
+  /// gives what the click chooses.
+  fn click(session: &Session<Socket>, at: [f64; 2]) -> Option<Choice> {
     let mut lobby = Lobby::default();
     let hall = session.lobby().expect("the lobby shows");
     lobby.press(hall, at);
-    let asked = lobby.release(hall, at).expect("a click on a button or a row asks");
-    session.ask(asked);
+    lobby.release(hall, at)
+  }
+
+  /// The create of the screen that creates a room, on which the player chooses a limit of 16
+  /// players and clicks START.
+  fn created() -> Option<Choice> {
+    let mut creation = Creation::default();
+    let mut chosen = None;
+    for at in [[200.0, 115.0], [200.0, 256.0], [428.95, 28.0]] {
+      creation.press(at);
+      chosen = creation.release(at);
+    }
+    chosen
   }
 
   #[test]
-  fn two_players_talk_in_the_lobby_and_one_enters_the_room_of_the_other_with_a_click_and_leaves_it()
-  {
+  fn two_players_talk_and_one_creates_a_room_of_16_on_its_screen_that_the_other_sees_enters_and_leaves()
+   {
     let (_server, url) = server(Placing::Spots);
     let mut sessions = [Session::new(Socket::new(&url)), Session::new(Socket::new(&url))];
     sessions[0].join("Ann", false);
@@ -324,12 +339,18 @@ mod tests {
     heeded(&mut sessions, |sessions| shows(&sessions[0], "Bob") && shows(&sessions[1], "Ann"));
     sessions[1].ask(Asked::Say("hi all".to_owned()));
     heeded(&mut sessions, |sessions| sessions.iter().all(|session| shows(session, "Bob: hi all")));
-    click(&mut sessions[0], [601.95, 28.5]);
-    heeded(&mut sessions, |sessions| sessions[0].playing() && shows(&sessions[1], "1/10"));
-    click(&mut sessions[1], [300.0, 96.0]);
+    assert_eq!(click(&sessions[0], [601.95, 28.5]), Some(Choice::Create));
+    let settings = Settings { limit: 16, ..Settings::new("Come and join my room !".to_owned()) };
+    assert_eq!(created(), Some(Choice::Ask(Asked::Create(settings.clone()))));
+    sessions[0].ask(Asked::Create(settings));
+    heeded(&mut sessions, |sessions| {
+      sessions[0].playing() && shows(&sessions[1], "1/16") && shows(&sessions[1], "Grey map")
+    });
+    assert_eq!(click(&sessions[1], [300.0, 96.0]), Some(Choice::Ask(Asked::Join(RoomId(1)))));
+    sessions[1].ask(Asked::Join(RoomId(1)));
     heeded(&mut sessions, |sessions| sessions[1].playing());
     sessions[1].back();
-    heeded(&mut sessions, |sessions| shows(&sessions[1], "1/10"));
+    heeded(&mut sessions, |sessions| shows(&sessions[1], "1/16"));
     assert!(sessions[0].playing() && shows(&sessions[1], "Bob: hi all"));
   }
 

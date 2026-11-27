@@ -25,7 +25,7 @@ fn shown(value: &str, caret: Option<f64>, button: [[u8; 3]; 2], fault: Option<&s
     Mark::Round { rect: [0.0, 0.0, 288.0, 122.9], radius: 4.5, colour: BACK },
     line("Login name :", [15.0, 24.0], 13.0, WHITE, Anchor::Top),
     Mark::Fill { rect: [14.85, 42.5, 256.0, 20.8], colour: WHITE },
-    Mark::Gradient { rect: [58.25, 86.3, 171.5, 21.0], top, bottom },
+    Mark::Gradient { rect: [58.25, 86.3, 171.5, 21.0], radius: 0.0, top, bottom },
     line("LOGIN !", [144.0, 97.3], 16.0, WHITE, Anchor::Centre),
   ];
   if let Some(message) = fault {

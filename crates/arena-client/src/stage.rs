@@ -1,23 +1,26 @@
 //! What the window shows: the sign-in screen until the player signs in under a name that he took,
-//! then the lobby, and the play while he is in a room, and the sign-in screen again, with the
-//! reason, when the connection ends.
+//! then the lobby, or the screen that creates a room, which the lobby opens, and the play while he
+//! is in a room, and the sign-in screen again, with the reason, when the connection ends.
 
 use std::mem;
 
 use winit::keyboard::{Key, NamedKey};
 
-use crate::lobby::{Cursor, Hall, Lobby};
+use crate::creation::Creation;
+use crate::lobby::{Asked, Cursor, Hall, Lobby};
 use crate::login::{Fault, Login, Sent, placed};
 use crate::online::Transport;
 use crate::picture::Mark;
 use crate::play::{Play, Shown};
 
-/// The width and the height of the stage of the sign-in screen and of the lobby, in units.
+/// The width and the height of the stage of the sign-in screen, of the lobby and of the screen
+/// that creates a room, in units.
 pub const STAGE: [f64; 2] = [700.0, 500.0];
 
-/// A part of the sign-in screen or of the lobby that changes apart from the others: the marks that
-/// draw it in their order, in the units of its screen. The ground, the first part, lies under each
-/// other part, and the ink of the other parts lies apart, but for the caret over its field, so a
+/// A part of the sign-in screen, of the lobby or of the screen that creates a room that changes
+/// apart from the others: the marks that draw it in their order, in the units of its screen. The
+/// ground, the first part, lies under each other part, and the ink of the other parts lies apart,
+/// but for the caret over its field and the values of an open list over the parts under them, so a
 /// screen that keeps the picture of each part draws again only the parts that change, and shows
 /// the pixels of all the marks in their order. A part that is one text alone keeps its picture
 /// when it moves, so that a line of the chat or a name of a player that moves draws nothing.
@@ -29,10 +32,23 @@ pub struct Part {
   pub marks: Vec<Mark>,
 }
 
-/// The sign-in screen, the lobby and the play of a window.
+/// What a press or a key on the lobby or on the screen that creates a room chooses.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Choice {
+  /// The player asks the server.
+  Ask(Asked),
+  /// The screen that creates a room shows, and the server hears nothing.
+  Create,
+  /// The lobby shows again, and the server hears nothing.
+  Lobby,
+}
+
+/// The sign-in screen, the lobby, the screen that creates a room and the play of a window.
 pub struct Stage<T> {
   login: Login,
   lobby: Lobby,
+  /// The screen that creates a room, while it shows over the lobby.
+  creation: Option<Creation>,
   play: Play<T>,
   size: [u32; 2],
   pointer: [f64; 2],
@@ -47,6 +63,8 @@ pub enum Showing<'a> {
   Login(&'a Login),
   /// The lobby, with what the server said of it.
   Lobby(&'a Lobby, &'a Hall),
+  /// The screen that creates a room, with what the server said of the lobby.
+  Creation(&'a Creation, &'a Hall),
   /// The play in a room.
   Play,
 }
@@ -58,7 +76,8 @@ impl<T: Transport> Stage<T> {
     let (login, lobby, play) =
       (Login::new(name.unwrap_or_default()), Lobby::default(), Play::new(size, transport));
     let (pointer, signing, quick) = ([0.0; 2], true, name.is_some());
-    let mut stage = Self { login, lobby, play, size, pointer, signing, quick };
+    let creation = None;
+    let mut stage = Self { login, lobby, creation, play, size, pointer, signing, quick };
     if name.is_some() {
       stage.key(&Key::Named(NamedKey::Enter), true, true);
     }
@@ -70,7 +89,20 @@ impl<T: Transport> Stage<T> {
     if self.signing {
       return Showing::Login(&self.login);
     }
-    self.play.lobby().map_or(Showing::Play, |hall| Showing::Lobby(&self.lobby, hall))
+    let Some(hall) = self.play.lobby() else { return Showing::Play };
+    self
+      .creation
+      .as_ref()
+      .map_or(Showing::Lobby(&self.lobby, hall), |creation| Showing::Creation(creation, hall))
+  }
+
+  /// The title of the window: the state of the link, or the creation of a room while its screen
+  /// shows.
+  pub fn title(&self) -> String {
+    match self.showing() {
+      Showing::Creation(..) => "arena: create a room".to_owned(),
+      _ => self.play.title(),
+    }
   }
 
   /// The pointer of the system, or none over the play, which shows the pointer of the game.
@@ -78,6 +110,7 @@ impl<T: Transport> Stage<T> {
     match self.showing() {
       Showing::Login(_) => Some(Cursor::Default),
       Showing::Lobby(lobby, _) => Some(lobby.cursor()),
+      Showing::Creation(creation, _) => Some(creation.cursor()),
       Showing::Play => None,
     }
   }
@@ -103,6 +136,9 @@ impl<T: Transport> Stage<T> {
       }
     } else if self.play.lobby().is_none() || !pressed {
       self.play.key(key, pressed);
+    } else if let Some(creation) = &mut self.creation {
+      let chosen = creation.key(key, plain);
+      self.chose(chosen);
     } else if let Some(asked) = self.lobby.key(key, plain) {
       self.play.ask(asked);
     }
@@ -121,10 +157,11 @@ impl<T: Transport> Stage<T> {
   pub fn point(&mut self, at: [f64; 2]) {
     self.pointer = at;
     let staged = self.staged(at);
-    match (self.signing, self.play.lobby()) {
-      (true, _) => self.login.point(self.boxed(at)),
-      (false, Some(hall)) => self.lobby.point(hall, staged),
-      (false, None) => self.play.point(at),
+    match (self.signing, self.play.lobby(), &mut self.creation) {
+      (true, ..) => self.login.point(self.boxed(at)),
+      (false, Some(_), Some(creation)) => creation.point(staged),
+      (false, Some(hall), None) => self.lobby.point(hall, staged),
+      (false, None, _) => self.play.point(at),
     }
   }
 
@@ -146,11 +183,19 @@ impl<T: Transport> Stage<T> {
       return;
     }
     let Some(hall) = self.play.lobby() else { return self.play.button(pressed) };
-    if pressed {
-      self.lobby.press(hall, staged);
-    } else if let Some(asked) = self.lobby.release(hall, staged) {
-      self.play.ask(asked);
-    }
+    let chosen = match (&mut self.creation, pressed) {
+      (Some(creation), true) => {
+        creation.press(staged);
+        None
+      }
+      (Some(creation), false) => creation.release(staged),
+      (None, true) => {
+        self.lobby.press(hall, staged);
+        None
+      }
+      (None, false) => self.lobby.release(hall, staged),
+    };
+    self.chose(chosen);
     if !pressed {
       self.play.button(false);
     }
@@ -187,12 +232,36 @@ impl<T: Transport> Stage<T> {
         self.login.show(Fault::Taken { asked, given });
       }
     }
-    match self.showing() {
-      Showing::Login(_) => self.login.tick(),
-      Showing::Lobby(..) => self.lobby.tick(),
-      Showing::Play => {}
+    if self.play.lobby().is_none() {
+      self.creation = None;
+    }
+    // A refusal that comes once the player cancelled the screen shows nowhere, since he no longer
+    // asks for that room.
+    if let Some(refusal) = self.play.refusal()
+      && let Some(creation) = &mut self.creation
+    {
+      creation.refuse(refusal);
+    }
+    if self.signing {
+      self.login.tick();
+    } else if self.play.lobby().is_some() {
+      match &mut self.creation {
+        Some(creation) => creation.tick(),
+        None => self.lobby.tick(),
+      }
     }
     shown
+  }
+
+  /// Does what the player chose. A screen that shows again takes the pointer where it stands.
+  fn chose(&mut self, chosen: Option<Choice>) {
+    match chosen {
+      Some(Choice::Ask(asked)) => return self.play.ask(asked),
+      Some(Choice::Create) => self.creation = Some(Creation::default()),
+      Some(Choice::Lobby) => self.creation = None,
+      None => return,
+    }
+    self.point(self.pointer);
   }
 
   fn sent(&mut self, sent: Option<Sent>) {

@@ -35,9 +35,12 @@ life, a pong too, and ends the link of a connection that sends nothing for 5 sec
 stays on the server; and
 `crates/arena-client`, the client, which shows the lobby of that server after its sign-in screen: the rooms, each
 with its name, its mode, its count of players and its map, the buttons Quick Join and "Create a new room", the players of the
-lobby and its chat, whose field sends a line with Enter, a line that shows when the server sends it back. A click on a
-button or on the row of a room asks the server, and "Create a new room" asks for a room of the default settings with
-the name `Come and join my room !`. The client plays a fighter in the room where the server puts the
+lobby and its chat, whose field sends a line with Enter, a line that shows when the server sends it back. A click on Quick
+Join or on the row of a room asks the server. "Create a new room" opens the screen that creates a room and asks the
+server nothing: there the player gives the name of his room, of at most 50 characters, its limit of players, its limit
+of kills and its packs, sees the row of his room before the first room of the server, and START, or Enter, asks the
+server for the room, while Cancel, or Escape, shows the lobby again. A refusal of the server shows on that screen until
+he changes a setting. The client plays a fighter in the room where the server puts the
 player, under the name with which he signs in, with the keys and the mouse, until Escape takes him back to the
 lobby. It draws the world of the server as characters, with the name of each fighter over its
 figure, the bar of the life of the player over his own fighter, a red veil over the whole view that fades in a quarter
@@ -293,18 +296,18 @@ fix what your change broke, and report what was broken before.
   12 letters from A to Z or digits, and sends it with Enter or the button LOGIN !. The client then plays on the server
   at `ws://127.0.0.1:7800`, or at the URL that `--server <url>` gives, under that name, or under that name with `_1`,
   `_2` and so on when a player of the server holds it, which the screen shows first, and shows the lobby. There, one
-  player creates a room with "Create a new room", and the others enter it with a click on its row, or with Quick
+  player creates a room with "Create a new room", then START, and the others enter it with a click on its row, or with Quick
   Join, which enters a room with a free place, else a new one. Escape in a room takes a player back to the lobby.
   `--name <name>` signs in at once under that name and quick joins a room, as the gate `the window` does. A client on
   another machine needs a server that listens on its network, as `--listen 0.0.0.0:7800`. The title of each window
-  says whether the client signs in, connects, stands in the lobby or plays. A
+  says whether the client signs in, connects, stands in the lobby, creates a room or plays. A
   client that the server refuses, that finds no server, or that loses it, shows the sign-in screen again with the
   reason, and the player sends his name again. A player in a browser runs `sh script/web.sh serve` beside the server
   and opens `http://127.0.0.1:8000` in a tab for each player, beside the native clients or in their place: the page
   plays on the server at `ws://<the host of the page>:7800`, or at the URL that its parameter `server` gives, as
   `http://127.0.0.1:8000/?server=ws://10.0.0.2:7800`, and shows the same sign-in screen and lobby. Its parameter
   `name` signs in at once and quick joins a room, as `?name=Hello`. The text at the top of the page says whether it
-  signs in, connects, stands in the lobby or plays.
+  signs in, connects, stands in the lobby, creates a room or plays.
 - `sh script/web.sh [serve | test]`: build the web client into `target/web`, with its page from
   `crates/arena-client/web/`, in a slot of `script/build-slot.sh`. With `serve`, the script then serves it on
   `http://127.0.0.1:8000`, or on the port that `PORT` gives, and opens no browser: the line above says how a person

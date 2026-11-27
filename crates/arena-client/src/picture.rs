@@ -17,8 +17,14 @@ pub enum Mark {
   Round { rect: [f64; 4], radius: f64, colour: [u8; 3] },
   /// A rectangle filled with `colour`.
   Fill { rect: [f64; 4], colour: [u8; 3] },
-  /// A rectangle filled with a gradient from `top` to `bottom`.
-  Gradient { rect: [f64; 4], top: [u8; 3], bottom: [u8; 3] },
+  /// A rectangle with round corners of `radius` filled with a gradient from `top` to `bottom`.
+  Gradient { rect: [f64; 4], radius: f64, top: [u8; 3], bottom: [u8; 3] },
+  /// The shadow that a canvas draws under a rectangle with a blur of `blur` pixels, in `colour`:
+  /// the rectangle blurred by a Gaussian of `blur / 2` pixels at each scale, as a canvas draws a
+  /// shadow in the pixels of its screen.
+  Glow { rect: [f64; 4], blur: f64, colour: [u8; 3] },
+  /// The polygon whose corners are `points`, in their order, filled with `colour`.
+  Polygon { points: Vec<[f64; 2]>, colour: [u8; 3] },
   /// The line of `width` units in `colour` whose middle runs round a rectangle.
   Frame { rect: [f64; 4], width: f64, colour: [u8; 3] },
   /// A line of text.
@@ -125,7 +131,11 @@ impl Picture {
       match mark {
         Mark::Round { rect, radius, colour } => self.round(*rect, *radius, *colour),
         Mark::Fill { rect, colour } => self.fill(*rect, *colour),
-        Mark::Gradient { rect, top, bottom } => self.gradient(*rect, *top, *bottom),
+        Mark::Gradient { rect, radius, top, bottom } => {
+          self.gradient(*rect, *radius, *top, *bottom);
+        }
+        Mark::Glow { rect, blur: spread, colour } => self.glow(*rect, *spread, *colour),
+        Mark::Polygon { points, colour } => self.polygon(points, *colour),
         Mark::Frame { rect, width, colour } => self.frame(*rect, *width, *colour),
         Mark::Text(line) => self.line(line, writing),
         Mark::Stroke { segments, width, colour } => self.stroke(segments, *width, *colour),
@@ -184,15 +194,50 @@ impl Picture {
     self.cover(rect, &Area::Round { rect, radius }, |_| colour);
   }
 
-  /// Fills the rectangle `rect` with a gradient from `top` at its top edge to `bottom` at its
-  /// bottom edge.
-  pub fn gradient(&mut self, rect: [f64; 4], top: [u8; 3], bottom: [u8; 3]) {
+  /// Fills the rectangle `rect` with round corners of `radius`, as [`Picture::round`] does, with a
+  /// gradient from `top` at its top edge to `bottom` at its bottom edge.
+  pub fn gradient(&mut self, rect: [f64; 4], radius: f64, top: [u8; 3], bottom: [u8; 3]) {
     let colour = |v: f64| {
       let part = ((v - rect[1]) / rect[3]).clamp(0.0, 1.0);
       [0, 1, 2]
         .map(|at| channel(f64::from(top[at]) + (f64::from(bottom[at]) - f64::from(top[at])) * part))
     };
-    self.cover(rect, &Area::Whole, colour);
+    let radius = radius.min(rect[2] / 2.0).min(rect[3] / 2.0);
+    self.cover(rect, &Area::Round { rect, radius }, colour);
+  }
+
+  /// Draws the shadow of the rectangle `rect` with a blur of `spread` pixels in `colour`, as a
+  /// canvas draws it: the cover of the rectangle along each axis, blurred by a Gaussian of
+  /// `spread / 2` pixels, which reaches 3 sigma.
+  pub fn glow(&mut self, rect: [f64; 4], spread: f64, colour: [u8; 3]) {
+    let sigma = spread / 2.0;
+    let reach = f64::from(steps(3.0 * sigma));
+    let [low, high] =
+      [self.pixel([rect[0], rect[1]]), self.pixel([rect[0] + rect[2], rect[1] + rect[3]])];
+    let left = [0, 1].map(|axis| low[axis].floor() - reach);
+    let size = [0, 1].map(|axis| index(high[axis].ceil() + reach - left[axis]));
+    let [across, down] = [0, 1].map(|axis| {
+      let pixel = |step: u32| left[axis] + f64::from(step);
+      let cover: Vec<f64> = (0..size[axis])
+        .map(|step| {
+          (high[axis].min(pixel(step) + 1.0) - low[axis].max(pixel(step))).clamp(0.0, 1.0)
+        })
+        .collect();
+      blur(&cover, [cover.len(), 1], sigma, [1, 0])
+    });
+    let covers: Vec<f64> =
+      down.iter().flat_map(|row| across.iter().map(move |column| row * column)).collect();
+    let written = Written { size, mask: Vec::new(), origin: [0.0; 2], width: 0.0, ascent: 0.0 };
+    self.covered(&written, &covers, left, colour);
+  }
+
+  /// Fills the polygon whose corners are `points` with `colour`. A point lies in it when a ray
+  /// from it crosses its edges an odd count of times.
+  pub fn polygon(&mut self, points: &[[f64; 2]], colour: [u8; 3]) {
+    let low = [0, 1].map(|axis| points.iter().map(|at| at[axis]).fold(f64::INFINITY, f64::min));
+    let high = [0, 1].map(|axis| points.iter().map(|at| at[axis]).fold(-f64::INFINITY, f64::max));
+    let rect = [low[0], low[1], high[0] - low[0], high[1] - low[1]];
+    self.cover(rect, &Area::Polygon { points }, |_| colour);
   }
 
   /// Draws the line of `width` units in `colour` whose middle runs round the rectangle `rect`.
@@ -353,6 +398,8 @@ enum Area<'a> {
   Frame { inner: [f64; 4] },
   /// The points at most `half` units from one of `segments`.
   Stroke { segments: &'a [[[f64; 2]; 2]], half: f64 },
+  /// The points in the polygon whose corners are `points`.
+  Polygon { points: &'a [[f64; 2]] },
 }
 
 impl Area<'_> {
@@ -362,7 +409,7 @@ impl Area<'_> {
       Area::Whole => true,
       Area::Round { rect, radius } => past(at, rect, axis, radius) <= 0.0,
       Area::Frame { inner } => !within(inner, axis, at),
-      Area::Stroke { .. } => false,
+      Area::Stroke { .. } | Area::Polygon { .. } => false,
     }
   }
 
@@ -389,6 +436,7 @@ impl Area<'_> {
         let [across, down] = [0, 1].map(|axis| past(at[axis], rect, axis, radius));
         ((radius - across) / radius).sqrt() + ((radius - down) / radius).sqrt() >= 1.0
       }),
+      Area::Polygon { points } => measured(&|at| inside(points, at)),
       Area::Stroke { segments, half } => {
         let near =
           |at| segments.iter().map(|&segment| distance(at, segment)).fold(f64::INFINITY, f64::min);
@@ -456,6 +504,46 @@ fn blur(covers: &[f64], size: [usize; 2], sigma: f64, along: [i16; 2]) -> Vec<f6
 #[expect(clippy::cast_possible_truncation, reason = "a blur reaches a few pixels")]
 fn steps(value: f64) -> i16 {
   value.ceil() as i16
+}
+
+/// Says whether the point `at` lies in the polygon whose corners are `points`: a ray from it to
+/// the right crosses its edges an odd count of times.
+fn inside(points: &[[f64; 2]], at: [f64; 2]) -> bool {
+  let edges = points.iter().zip(points.iter().cycle().skip(1));
+  let crossed = |&(from, to): &(&[f64; 2], &[f64; 2])| {
+    (from[1] > at[1]) != (to[1] > at[1])
+      && at[0] < from[0] + (at[1] - from[1]) / (to[1] - from[1]) * (to[0] - from[0])
+  };
+  edges.filter(crossed).count() % 2 == 1
+}
+
+/// The segments of the edge of the rectangle `rect` with round corners of `radius`, the path that
+/// [`Picture::round`] fills, with each corner as 8 segments of its curve: a [`Mark::Stroke`] along
+/// them draws the edge as a canvas strokes that path.
+pub(crate) fn outline(rect: [f64; 4], radius: f64) -> Vec<[[f64; 2]; 2]> {
+  let [left, top] = [rect[0], rect[1]];
+  let [right, bottom] = [left + rect[2], top + rect[3]];
+  let round = radius.min(rect[2] / 2.0).min(rect[3] / 2.0);
+  let corners = [
+    [[right - round, top], [right, top], [right, top + round]],
+    [[right, bottom - round], [right, bottom], [right - round, bottom]],
+    [[left + round, bottom], [left, bottom], [left, bottom - round]],
+    [[left, top + round], [left, top], [left + round, top]],
+  ];
+  let mut points = Vec::new();
+  for [from, control, to] in corners {
+    for step in 0..=8 {
+      let part = f64::from(step) / 8.0;
+      let at = |axis: usize| {
+        let remaining = 1.0 - part;
+        remaining * remaining * from[axis]
+          + 2.0 * remaining * part * control[axis]
+          + part * part * to[axis]
+      };
+      points.push([at(0), at(1)]);
+    }
+  }
+  points.iter().zip(points.iter().cycle().skip(1)).map(|(&from, &to)| [from, to]).collect()
 }
 
 /// The part of the rectangles `one` and `other` that lies in both.
@@ -538,7 +626,7 @@ fn channel(value: f64) -> u8 {
 
 #[cfg(test)]
 mod tests {
-  use super::{Anchor, Line, Mark, Picture};
+  use super::{Anchor, Line, Mark, Picture, outline};
   use crate::font::{Family, Font, Writing, Written};
 
   const WHITE: [u8; 3] = [255; 3];
@@ -575,7 +663,7 @@ mod tests {
     let marks = [
       Mark::Round { rect: [0.0, 0.0, 4.0, 4.0], radius: 1.0, colour: [0, 255, 0] },
       Mark::Fill { rect: [5.0, 0.0, 1.0, 1.0], colour: [255, 0, 0] },
-      Mark::Gradient { rect: [6.0, 0.0, 1.0, 1.0], top: [0; 3], bottom: WHITE },
+      Mark::Gradient { rect: [6.0, 0.0, 1.0, 1.0], radius: 0.0, top: [0; 3], bottom: WHITE },
       Mark::Frame { rect: [8.0, 1.0, 1.0, 1.0], width: 1.0, colour: [0, 0, 255] },
       line("ab", [1.0, 6.0], 12.0, Anchor::Top),
       line("abcd", [5.0, 8.0], 2.0, Anchor::Centre),
@@ -630,7 +718,7 @@ mod tests {
   #[test]
   fn a_gradient_runs_from_its_top_colour_to_its_bottom_colour() {
     let mut picture = Picture::new([1, 4], 1.0, [0.0, 0.0]);
-    picture.gradient([0.0, 0.0, 1.0, 4.0], [0; 3], WHITE);
+    picture.gradient([0.0, 0.0, 1.0, 4.0], 0.0, [0; 3], WHITE);
     let shades: Vec<u8> = picture.bytes().iter().map(|pixel| pixel[0]).collect();
     assert_eq!(shades, [32, 96, 159, 223]);
   }
@@ -647,6 +735,46 @@ mod tests {
     let mut picture = Picture::new([9, 9], 1.0, [0.0, 0.0]);
     picture.shadow(&written, [4.0, 4.0], 1.0, WHITE, 0.5);
     assert_eq!(picture.bytes()[40], [20; 4]);
+  }
+
+  /// A Gaussian of sigma 2 that reaches 6 pixels holds the weights exp(-k^2 / 8) for k from -6 to
+  /// 6, 5.008 in all, and a column of the middle of a rectangle of 4 pixels takes 4 of them,
+  /// 3.3715, so a pixel of its middle takes 0.6732 on each axis: 0.4532, 116 in a byte.
+  #[test]
+  fn a_glow_blurs_its_rectangle_by_a_gaussian_of_half_its_blur_in_pixels_and_reaches_3_sigma() {
+    let glow = || Mark::Glow { rect: [4.0, 4.0, 2.0, 2.0], blur: 4.0, colour: [0, 255, 0] };
+    let mut picture = Picture::new([20, 20], 2.0, [0.0, 0.0]);
+    picture.marks(&[glow()], &Bars);
+    let at = |picture: &Picture, x: usize, y: usize| picture.bytes()[y * 20 + x];
+    assert_eq!([at(&picture, 9, 9), at(&picture, 10, 10)], [[0, 116, 0, 116]; 2]);
+    assert_eq!([at(&picture, 1, 9), at(&picture, 9, 18)], [[0; 4]; 2]);
+    let mut faded = Picture::new([20, 20], 2.0, [0.0, 0.0]);
+    faded.marks(&[Mark::Faded { opacity: 0.5, marks: vec![glow()] }], &Bars);
+    assert_eq!(at(&faded, 9, 9), [0, 58, 0, 58]);
+  }
+
+  #[test]
+  fn a_polygon_fills_the_points_inside_its_edges() {
+    let mut picture = Picture::new([8, 5], 1.0, [0.0, 0.0]);
+    let points = vec![[1.0, 1.0], [7.0, 1.0], [4.0, 4.0]];
+    picture.marks(&[Mark::Polygon { points, colour: WHITE }], &Bars);
+    let at = |x: usize, y: usize| picture.bytes()[y * 8 + x][3];
+    assert_eq!([at(4, 1), at(4, 2), at(0, 0), at(4, 4), at(1, 2)], [255, 255, 0, 0, 0]);
+    assert!((1..255).contains(&at(1, 1)));
+  }
+
+  #[test]
+  fn a_round_gradient_and_the_stroke_of_its_outline_leave_its_corners_out() {
+    let mut picture = Picture::new([8, 8], 1.0, [0.0, 0.0]);
+    picture.gradient([0.0, 0.0, 8.0, 8.0], 4.0, WHITE, WHITE);
+    let at = |picture: &Picture, x: usize, y: usize| picture.bytes()[y * 8 + x][3];
+    assert_eq!([at(&picture, 0, 0), at(&picture, 7, 7), at(&picture, 4, 4)], [0, 0, 255]);
+    let mut edge = Picture::new([8, 8], 1.0, [0.0, 0.0]);
+    let segments = outline([0.5, 0.5, 7.0, 7.0], 3.0);
+    edge.marks(&[Mark::Stroke { segments, width: 1.0, colour: WHITE }], &Bars);
+    let shown =
+      [(4, 0), (0, 4), (7, 4), (4, 7), (4, 4), (0, 0), (7, 7)].map(|(x, y)| at(&edge, x, y));
+    assert_eq!(shown, [255, 255, 255, 255, 0, 0, 0]);
   }
 
   #[test]

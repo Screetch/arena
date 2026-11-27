@@ -6,13 +6,13 @@
 use std::collections::VecDeque;
 use std::mem;
 
-use arena_protocol::{Declined, LINE_MOST, Lobby as Listed, Mode, RoomId, Said};
+use arena_protocol::{Declined, LINE_MOST, Lobby as Listed, Mode, RoomId, Said, Settings};
 use winit::keyboard::{Key, NamedKey};
 
 use crate::font::Family;
-use crate::login::look;
+use crate::login::{GREY, look};
 use crate::picture::{Anchor, Line, Mark};
-use crate::stage::{Part, STAGE, sentence};
+use crate::stage::{Choice, Part, STAGE, sentence};
 
 /// The lines that the chat keeps.
 pub const CHAT_KEEP: usize = 100;
@@ -28,6 +28,8 @@ const HINT: [f64; 2] = [26.0, 32.4];
 const ARROW: [f64; 3] = [313.0, 343.0, 28.0];
 const QUICK: [f64; 4] = [350.55, 17.07, 156.8, 21.87];
 const CREATE: [f64; 4] = [523.55, 17.07, 156.8, 21.87];
+/// The button at the left end of the bar and the one at its right end.
+pub(crate) const BUTTONS: [[f64; 4]; 2] = [QUICK, CREATE];
 const HEADS: [(&str, [f64; 2], f64); 4] = [
   ("Room name:", [28.25, 79.2], 16.0),
   ("Type:", [408.65, 75.5], 13.5),
@@ -39,7 +41,7 @@ const LIST: [f64; 3] = [24.0, 85.0, 647.95];
 /// The left edge of the name, of the mode, of the count of the players and of the map of a row,
 /// from its own.
 const COLUMNS: [f64; 4] = [8.0, 412.95, 466.95, 546.95];
-const ROW_STEP: f64 = 25.0;
+pub(crate) const ROW_STEP: f64 = 25.0;
 const ROW_H: f64 = 23.0;
 const ROW_RADIUS: f64 = 3.0;
 /// The rows that fit in the panel of the rooms: the height of the panel under the top of the
@@ -62,7 +64,7 @@ const BAR_BACK: [u8; 3] = [0x22, 0x22, 0x22];
 const PANEL: [u8; 3] = [0x33, 0x33, 0x33];
 const HEAD: [u8; 3] = [0xcc, 0xcc, 0xcc];
 const GLOW: [u8; 3] = [0x00, 0xff, 0x00];
-const ROW: [u8; 3] = [0x76, 0x34, 0x34];
+pub(crate) const ROW: [u8; 3] = [0x76, 0x34, 0x34];
 const ROW_OVER: [u8; 3] = [0x80, 0x55, 0x55];
 const SPLIT_INK: [u8; 3] = [0x66, 0x66, 0x66];
 const LIST_BACK: [u8; 3] = [0x1b, 0x1b, 0x1b];
@@ -106,13 +108,13 @@ enum Target {
   Field,
 }
 
-/// What the player asks in the lobby.
+/// What the player asks the server from the lobby.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Asked {
   /// He enters a room that the server chooses.
   Quick,
-  /// He creates a room.
-  Create,
+  /// He creates a room with the settings.
+  Create(Settings),
   /// He enters the room of the id.
   Join(RoomId),
   /// He says the line in the chat.
@@ -134,6 +136,11 @@ impl Hall {
   /// Takes the rooms and the players of the lobby that the server sent.
   pub fn list(&mut self, listed: Listed) {
     self.listed = listed;
+  }
+
+  /// The rooms of the server, in the order in which it created them.
+  pub(crate) fn rooms(&self) -> &[arena_protocol::Room] {
+    &self.listed.rooms
   }
 
   /// Takes the lines of the chat that the server sent. On an `arrival` in the lobby, the server
@@ -218,15 +225,16 @@ impl Lobby {
   }
 
   /// Lets go the button of the pointer at `at`: a press and a release on the same button or row
-  /// ask what it does.
-  pub fn release(&mut self, hall: &Hall, at: [f64; 2]) -> Option<Asked> {
+  /// choose what it does. "Create a new room" opens the screen that creates a room, and asks the
+  /// server nothing.
+  pub fn release(&mut self, hall: &Hall, at: [f64; 2]) -> Option<Choice> {
     let target = target(hall, at);
     let hit = self.pressed.take().filter(|&pressed| Some(pressed) == target);
     self.hover = target;
     match hit? {
-      Target::Quick => Some(Asked::Quick),
-      Target::Create => Some(Asked::Create),
-      Target::Room(room) => Some(Asked::Join(room)),
+      Target::Quick => Some(Choice::Ask(Asked::Quick)),
+      Target::Create => Some(Choice::Create),
+      Target::Room(room) => Some(Choice::Ask(Asked::Join(room))),
       Target::Field => None,
     }
   }
@@ -261,7 +269,7 @@ impl Lobby {
 
   /// The buttons Quick Join, with its green edge, and "Create a new room", each in its look.
   fn buttons(&self) -> [Part; 2] {
-    let look = |target| look(self.hover == Some(target), self.pressed == Some(target));
+    let look = |target| look(GREY, self.hover == Some(target), self.pressed == Some(target));
     let [x, y, w, h] = QUICK;
     let (edge, line) = ([x - 0.375, y - 0.375, w + 0.75, h + 0.75], 0.75);
     let [top, bottom] = look(Target::Quick);
@@ -270,43 +278,22 @@ impl Lobby {
         opacity: 0.45,
         marks: vec![Mark::Frame { rect: edge, width: line, colour: GLOW }],
       },
-      Mark::Gradient { rect: QUICK, top, bottom },
+      Mark::Gradient { rect: QUICK, radius: 0.0, top, bottom },
       label("Quick Join", QUICK, 15.0),
     ];
-    let [top, bottom] = look(Target::Create);
-    let create = vec![
-      Mark::Faded { opacity: 0.4, marks: vec![Mark::Gradient { rect: CREATE, top, bottom }] },
-      label("Create a new room", CREATE, 16.0),
-    ];
     let reach = [x - line, y - line, w + 2.0 * line, h + 2.0 * line];
-    [Part { rect: reach, marks: quick }, Part { rect: CREATE, marks: create }]
+    [Part { rect: reach, marks: quick }, dim("Create a new room", look(Target::Create))]
   }
 
-  /// The rows of the rooms that fit in their panel, each with its name clipped before the column
-  /// of the mode, the short name of its mode, its count of players over its limit, and the name
-  /// of its map clipped before the end of the row.
+  /// The rows of the rooms that fit in their panel, each in the colour of a row under the pointer
+  /// while it is.
   fn rows(&self, hall: &Hall) -> Vec<Part> {
-    let [x, top, w] = LIST;
     let rooms = hall.listed.rooms.iter().take(ROWS).zip(0_u32..);
-    let row = |(room, row): (&arena_protocol::Room, u32)| {
-      let y = top + f64::from(row) * ROW_STEP;
+    let shown = |(room, at): (&arena_protocol::Room, u32)| {
       let colour = if self.hover == Some(Target::Room(room.id)) { ROW_OVER } else { ROW };
-      let name =
-        text(&room.settings.name, [x + COLUMNS[0], y + 14.9], 12.0, WHITE, Anchor::Baseline);
-      let count = format!("{}/{}", room.players, room.settings.limit);
-      let map = room.settings.map.map().map_or("", |(map, _)| map);
-      let map = text(map, [x + COLUMNS[3], y + 13.4], 12.0, WHITE, Anchor::Baseline);
-      let rect = [x, y, w, ROW_H];
-      let marks = vec![
-        Mark::Round { rect, radius: ROW_RADIUS, colour },
-        Mark::Clipped { rect: [x, y, COLUMNS[1] - 6.0, ROW_H], marks: vec![name] },
-        text(short(room.settings.mode), [x + COLUMNS[1], y + 13.4], 12.0, WHITE, Anchor::Baseline),
-        text(&count, [x + COLUMNS[2], y + 13.4], 12.0, WHITE, Anchor::Baseline),
-        Mark::Clipped { rect: [x, y, w - 6.0, ROW_H], marks: vec![map] },
-      ];
-      Part { rect, marks }
+      row(LIST[1] + f64::from(at) * ROW_STEP, &room.settings, room.players, colour)
     };
-    rooms.map(row).collect()
+    rooms.map(shown).collect()
   }
 
   /// The text of the field of the chat, pushed left as far as it passes the field, and its caret
@@ -339,20 +326,7 @@ impl Lobby {
 /// the field, under each other part. No mark of it touches a part that it draws under, so it draws
 /// first with no change of a pixel.
 fn ground() -> Part {
-  let [left, right, y] = ARROW;
-  let arrow = vec![
-    [[left, y], [right, y]],
-    [[right - 7.0, y - 5.5], [right, y]],
-    [[right, y], [right - 7.0, y + 5.5]],
-  ];
-  let panels = PANELS.map(|rect| Mark::Round { rect, radius: RADIUS, colour: PANEL });
-  let mut marks = vec![
-    Mark::Fill { rect: [0.0, 0.0, STAGE[0], STAGE[1]], colour: BLACK },
-    Mark::Round { rect: BAR, radius: RADIUS, colour: BAR_BACK },
-    Mark::Faded { opacity: PANEL_OPACITY, marks: panels.to_vec() },
-    text("No time to choose ? Click QUICK JOIN !", HINT, 15.5, WHITE, Anchor::Baseline),
-    Mark::Stroke { segments: arrow, width: 2.0, colour: WHITE },
-  ];
+  let mut marks = backdrop("No time to choose ? Click QUICK JOIN !");
   marks.extend(HEADS.map(|(head, at, size)| text(head, at, size, HEAD, Anchor::Baseline)));
   marks.push(Mark::Stroke { segments: vec![SPLIT], width: 1.0, colour: SPLIT_INK });
   marks.push(text("Players in lobby:", IN_LOBBY, 12.0, HEAD, Anchor::Baseline));
@@ -366,6 +340,57 @@ fn ground() -> Part {
     });
   }
   Part { rect: [0.0, 0.0, STAGE[0], STAGE[1]], marks }
+}
+
+/// The marks under each screen of the stage: its black back, its bar with `hint` and the arrow
+/// after it, and its two panels.
+pub(crate) fn backdrop(hint: &str) -> Vec<Mark> {
+  let [left, right, y] = ARROW;
+  let arrow = vec![
+    [[left, y], [right, y]],
+    [[right - 7.0, y - 5.5], [right, y]],
+    [[right, y], [right - 7.0, y + 5.5]],
+  ];
+  let panels = PANELS.map(|rect| Mark::Round { rect, radius: RADIUS, colour: PANEL });
+  vec![
+    Mark::Fill { rect: [0.0, 0.0, STAGE[0], STAGE[1]], colour: BLACK },
+    Mark::Round { rect: BAR, radius: RADIUS, colour: BAR_BACK },
+    Mark::Faded { opacity: PANEL_OPACITY, marks: panels.to_vec() },
+    text(hint, HINT, 15.5, WHITE, Anchor::Baseline),
+    Mark::Stroke { segments: arrow, width: 2.0, colour: WHITE },
+  ]
+}
+
+/// The grey button at 40 percent at the right end of the bar, with `words`, and its gradient from
+/// the top to the bottom colour of its look.
+pub(crate) fn dim(words: &str, [top, bottom]: [[u8; 3]; 2]) -> Part {
+  let gradient = Mark::Gradient { rect: CREATE, radius: 0.0, top, bottom };
+  let marks = vec![Mark::Faded { opacity: 0.4, marks: vec![gradient] }, label(words, CREATE, 16.0)];
+  Part { rect: CREATE, marks }
+}
+
+/// The row of a room of `settings` with `players` players in `colour` at the height `top`, as the
+/// lists of the rooms show it: its name clipped before the column of the mode, the short name of
+/// its mode, its count of players over its limit, and the name of its map clipped before the end
+/// of the row.
+pub(crate) fn row(top: f64, settings: &Settings, players: u8, colour: [u8; 3]) -> Part {
+  let [x, w] = [LIST[0], LIST[2]];
+  let at = |column: usize, down: f64| [x + COLUMNS[column], top + down];
+  let name = text(&settings.name, at(0, 14.9), 12.0, WHITE, Anchor::Baseline);
+  let count = format!("{players}/{}", settings.limit);
+  let map = settings.map.map().map_or("", |(map, _)| map);
+  let rect = [x, top, w, ROW_H];
+  let marks = vec![
+    Mark::Round { rect, radius: ROW_RADIUS, colour },
+    Mark::Clipped { rect: [x, top, COLUMNS[1] - 6.0, ROW_H], marks: vec![name] },
+    text(short(settings.mode), at(1, 13.4), 12.0, WHITE, Anchor::Baseline),
+    text(&count, at(2, 13.4), 12.0, WHITE, Anchor::Baseline),
+    Mark::Clipped {
+      rect: [x, top, w - 6.0, ROW_H],
+      marks: vec![text(map, at(3, 13.4), 12.0, WHITE, Anchor::Baseline)],
+    },
+  ];
+  Part { rect, marks }
 }
 
 /// The last lines of the chat that fit in it, each line of the chat wrapped to its width, each a
@@ -459,18 +484,18 @@ fn wrapped(said: &str, fits: impl Fn(&str) -> bool) -> Vec<String> {
 }
 
 /// The short name of a mode in a row of a room.
-fn short(mode: Mode) -> &'static str {
+pub(crate) fn short(mode: Mode) -> &'static str {
   match mode {
     Mode::DeathMatch => "DM",
   }
 }
 
 /// The label of a button, at its middle.
-fn label(label: &str, [x, y, w, h]: [f64; 4], size: f64) -> Mark {
+pub(crate) fn label(label: &str, [x, y, w, h]: [f64; 4], size: f64) -> Mark {
   text(label, [x + w / 2.0, y + h / 2.0 + 0.5], size, WHITE, Anchor::Centre)
 }
 
-fn text(text: &str, at: [f64; 2], size: f64, colour: [u8; 3], anchor: Anchor) -> Mark {
+pub(crate) fn text(text: &str, at: [f64; 2], size: f64, colour: [u8; 3], anchor: Anchor) -> Mark {
   Mark::Text(Line { text: text.to_owned(), at, family: Family::Arial, size, colour, anchor })
 }
 

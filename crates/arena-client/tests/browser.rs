@@ -1,9 +1,9 @@
 //! What differs in a browser, run in a headless browser by `sh script/web.sh test`: the glyphs
-//! that the 2D text of a canvas draws, the drawing of the client and of its lobby on the WebGL2 of
-//! the page, with the texts of the browser on their baselines, and the WebSocket of the page, which
-//! joins the server of arena that listens at the port of the protocol on the host of the page, and
-//! answers its pings. The other tests of the client build only for a system, so these stand apart
-//! from their modules.
+//! that the 2D text of a canvas draws, the drawing of the client, of its lobby and of its screen
+//! that creates a room on the WebGL2 of the page, with the texts of the browser on their
+//! baselines, and the WebSocket of the page, which joins the server of arena that listens at the
+//! port of the protocol on the host of the page, and answers its pings. The other tests of the
+//! client build only for a system, so these stand apart from their modules.
 #![cfg(target_arch = "wasm32")]
 #![expect(
   clippy::expect_used,
@@ -15,6 +15,7 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use arena_client::cells::{BACK, Glyph, RAMP};
+use arena_client::creation::Creation;
 use arena_client::font::{CanvasFont, Family, Font, Glyphs, PAD, Writing};
 use arena_client::lobby::{Hall, Lobby};
 use arena_client::online::{Heard, Socket, Transport};
@@ -151,6 +152,28 @@ async fn the_webgl2_of_the_page_draws_the_lobby_with_its_texts_on_their_baseline
     rows.flat_map(|y| (42..150).map(move |x| (x, y))).filter(|&(x, y)| at(x, y)[0] > 128).count()
   };
   assert!(ink(30..44) > 50 && ink(46..52) == 0, "{} {}", ink(30..44), ink(46..52));
+}
+
+/// The screen that creates a room draws its texts with the glyphs of the browser, each on its
+/// baseline, over its bar, and the green glow of START about the button.
+#[wasm_bindgen_test]
+async fn the_webgl2_of_the_page_draws_the_screen_that_creates_a_room_with_its_texts_and_glow() {
+  let (device, queue) = webgl().await;
+  let font = CanvasFont::new().expect("the page gives a canvas with a 2D context");
+  let mut screen = Screen::new(Painter::new(device.clone(), queue.clone(), FORMAT, font), FIRST);
+  let (creation, hall) = (Creation::default(), Hall::default());
+  let pixels = painted(&device, &queue, [700, 500], |target| {
+    screen.creation(&creation, &hall, [700, 500], target);
+  })
+  .await;
+  let at = |x: usize, y: usize| pixels[y * 700 + x];
+  assert_eq!(at(340, 23), [0x22, 0x22, 0x22, 255]);
+  let ink = |rows: Range<usize>| {
+    rows.flat_map(|y| (42..150).map(move |x| (x, y))).filter(|&(x, y)| at(x, y)[0] > 128).count()
+  };
+  assert!(ink(30..44) > 50 && ink(46..52) == 0, "{} {}", ink(30..44), ink(46..52));
+  let glow = at(348, 39);
+  assert!(glow[1] > glow[0] + 20, "{glow:?}");
 }
 
 #[wasm_bindgen_test]

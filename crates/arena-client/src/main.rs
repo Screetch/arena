@@ -2,15 +2,17 @@
 //! the time of the window, and says the state of the connection in its title.
 //!
 //! The client opens on its sign-in screen, connects once the player sends a name, and shows the
-//! lobby of the server, from which the player enters a room. On a system,
+//! lobby of the server, from which the player enters a room or opens the screen that creates one.
+//! On a system,
 //! `arena-client [--server <url>] [--name <name>] [--frames <n>]` plays on the server at the URL,
 //! by default `ws://127.0.0.1:7800`, signs in at once under the name when it is given and enters a
 //! room at once, and ends after n frames played in a room, as the gate does under a virtual
 //! display. In a browser, the window is a canvas that the page sizes, wgpu draws with WebGPU, else
 //! with WebGL2, the client plays on the server that the page names, signs in at once under the
 //! parameter `name` of the page when it is given and enters a room at once, and the text of the
-//! page says the state of the connection. The pointer of the system shows over the sign-in screen
-//! and the lobby, as a text cursor over a field and a hand over a button or a row.
+//! page says the state of the connection. The pointer of the system shows over the sign-in screen,
+//! the lobby and the screen that creates a room, as a text cursor over a field and a hand over a
+//! button, a row or a list that opens.
 //!
 //! When the window loses the focus or stops to show, the play lets go each key and the button of
 //! the player. A window that does not show draws no frame, so the client wakes each second to play
@@ -426,11 +428,12 @@ impl Open {
     match self.stage.showing() {
       Showing::Login(login) => self.screen.login(login, size, &target),
       Showing::Lobby(lobby, hall) => self.screen.lobby(lobby, hall, size, &target),
+      Showing::Creation(creation, hall) => self.screen.creation(creation, hall, size, &target),
       Showing::Play => self.screen.draw(self.stage.play().view(), &shown, &target),
     }
     self.window.pre_present_notify();
     self.queue.present(frame);
-    let title = self.stage.play().title();
+    let title = self.stage.title();
     if title != self.title {
       say(&self.window, &title);
       self.title = title;
@@ -438,7 +441,7 @@ impl Open {
   }
 }
 
-/// Says the state of the connection in the title of the window.
+/// Says the state of the connection, or the creation of a room, in the title of the window.
 #[cfg(not(target_arch = "wasm32"))]
 fn say(window: &Window, state: &str) {
   window.set_title(state);
