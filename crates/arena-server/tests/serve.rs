@@ -295,7 +295,7 @@ async fn a_player_creates_a_room_with_each_setting_and_the_lobby_lists_it_with_i
     let name = format!("{}{count}", "R".repeat(49));
     let (kills, packs) = (KILLS[count % KILLS.len()], count % 2 == 0);
     let settings = Settings { name, mode: Mode::DeathMatch, limit, kills, packs, map: MapId(0) };
-    let typed = Settings { name: format!(" \t{}  ", settings.name), ..settings.clone() };
+    let typed = Settings { name: format!("  {}  ", settings.name), ..settings.clone() };
     let made = Room { id: RoomId(id), settings, creator: "One".to_owned(), players: 1 };
     assert_eq!(entered(&mut one, &Client::Create(typed)).await, made);
     assert_eq!(lobby(&mut two).await, listed(vec![made], &["Two"]));
@@ -319,6 +319,8 @@ async fn a_create_with_a_setting_out_of_its_rules_is_declined_and_the_player_sta
     (given("   "), Declined::EmptyRoomName),
     (given(&"R".repeat(51)), Declined::LongRoomName),
     (given("My\u{7}room"), Declined::RoomNameControl),
+    (given("\tMine"), Declined::RoomNameControl),
+    (given("Mine\n"), Declined::RoomNameControl),
     (Settings { limit: 5, ..given("Mine") }, Declined::Limit),
     (Settings { kills: 30, ..given("Mine") }, Declined::Kills),
     (Settings { map: MapId(1), ..given("Mine") }, Declined::Map),
@@ -328,6 +330,26 @@ async fn a_create_with_a_setting_out_of_its_rules_is_declined_and_the_player_sta
   }
   send(&mut one, &Client::Chat("Still here".to_owned())).await;
   assert_eq!(received(&mut one).await, Server::Chat(vec![said("One", "Still here")]));
+}
+
+/// Two rooms hold the same name, and the lobby lists both, each with its id.
+#[tokio::test]
+async fn two_rooms_with_the_same_name_are_listed_with_their_ids() {
+  let address = started().await;
+  let (mut one, _) = signed(address, "One").await;
+  lobby(&mut one).await;
+  let (mut two, _) = signed(address, "Two").await;
+  lobby(&mut one).await;
+  lobby(&mut two).await;
+  let first = entered(&mut one, &create("Twin")).await;
+  assert_eq!(first, room(1, "Twin", "One", 1));
+  assert_eq!(lobby(&mut two).await, listed(vec![first.clone()], &["Two"]));
+  let second = entered(&mut two, &create("Twin")).await;
+  assert_eq!(second, room(2, "Twin", "Two", 1));
+  let (mut three, _) = signed(address, "Three").await;
+  assert_eq!(lobby(&mut three).await, listed(vec![first, second], &["Three"]));
+  kept(one);
+  kept(two);
 }
 
 /// A room of 4 players declines a join of a fifth, and a quick join skips it for a room of the
