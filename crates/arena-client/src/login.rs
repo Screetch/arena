@@ -174,46 +174,35 @@ impl Login {
     self.blink = (self.blink + 1) % BLINK;
   }
 
-  /// The parts that draw the box, in their order: the ground, which holds the fault, the button,
-  /// the text of the field, and its caret while it blinks on. `width` gives the advance in units of
+  /// The parts that draw the box, in their order: the ground, the button, the fault when the box
+  /// shows one, the frame of the field, which a fault turns red, the text of the field, and its
+  /// caret while it blinks on. `width` gives the advance in units of
   /// a text in a font of a family and a size in units. The box grows down when it shows a fault, by
   /// one line for each line that the message wraps to: a message that is wider than the box wraps
   /// at its spaces, and a word that is wider than a line breaks between its characters.
   pub fn parts(&self, width: impl Fn(&str, Family, f64) -> f64) -> Vec<Part> {
     let lines = self.lines(&width);
-    let faulty = !lines.is_empty();
-    let mut ground =
-      vec![Mark::Round { rect: [0.0, 0.0, SIZE[0], SIZE[1]], radius: RADIUS, colour: BACK }];
-    if faulty {
-      let [x, y, w, _] = FAULT_BOX;
-      ground.push(Mark::Round { rect: [x, y, w, grown(&lines)], radius: RADIUS, colour: BACK });
-    }
-    ground.push(text("Login name :", LABEL, 13.0, WHITE, Anchor::Top));
     let [x, y, w, h] = FIELD;
-    ground.push(Mark::Fill { rect: FIELD, colour: WHITE });
-    let (line, colour) = if faulty { (2.0, FAULT_FRAME) } else { (1.0, BLACK) };
-    let half = line / 2.0;
-    ground.push(Mark::Frame {
-      rect: [x + half, y + half, w - line, h - line],
-      width: line,
-      colour,
-    });
-    let mut at = FAULT_TEXT[1];
-    for line in &lines {
-      ground.push(text(line, [FAULT_TEXT[0], at], 12.0, FAULT_INK, Anchor::Top));
-      at += FAULT_LINE;
-    }
-    let height = if faulty { FAULT_BOX[1] + grown(&lines) } else { SIZE[1] };
+    let ground = vec![
+      Mark::Round { rect: [0.0, 0.0, SIZE[0], SIZE[1]], radius: RADIUS, colour: BACK },
+      text("Login name :", LABEL, 13.0, WHITE, Anchor::Top),
+      Mark::Fill { rect: FIELD, colour: WHITE },
+    ];
     let [bx, by, bw, bh] = BUTTON;
     let button = Some(Target::Button);
     let [top, bottom] = look(self.hover == button, self.pressed == button);
     let label = text("LOGIN !", [bx + bw / 2.0, by + bh / 2.0 + 0.5], 16.0, WHITE, Anchor::Centre);
-    let typed = text(&self.value, [x + 4.0, y + 2.0], 15.0, BLACK, Anchor::Top);
     let mut parts = vec![
-      Part { rect: [0.0, 0.0, SIZE[0], height], marks: ground },
+      Part { rect: [0.0, 0.0, SIZE[0], SIZE[1]], marks: ground },
       Part { rect: BUTTON, marks: vec![Mark::Gradient { rect: BUTTON, top, bottom }, label] },
-      Part { rect: [x + 1.0, y + 1.0, w - 2.0, h - 2.0], marks: vec![typed] },
     ];
+    parts.extend((!lines.is_empty()).then(|| fault(&lines)));
+    let (line, colour) = if lines.is_empty() { (1.0, BLACK) } else { (2.0, FAULT_FRAME) };
+    let half = line / 2.0;
+    let frame = Mark::Frame { rect: [x + half, y + half, w - line, h - line], width: line, colour };
+    let typed = text(&self.value, [x + 4.0, y + 2.0], 15.0, BLACK, Anchor::Top);
+    parts.push(Part { rect: FIELD, marks: vec![frame] });
+    parts.push(Part { rect: [x + 1.0, y + 1.0, w - 2.0, h - 2.0], marks: vec![typed] });
     if self.blink < BLINK / 2 {
       let caret = (x + 4.0 + width(&self.value, Family::Arial, 15.0) + 1.0).min(x + w - 3.0);
       let rect = [caret, y + 3.0, 1.0, h - 6.0];
@@ -285,6 +274,19 @@ fn target(at: [f64; 2]) -> Option<Target> {
   } else {
     None
   }
+}
+
+/// The part that the box grows down by to show `lines`, the lines of a fault, with the lines.
+fn fault(lines: &[String]) -> Part {
+  let [x, y, w, _] = FAULT_BOX;
+  let rect = [x, y, w, grown(lines)];
+  let mut marks = vec![Mark::Round { rect, radius: RADIUS, colour: BACK }];
+  let mut at = FAULT_TEXT[1];
+  for line in lines {
+    marks.push(text(line, [FAULT_TEXT[0], at], 12.0, FAULT_INK, Anchor::Top));
+    at += FAULT_LINE;
+  }
+  Part { rect, marks }
 }
 
 /// The height of the part that the box grows by to hold `lines`.

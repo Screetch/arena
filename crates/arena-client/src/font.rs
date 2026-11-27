@@ -31,7 +31,7 @@ pub trait Glyphs {
 }
 
 /// The family of the font of a text, as a page of the web names it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Family {
   /// Arial, else Helvetica, else the sans-serif font of the system.
   Arial,

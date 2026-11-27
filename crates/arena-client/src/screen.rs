@@ -12,7 +12,7 @@ use crate::hit;
 use crate::lobby::{Hall, Lobby};
 use crate::login::{Login, placed};
 use crate::paint::{Painter, Plan, Tile};
-use crate::picture::{Mark, Picture};
+use crate::picture::{self, Line, Mark, Picture};
 use crate::play::{Hit, Named, Shown};
 use crate::sprites::Drawn;
 use crate::stage::{Part, fit};
@@ -49,6 +49,9 @@ pub struct Screen<G> {
   /// The textures of the names that the last frame showed, by their text and the bits of their
   /// size.
   names: HashMap<(String, u64), Label>,
+  /// The textures of the texts that the last frame of the sign-in screen or of the lobby showed as
+  /// parts of their own.
+  writs: HashMap<Pen, Writ>,
 }
 
 /// A part of the sign-in screen or of the lobby, with its texture and the pixel of its top left
@@ -57,6 +60,13 @@ type Staged = (Part, (Tile, [i32; 2]));
 
 /// The scale of the units of a screen in pixels, and the pixel at which its units start.
 type Placed = (f64, [f64; 2]);
+
+/// The text, the family, the bits of the size in pixels and the colour of a text that a part shows
+/// alone.
+type Pen = (String, Family, u64, [u8; 3]);
+
+/// The texture of a text that a part shows alone, with the text as its font wrote it.
+type Writ = (Tile, Written);
 
 /// The texture of the name of a fighter, with the advance and the origin of its text.
 type Label = (Tile, f64, [f64; 2]);
@@ -78,8 +88,9 @@ impl<G: Glyphs + Writing> Screen<G> {
   pub fn new(painter: Painter<G>, map: Map) -> Self {
     let (glyphs, kept) = (HashMap::new(), HashMap::new());
     let (veil, down, log, said) = (None, None, None, None);
-    let (staged, names) = (None, HashMap::new());
-    Self { painter, map, grid: None, glyphs, kept, frame: 0, veil, down, log, said, staged, names }
+    let (staged, names, writs) = (None, HashMap::new(), HashMap::new());
+    let grid = None;
+    Self { painter, map, grid, glyphs, kept, frame: 0, veil, down, log, said, staged, names, writs }
   }
 
   /// Draws on `target` the part of the map that `view` shows, and over it what the play shows: the
@@ -152,7 +163,8 @@ impl<G: Glyphs + Writing> Screen<G> {
 
   /// Draws `parts` in their order, whose units of `scale` pixels start at the pixel `corner`, on a
   /// black target of `size` pixels. The screen keeps the texture of each part, and draws again only
-  /// a part that changes, and each part for a new place.
+  /// a part that changes, and each part for a new place. A part that is one text alone keeps its
+  /// texture at each place, as [`Screen::writ`] says.
   fn staged(
     &mut self,
     parts: Vec<Part>,
@@ -162,21 +174,45 @@ impl<G: Glyphs + Writing> Screen<G> {
   ) {
     let drawn = self.staged.take().filter(|(drawn, _)| *drawn == placed);
     let mut kept = drawn.map_or_else(Vec::new, |(_, kept)| kept);
-    let staged: Vec<Staged> = parts
-      .into_iter()
-      .map(|part| {
-        if let Some(at) = kept.iter().position(|(drawn, _)| *drawn == part) {
-          kept.swap_remove(at)
-        } else {
-          let tile = self.marked(&part.marks, placed, part.rect);
-          (part, tile)
-        }
-      })
-      .collect();
+    let (mut staged, mut writs, mut tiles): (Vec<Staged>, _, Vec<_>) =
+      (Vec::new(), HashMap::new(), Vec::new());
+    for part in parts {
+      if let [Mark::Text(line)] = part.marks.as_slice() {
+        tiles.push(self.writ(line, placed, &mut writs));
+        continue;
+      }
+      let at = kept.iter().position(|(drawn, _)| *drawn == part);
+      let tile =
+        at.map_or_else(|| self.marked(&part.marks, placed, part.rect), |at| kept.swap_remove(at).1);
+      tiles.push(tile.clone());
+      staged.push((part, tile));
+    }
+    self.writs = writs;
     let tiles: Vec<(&Tile, [i32; 2])> =
-      staged.iter().map(|(_, (tile, corner))| (tile, *corner)).collect();
+      tiles.iter().map(|(tile, corner)| (tile, *corner)).collect();
     self.painter.paint(target, size, [0; 3], &tiles);
     self.staged = Some((placed, staged));
+  }
+
+  /// The texture of `line`, a part of its own of a screen whose units of `scale` pixels start at
+  /// the pixel `corner`, with the pixel of its top left corner. The texture holds the text alone,
+  /// and a text stands at whole pixels, so a text that moves keeps its texture. The screen draws
+  /// again only a text whose text, family, size and colour the last frame did not show, and keeps
+  /// in `shown` the texts of this frame.
+  fn writ(
+    &mut self,
+    line: &Line,
+    (scale, corner): Placed,
+    shown: &mut HashMap<Pen, Writ>,
+  ) -> (Tile, [i32; 2]) {
+    let size = line.size * scale;
+    let key = (line.text.clone(), line.family, size.to_bits(), line.colour);
+    let (last, painter) = (&mut self.writs, &self.painter);
+    let (tile, written) = &*shown
+      .entry(key)
+      .or_insert_with_key(|key| last.remove(key).unwrap_or_else(|| writ(painter, line, size)));
+    let at = [0, 1].map(|axis| corner[axis] + line.at[axis] * scale);
+    (tile.clone(), picture::corner(written, line.top(written, at, size)).map(pixel))
   }
 
   /// The texture of `marks` on the rectangle `[x, y, width, height]` of units, whose units of
@@ -278,6 +314,15 @@ fn label<G: Glyphs + Writing>(painter: &Painter<G>, name: &str, size: f64) -> La
   picture.shadow(&written, written.origin, GLOW, [0; 3], 1.0);
   picture.text(&written, written.origin, [255; 3]);
   (painter.picture(&picture), written.width, written.origin)
+}
+
+/// The texture of the text of `line` in a font of `size` pixels, with the text as its font wrote
+/// it.
+fn writ<G: Glyphs + Writing>(painter: &Painter<G>, line: &Line, size: f64) -> Writ {
+  let written = painter.font().write(&line.text, line.family.into(), size);
+  let mut picture = Picture::new(written.size, 1.0, [0.0, 0.0]);
+  picture.text(&written, written.origin, line.colour);
+  (painter.picture(&picture), written)
 }
 
 /// The texture of `block` with the pixel of its top left corner, which `kept` holds while the
@@ -408,8 +453,8 @@ mod tests {
   /// Each part of the lobby but the caret writes at least one text, so the texts that a frame
   /// writes count the parts that it draws again: 17 at first, 5 of them on the ground, then none
   /// for a frame with no change, the field for a key, the button under the pointer, the row under
-  /// it with the button that it left, and the two lines of the chat. The caret hides with no
-  /// drawing.
+  /// it with the button that it left, and the new line of the chat. The caret hides with no
+  /// drawing. Then 9 new lines fill the chat, and a 10th moves each line up and draws only itself.
   #[test]
   fn the_lobby_draws_again_only_the_parts_that_change() {
     let gpu = Gpu::held();
@@ -433,20 +478,32 @@ mod tests {
       lobby.tick();
     }
     counts.push(written(&mut screen, &lobby, &hall));
-    assert_eq!(counts, [17, 0, 1, 1, 4, 2, 0]);
+    hall.hear(lines(1..10), false);
+    counts.push(written(&mut screen, &lobby, &hall));
+    hall.hear(lines(10..11), false);
+    counts.push(written(&mut screen, &lobby, &hall));
+    assert_eq!(counts, [17, 0, 1, 1, 4, 1, 0, 9, 1]);
   }
 
-  /// The parts of a lobby with a key in its field, its caret and a row under the pointer, each
-  /// drawn in a texture of its own, stay within 1 in each channel of one picture of all their
-  /// marks in their order.
+  /// The lines of the chat that Ann says, each its number in `numbers`.
+  fn lines(numbers: std::ops::Range<u32>) -> Vec<Said> {
+    numbers.map(|number| Said { name: "Ann".to_owned(), line: number.to_string() }).collect()
+  }
+
+  /// The parts of a lobby with a key in its field, its caret, a row under the pointer and a full
+  /// chat whose lines moved up, each drawn in a texture of its own, stay within 1 in each channel
+  /// of one picture of all their marks in their order.
   #[test]
   fn the_parts_of_the_lobby_show_within_1_of_one_picture_of_their_marks() {
     let gpu = Gpu::held();
     let font = SystemFont::find().expect("the system holds its fonts");
     let mut screen = Screen::new(gpu.painter_of(font), FIRST);
-    let (hall, mut lobby, size) = (hall(), Lobby::default(), [700, 500]);
+    let (mut hall, mut lobby, size) = (hall(), Lobby::default(), [700, 500]);
     lobby.key(&Key::Character("a".into()), true);
     lobby.point(&hall, [100.0, 95.0]);
+    hall.hear(lines(1..11), false);
+    gpu.painted(size, |target| screen.lobby(&lobby, &hall, size, target));
+    hall.hear(lines(11..13), false);
     let staged = gpu.painted(size, |target| screen.lobby(&lobby, &hall, size, target));
     let placed = fit(size);
     let parts = lobby.parts(&hall, units(screen.painter.font(), placed.0));
@@ -455,7 +512,7 @@ mod tests {
 
   /// The pixels of `staged`, which `screen` drew from `parts` at `placed` on a target of `size`
   /// pixels, that differ by more than 1 in a channel from one picture of all the marks of the parts
-  /// in their order, on the rectangle of the first part.
+  /// in their order, on the rectangle that holds each part.
   fn far(
     gpu: &Gpu,
     screen: &Screen<SystemFont>,
@@ -464,7 +521,14 @@ mod tests {
     parts: Vec<Part>,
     placed: Placed,
   ) -> usize {
-    let rect = parts[0].rect;
+    let ends = |part: &Part| {
+      let [x, y, w, h] = part.rect;
+      [x, y, x + w, y + h]
+    };
+    let [x, y, right, bottom] = parts.iter().map(ends).fold(ends(&parts[0]), |all, one| {
+      [all[0].min(one[0]), all[1].min(one[1]), all[2].max(one[2]), all[3].max(one[3])]
+    });
+    let rect = [x, y, right - x, bottom - y];
     let marks: Vec<Mark> = parts.into_iter().flat_map(|part| part.marks).collect();
     let (tile, corner) = screen.marked(&marks, placed, rect);
     let one =
@@ -474,10 +538,10 @@ mod tests {
     staged.iter().zip(&one).filter(|&pair| far(pair)).count()
   }
 
-  /// Each part of the sign-in box but the caret writes at least one text, so the texts that a
-  /// frame writes count the parts that it draws again: 3 at first, then none for a frame with no
-  /// change, the field for a key, the button under the pointer, the ground with the label and the
-  /// line of a fault, and none for the blink of the caret.
+  /// Each part of the sign-in box but the frame of the field and the caret writes one text, so the
+  /// texts that a frame writes count the parts that it draws again: 3 at first, then none for a
+  /// frame with no change, the field for a key, the button under the pointer, the line of a fault
+  /// but not the ground over which it grows, and none for the blink of the caret.
   #[test]
   fn the_sign_in_box_draws_again_only_the_parts_that_change() {
     let gpu = Gpu::held();
@@ -499,7 +563,7 @@ mod tests {
       login.tick();
     }
     counts.push(written(&mut screen, &login));
-    assert_eq!(counts, [3, 0, 1, 1, 2, 0]);
+    assert_eq!(counts, [3, 0, 1, 1, 1, 0]);
   }
 
   /// The parts of a sign-in box with a fault, its caret and the button under the pointer, on a

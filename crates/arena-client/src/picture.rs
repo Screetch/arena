@@ -62,6 +62,27 @@ pub struct Line {
   pub anchor: Anchor,
 }
 
+impl Line {
+  /// The pixel of the left edge of the text and of the top of its em box, when `written` draws the
+  /// text in a font of `size` pixels and the point of its anchor stands at the pixel `at`.
+  pub(crate) fn top(&self, written: &Written, [x, y]: [f64; 2], size: f64) -> [f64; 2] {
+    match self.anchor {
+      Anchor::Top => [x, y],
+      Anchor::Baseline => [x, y - written.ascent],
+      Anchor::Middle => [x, y - size / 2.0],
+      Anchor::Centre => [x - written.width / 2.0, y - size / 2.0],
+    }
+  }
+}
+
+/// The pixel of the top left corner of `written` when the left edge of its text and the top of its
+/// em box stand at the pixel `at`: its origin goes to the nearest whole pixel.
+pub(crate) fn corner(written: &Written, at: [f64; 2]) -> [f64; 2] {
+  // A half pixel goes to the next pixel on each side of 0, so that a text stands at the same
+  // pixels of the screen wherever the picture that draws it starts.
+  [0, 1].map(|axis| (at[axis] - written.origin[axis] + 0.5).floor())
+}
+
 /// A picture of `size` pixels, transparent at first, whose units the scale and the origin take to
 /// its pixels. Its colours are premultiplied, from 0 to 1.
 pub struct Picture {
@@ -138,14 +159,7 @@ impl Picture {
   fn line(&mut self, line: &Line, writing: &impl Writing) {
     let size = line.size * self.scale;
     let written = writing.write(&line.text, line.family.into(), size);
-    let [x, y] = self.pixel(line.at);
-    let at = match line.anchor {
-      Anchor::Top => [x, y],
-      Anchor::Baseline => [x, y - written.ascent],
-      Anchor::Middle => [x, y - size / 2.0],
-      Anchor::Centre => [x - written.width / 2.0, y - size / 2.0],
-    };
-    self.text(&written, at, line.colour);
+    self.text(&written, line.top(&written, self.pixel(line.at), size), line.colour);
   }
 
   /// Draws the line of `width` units in `colour` along each of `segments`, with round ends.
@@ -222,37 +236,49 @@ impl Picture {
     self.covered(&written, &blurred, at, colour);
   }
 
+  /// Draws `covers`, the cover of each pixel of `written`, in `colour`. A pixel of no cover
+  /// changes nothing, so the loop skips it.
   fn covered(&mut self, written: &Written, covers: &[f64], at: [f64; 2], colour: [u8; 3]) {
-    // A half pixel goes to the next pixel on each side of 0, so that a text stands at the same
-    // pixels of the screen wherever the picture that draws it starts.
-    let left = [0, 1].map(|axis| (at[axis] - written.origin[axis] + 0.5).floor());
-    let width = written.size[0] as usize;
-    for (index, &cover) in covers.iter().enumerate() {
-      let spot = [left[0] + whole(index % width), left[1] + whole(index / width)];
-      let shown = self.opacity * self.shown(spot);
-      if let Some(pixel) = self.at(spot) {
-        blend(pixel, colour, cover * shown);
+    let left = corner(written, at);
+    let [columns, rows] = [0, 1].map(|axis| self.along(left[axis], written.size[axis], axis));
+    let (source, width, wide) = (premultiplied(colour), written.size[0], self.size[0]);
+    for &(row, y, down) in &rows {
+      for &(column, x, across) in &columns {
+        let cover = covers[(row * width + column) as usize];
+        if cover > 0.0 {
+          let shown = self.opacity * (across * down);
+          blend(&mut self.pixels[(y * wide + x) as usize], source, cover * shown);
+        }
       }
     }
   }
 
-  /// The part of the pixel `spot` that the clip shows, from the points that measure its cover.
-  fn shown(&self, spot: [f64; 2]) -> f64 {
-    let Some(clip) = self.clip else { return 1.0 };
-    let [column, row] = [0, 1].map(|axis| self.points(spot[axis], axis, clip, &Area::Whole));
-    f64::from(column.shown.count_ones() * row.shown.count_ones()) / f64::from(POINTS * POINTS)
+  /// The steps of a drawing of `count` pixels from the pixel `left` along `axis` that fall in the
+  /// picture, each with its pixel and the part of it that the clip shows along the axis.
+  fn along(&self, left: f64, count: u32, axis: usize) -> Vec<(u32, u32, f64)> {
+    let most = f64::from(self.size[axis]);
+    let inside = (0..count).filter(|&step| (0.0..most).contains(&(left + f64::from(step))));
+    let part = |spot: f64| {
+      let shown = |clip| self.points(spot, axis, clip, &Area::Whole).count;
+      self.clip.map_or(1.0, |clip| f64::from(shown(clip)) / f64::from(POINTS))
+    };
+    inside.map(|step| (step, index(left + f64::from(step)), part(left + f64::from(step)))).collect()
   }
 
   /// The pixels, row by row, each with its red, green, blue and opacity premultiplied, from 0 to
   /// 255.
   pub fn bytes(&self) -> Vec<[u8; 4]> {
-    self.pixels.iter().map(|pixel| pixel.map(|value| byte(value * 255.0))).collect()
-  }
-
-  fn at(&mut self, spot: [f64; 2]) -> Option<&mut [f64; 4]> {
-    let [x, y] = spot;
-    let fits = x >= 0.0 && y >= 0.0 && x < f64::from(self.size[0]) && y < f64::from(self.size[1]);
-    fits.then(|| &mut self.pixels[(index(y) * self.size[0] + index(x)) as usize])
+    let mut bytes = Vec::with_capacity(self.pixels.len());
+    for pixel in &self.pixels {
+      let [red, green, blue, opacity] = *pixel;
+      bytes.push([
+        byte(red * 255.0),
+        byte(green * 255.0),
+        byte(blue * 255.0),
+        byte(opacity * 255.0),
+      ]);
+    }
+    bytes
   }
 
   /// Fills the points of `rect` that `area` holds, each pixel in the colour that `colour` gives
@@ -265,9 +291,13 @@ impl Picture {
       .collect();
     for y in span(low[1], high[1], self.size[1]) {
       let row = self.points(f64::from(y), 1, rect, area);
-      let paint = colour(row.middle);
+      let paint = premultiplied(colour(row.middle));
       for (x, column) in &columns {
-        let covered = area.covered(column, &row, self.scale);
+        let covered = if column.open == 0 || row.open == 0 {
+          column.count * row.count
+        } else {
+          area.covered(column, &row, self.scale)
+        };
         if covered > 0 {
           let part = self.opacity * f64::from(covered) / f64::from(POINTS * POINTS);
           blend(&mut self.pixels[(y * self.size[0] + x) as usize], paint, part);
@@ -287,7 +317,8 @@ impl Picture {
     };
     let shown =
       bits(&|at| within(rect, axis, at) && self.clip.is_none_or(|clip| within(clip, axis, at)));
-    Points { at, middle: unit(pixel + 0.5), shown, spans: bits(&|at| area.spans(axis, at)) }
+    let open = shown & !bits(&|at| area.spans(axis, at));
+    Points { at, middle: unit(pixel + 0.5), count: shown.count_ones(), open }
   }
 }
 
@@ -305,10 +336,11 @@ struct Points {
   at: [f64; SIDE],
   /// The unit of the middle of the pixel along the axis.
   middle: f64,
-  /// The bits of the points that the rectangle of the mark and the clip hold along the axis.
-  shown: u8,
-  /// The bits of the points that the area holds along the axis, whatever their other unit.
-  spans: u8,
+  /// The count of the points that the rectangle of the mark and the clip hold along the axis.
+  count: u32,
+  /// The bits of the points that the rectangle and the clip hold along the axis, but not the
+  /// area whatever their other unit: the points that a pixel measures.
+  open: u8,
 }
 
 /// The part of the rectangle of a mark that the mark covers.
@@ -334,11 +366,12 @@ impl Area<'_> {
     }
   }
 
-  /// The points of the pixel of `column` and `row` that the area and the bounds hold. Only the
-  /// points that neither axis settles take a measure, and only on a round corner or a stroke.
+  /// The points of the pixel of `column` and `row` that the area and the bounds hold, when each of
+  /// them has an open point: a pixel with none settles with no call. Only the points that neither
+  /// axis settles take a measure, and only on a round corner or a stroke.
   fn covered(&self, column: &Points, row: &Points, scale: f64) -> u32 {
-    let all = column.shown.count_ones() * row.shown.count_ones();
-    let open = [column, row].map(|side| side.shown & !side.spans);
+    let all = column.count * row.count;
+    let open = [column.open, row.open];
     let count = open[0].count_ones() * open[1].count_ones();
     let measured = |holds: &dyn Fn([f64; 2]) -> bool| {
       let held = (0..SIDE)
@@ -351,7 +384,6 @@ impl Area<'_> {
       all - count + held
     };
     match *self {
-      _ if count == 0 => all,
       Area::Whole | Area::Frame { .. } => all - count,
       Area::Round { rect, radius } => measured(&|at| {
         let [across, down] = [0, 1].map(|axis| past(at[axis], rect, axis, radius));
@@ -452,10 +484,23 @@ fn within(rect: [f64; 4], axis: usize, at: f64) -> bool {
   (rect[axis]..rect[axis] + rect[axis + 2]).contains(&at)
 }
 
-/// Draws `colour` at the opacity `cover` over `pixel`.
-fn blend(pixel: &mut [f64; 4], colour: [u8; 3], cover: f64) {
-  let source = [colour[0], colour[1], colour[2], 255].map(|value| f64::from(value) / 255.0 * cover);
-  *pixel = [0, 1, 2, 3].map(|at| source[at] + pixel[at] * (1.0 - cover));
+/// `colour` opaque, with its red, green, blue and opacity from 0 to 1.
+fn premultiplied(colour: [u8; 3]) -> [f64; 4] {
+  let [red, green, blue] = colour.map(|value| f64::from(value) / 255.0);
+  [red, green, blue, 1.0]
+}
+
+/// Draws `source`, an opaque colour that [`premultiplied`] gives, at the opacity `cover` over
+/// `pixel`. The loops of a picture call it for each pixel, so it holds no closure.
+fn blend(pixel: &mut [f64; 4], source: [f64; 4], cover: f64) {
+  let keep = 1.0 - cover;
+  let [red, green, blue, opacity] = *pixel;
+  *pixel = [
+    source[0] * cover + red * keep,
+    source[1] * cover + green * keep,
+    source[2] * cover + blue * keep,
+    source[3] * cover + opacity * keep,
+  ];
 }
 
 /// The whole pixels from `low` to `high` that lie in a side of `most` pixels.

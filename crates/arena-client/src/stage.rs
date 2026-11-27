@@ -17,9 +17,10 @@ pub const STAGE: [f64; 2] = [700.0, 500.0];
 
 /// A part of the sign-in screen or of the lobby that changes apart from the others: the marks that
 /// draw it in their order, in the units of its screen. The ground, the first part, lies under each
-/// other part, and the other parts lie apart, but for the caret over its field, so a screen that
-/// keeps the picture of each part draws again only the parts that change, and shows the pixels of
-/// all the marks in their order.
+/// other part, and the ink of the other parts lies apart, but for the caret over its field, so a
+/// screen that keeps the picture of each part draws again only the parts that change, and shows
+/// the pixels of all the marks in their order. A part that is one text alone keeps its picture
+/// when it moves, so that a line of the chat or a name of a player that moves draws nothing.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Part {
   /// The rectangle `[x, y, width, height]` that holds each mark of the part.

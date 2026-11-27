@@ -161,7 +161,7 @@ impl<G: Glyphs> Painter<G> {
   /// The texture of `picture`, whose colours are premultiplied, as the colours of a tile are.
   pub fn picture(&self, picture: &Picture) -> Tile {
     let size = picture.size();
-    let bytes: Vec<u8> = picture.bytes().concat();
+    let bytes = picture.bytes();
     let texture = self.device.create_texture_with_data(
       &self.queue,
       &wgpu::TextureDescriptor {
@@ -175,7 +175,7 @@ impl<G: Glyphs> Painter<G> {
         view_formats: &[],
       },
       wgpu::util::TextureDataOrder::LayerMajor,
-      &bytes,
+      bytes.as_flattened(),
     );
     self.tile(texture.create_view(&wgpu::TextureViewDescriptor::default()), size)
   }
