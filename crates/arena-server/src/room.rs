@@ -1,11 +1,11 @@
-//! A room of the server: one game of the shared simulation on the first map, with its packs, the
-//! fighter of each of its players, the queue of the intents of each player, and the states to send.
+//! A room of the server: one game of the shared simulation on the map of its settings, with its
+//! packs when its settings ask for them, the fighter of each of its players, the queue of the
+//! intents of each player, and the states to send.
 
 use std::collections::VecDeque;
 use std::mem;
 
-use arena_protocol::{self as protocol, Mode, RoomId, STATE_EVERY, Shared, Steps};
-use arena_sim::map::FIRST;
+use arena_protocol::{self as protocol, RoomId, STATE_EVERY, Settings, Shared, Steps};
 use arena_sim::moves::{Id, Intents, Placing, Seeded, Start, World};
 
 use crate::hall::Do;
@@ -13,17 +13,15 @@ use crate::hall::Do;
 /// The seed of the chance of the world of each room.
 const SEED: u32 = 1;
 
-/// The most players of a room.
-const LIMIT: u8 = 16;
-
 /// The steps of intents of a player that wait at most. Past them the server drops the oldest, so a
 /// client never plays more than one step of intents at each step of the world.
 const WAITING: usize = 4;
 
 /// A room, whose world no other room shares.
 pub(crate) struct Room {
-  name: String,
-  mode: Mode,
+  settings: Settings,
+  /// The name of the map of the settings.
+  map: &'static str,
   world: World<Seeded>,
   /// The players of the room, in the order in which they entered it: the first is its creator.
   players: Vec<Player>,
@@ -47,21 +45,37 @@ struct Queue {
 }
 
 impl Room {
-  /// The room `name` of the mode [`Mode::DeathMatch`], with no player, whose world places its
-  /// packs as `placing` says.
-  pub(crate) fn new(name: String, placing: Placing) -> Self {
-    let mut world = World::new(FIRST, Seeded::new(SEED));
-    world.place(placing);
-    Self { name, mode: Mode::DeathMatch, world, players: Vec::new(), starts: Vec::new() }
+  /// The room of `settings`, which [`settled`] checked, with no player. Its world places its packs
+  /// as `placing` says when the settings ask for packs, and else no pack.
+  ///
+  /// [`settled`]: arena_protocol::settled
+  #[expect(clippy::expect_used, reason = "settled checks that the game holds the map")]
+  pub(crate) fn new(settings: Settings, placing: Placing) -> Self {
+    let (map, world) = settings.map.map().expect("a map of the game");
+    let mut world = World::new(world, Seeded::new(SEED));
+    if settings.packs {
+      world.place(placing);
+    }
+    Self { settings, map, world, players: Vec::new(), starts: Vec::new() }
   }
 
   pub(crate) fn name(&self) -> &str {
-    &self.name
+    &self.settings.name
+  }
+
+  /// The name of the room with its settings, as the server prints them.
+  pub(crate) fn told(&self) -> String {
+    let Settings { name, mode, limit, kills, packs, .. } = &self.settings;
+    let (map, packs) = (self.map, if *packs { "on" } else { "off" });
+    format!(
+      "{name} with the mode {mode:?}, the map {map}, {limit} players, {kills} kills and the \
+       packs {packs}"
+    )
   }
 
   /// Says whether the room holds its limit of players.
   pub(crate) fn full(&self) -> bool {
-    self.players.len() >= usize::from(LIMIT)
+    self.players.len() >= usize::from(self.settings.limit)
   }
 
   pub(crate) fn is_empty(&self) -> bool {
@@ -108,17 +122,15 @@ impl Room {
   /// The room `id`, as the lobby lists it.
   #[expect(
     clippy::expect_used,
-    reason = "the hall ends a room with its last player, and a room holds at most LIMIT players"
+    reason = "the hall ends a room with its last player, and a room holds at most its limit"
   )]
   pub(crate) fn listed(&self, id: RoomId) -> protocol::Room {
     let creator = self.players.first().expect("a room holds a player");
     protocol::Room {
       id,
-      name: self.name.clone(),
+      settings: self.settings.clone(),
       creator: creator.name.clone(),
-      mode: self.mode,
-      players: u8::try_from(self.players.len()).expect("a room holds at most LIMIT players"),
-      limit: LIMIT,
+      players: u8::try_from(self.players.len()).expect("a room holds at most its limit"),
     }
   }
 

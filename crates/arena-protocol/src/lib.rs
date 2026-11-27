@@ -3,8 +3,8 @@
 //! The server is the one authority of each game. A client sends the intents of its player, never a
 //! fact of the world, and the server sends the state of the world. A player who signs in enters
 //! the lobby of the server, where he reads the [`Lobby`] and its chat. From there he creates a
-//! room, joins one or quick joins one, and the server sends him the state of the world of his room
-//! alone until he leaves it. The messages travel as the
+//! room with its [`Settings`], joins one or quick joins one, and the server sends him the state of
+//! the world of his room alone until he leaves it. The messages travel as the
 //! binary messages of a WebSocket, the same for the native client and for the web client, and this
 //! crate holds no socket.
 //!
@@ -20,16 +20,26 @@
 
 use std::collections::BTreeMap;
 
+use arena_sim::map::{MAPS, Map};
 use arena_sim::moves::{self, Id, Intents, Seeded, Start};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 /// The version of the protocol. It comes first in a hello and in a welcome, and a side that
 /// decodes one of another version gives [`Error::Version`].
-pub const VERSION: u16 = 9;
+pub const VERSION: u16 = 10;
 
 /// The most characters of a name.
 pub const NAME_MOST: usize = 12;
+
+/// The most characters of the name of a room.
+pub const ROOM_NAME_MOST: usize = 50;
+
+/// The limits of players that a room can hold, the least first.
+pub const LIMITS: [u8; 7] = [4, 6, 8, 10, 12, 14, 16];
+
+/// The limits of kills that a room can hold, the least first.
+pub const KILLS: [u8; 6] = [10, 20, 40, 60, 80, 100];
 
 /// The most characters of a line of the chat.
 pub const LINE_MOST: usize = 200;
@@ -56,8 +66,9 @@ pub enum Client {
   Hello(Hello),
   /// The intents of its player, in a room.
   Intents(Steps),
-  /// The player in the lobby creates a room, which he enters at once.
-  Create,
+  /// The player in the lobby creates a room with the settings, which [`settled`] checks, and
+  /// enters it at once.
+  Create(Settings),
   /// The player in the lobby enters the room of the id.
   Join(RoomId),
   /// The player in the lobby enters a room with a free place, which the server chooses at random,
@@ -187,6 +198,29 @@ pub fn spoken(line: &str) -> Result<(), Declined> {
   }
 }
 
+/// Checks the settings of a room, and gives them with no space at the two ends of the name: a name
+/// of 1 to [`ROOM_NAME_MOST`] characters with no control character, a limit of players of
+/// [`LIMITS`], a limit of kills of [`KILLS`], and a map of the game.
+pub fn settled(mut settings: Settings) -> Result<Settings, Declined> {
+  settings.name = settings.name.trim().into();
+  let name = &settings.name;
+  if name.is_empty() {
+    Err(Declined::EmptyRoomName)
+  } else if name.chars().count() > ROOM_NAME_MOST {
+    Err(Declined::LongRoomName)
+  } else if name.chars().any(char::is_control) {
+    Err(Declined::RoomNameControl)
+  } else if !LIMITS.contains(&settings.limit) {
+    Err(Declined::Limit)
+  } else if !KILLS.contains(&settings.kills) {
+    Err(Declined::Kills)
+  } else if settings.map.map().is_none() {
+    Err(Declined::Map)
+  } else {
+    Ok(settings)
+  }
+}
+
 /// The id of a room, which the server gives to each room that it creates, counting up from 1.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct RoomId(pub u64);
@@ -198,21 +232,53 @@ pub enum Mode {
   DeathMatch,
 }
 
+/// A map of the game, by its index in [`MAPS`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MapId(pub u8);
+
+impl MapId {
+  /// The name and the map of the id, or none when the game holds no map at its index.
+  pub fn map(self) -> Option<(&'static str, Map)> {
+    MAPS.get(usize::from(self.0)).copied()
+  }
+}
+
+/// The settings of a room, which its creator gives when he creates it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Settings {
+  /// The name of the room. Two rooms can hold the same name, and their ids tell them apart.
+  pub name: String,
+  /// The mode of the room.
+  pub mode: Mode,
+  /// The most players that the room holds, one of [`LIMITS`].
+  pub limit: u8,
+  /// The kills of one fighter that end a round, one of [`KILLS`].
+  pub kills: u8,
+  /// Says whether the world of the room places packs.
+  pub packs: bool,
+  /// The map of the world of the room.
+  pub map: MapId,
+}
+
+impl Settings {
+  /// The settings that a player gets when he changes none, under the name `name`: the mode
+  /// [`Mode::DeathMatch`], 10 players, 20 kills, packs, and the first map.
+  pub fn new(name: String) -> Self {
+    Self { name, mode: Mode::DeathMatch, limit: 10, kills: 20, packs: true, map: MapId(0) }
+  }
+}
+
 /// A room, as the lobby lists it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Room {
   /// The id of the room.
   pub id: RoomId,
-  /// The name of the room, which no other room holds.
-  pub name: String,
+  /// The settings of the room.
+  pub settings: Settings,
   /// The name of the creator of the room.
   pub creator: String,
-  /// The mode of the room.
-  pub mode: Mode,
   /// The players in the room.
   pub players: u8,
-  /// The most players that the room holds.
-  pub limit: u8,
 }
 
 /// What a player in the lobby sees of the server.
@@ -248,6 +314,24 @@ pub enum Declined {
   /// The line of the chat holds more than [`LINE_MOST`] characters.
   #[error("the line holds more than {LINE_MOST} characters")]
   LongLine,
+  /// The name of the room to create holds no character, or only spaces.
+  #[error("the name of the room is empty")]
+  EmptyRoomName,
+  /// The name of the room to create holds more than [`ROOM_NAME_MOST`] characters.
+  #[error("the name of the room holds more than {ROOM_NAME_MOST} characters")]
+  LongRoomName,
+  /// The name of the room to create holds a control character.
+  #[error("the name of the room holds a control character")]
+  RoomNameControl,
+  /// The limit of players of the room to create is not one of [`LIMITS`].
+  #[error("the limit of players is not one of {LIMITS:?}")]
+  Limit,
+  /// The limit of kills of the room to create is not one of [`KILLS`].
+  #[error("the limit of kills is not one of {KILLS:?}")]
+  Kills,
+  /// The game holds no map of the id of the room to create.
+  #[error("the game holds no such map")]
+  Map,
 }
 
 /// The state of the world for one client: the part that differs for each client, then the part

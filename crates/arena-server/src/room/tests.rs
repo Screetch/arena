@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use arena_protocol::{STATE_EVERY, Server, Shared, State, Steps};
+use arena_protocol::{STATE_EVERY, Server, Settings, Shared, State, Steps};
 use arena_sim::map::FIRST;
 use arena_sim::moves::{Id, Intents, Placing, Seeded, World};
 
@@ -8,7 +8,7 @@ use super::{Room, SEED};
 use crate::hall::Do;
 
 fn room() -> Room {
-  Room::new("Quiet Harbor".to_owned(), Placing::Spots)
+  Room::new(Settings::new("Quiet Harbor".to_owned()), Placing::Spots)
 }
 
 fn steps(sequence: u32, intents: [Intents; 3]) -> Steps {

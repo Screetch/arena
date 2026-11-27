@@ -17,8 +17,8 @@ use std::process::Command;
 use std::time::Duration;
 
 use arena_protocol::{
-  Answer, Client, Declined, Hello, Lobby, Mode, REPEATS, Refusal, Room, RoomId, Said, Server,
-  Shared, State, Steps, VERSION, Welcome,
+  Answer, Client, Declined, Hello, KILLS, LIMITS, Lobby, MapId, Mode, REPEATS, Refusal, Room,
+  RoomId, Said, Server, Settings, Shared, State, Steps, VERSION, Welcome,
 };
 use arena_server::{Error, run, serve};
 use arena_sim::map::FIRST;
@@ -43,9 +43,14 @@ const SILENCE: Duration = Duration::from_secs(5);
 type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
 async fn started() -> SocketAddr {
+  served(Placing::Spots).await
+}
+
+/// The address of a server whose rooms place their packs as `placing` says.
+async fn served(placing: Placing) -> SocketAddr {
   let listener = TcpListener::bind("127.0.0.1:0").await.expect("a free port binds");
   let address = listener.local_addr().expect("a bound port has an address");
-  tokio::spawn(serve(listener, Placing::Spots));
+  tokio::spawn(serve(listener, placing));
   address
 }
 
@@ -147,10 +152,15 @@ async fn entered(socket: &mut Socket, request: &Client) -> Room {
   }
 }
 
-/// The room `id`, as the lobby lists it.
+/// The room `id` of the default settings under `name`, as the lobby lists it.
 fn room(id: u64, name: &str, creator: &str, players: u8) -> Room {
-  let (name, creator) = (name.to_owned(), creator.to_owned());
-  Room { id: RoomId(id), name, creator, mode: Mode::DeathMatch, players, limit: 16 }
+  let (settings, creator) = (Settings::new(name.to_owned()), creator.to_owned());
+  Room { id: RoomId(id), settings, creator, players }
+}
+
+/// A create of a room of the default settings under `name`.
+fn create(name: &str) -> Client {
+  Client::Create(Settings::new(name.to_owned()))
 }
 
 fn listed(rooms: Vec<Room>, players: &[&str]) -> Lobby {
@@ -215,25 +225,24 @@ async fn two_clients_join_and_each_sees_the_fighter_of_the_other() {
   }
 }
 
-/// Two players create rooms, whose names come from the seeded source of the server, and another
-/// joins the first by its id. The lobby tells each change to each player in it, and each room
-/// sends the state of its own world to its own players alone.
+/// Two players create rooms, and another joins the first by its id. The lobby tells each change to
+/// each player in it, and each room sends the state of its own world to its own players alone.
 #[tokio::test]
-async fn players_create_rooms_with_seeded_names_and_join_one_by_its_id_and_each_room_is_apart() {
+async fn players_create_rooms_and_join_one_by_its_id_and_each_room_is_apart() {
   let address = started().await;
   let (mut one, _) = signed(address, "One").await;
   assert_eq!(lobby(&mut one).await, listed(Vec::new(), &["One"]));
   let (mut two, _) = signed(address, "Two").await;
   let both = listed(Vec::new(), &["One", "Two"]);
   assert_eq!((lobby(&mut one).await, lobby(&mut two).await), (both.clone(), both));
-  let first = room(1, "Misty Harbor", "One", 1);
-  assert_eq!(entered(&mut one, &Client::Create).await, first);
+  let first = room(1, "First", "One", 1);
+  assert_eq!(entered(&mut one, &create("First")).await, first);
   assert_eq!(lobby(&mut two).await, listed(vec![first], &["Two"]));
-  let first = room(1, "Misty Harbor", "One", 2);
+  let first = room(1, "First", "One", 2);
   assert_eq!(entered(&mut two, &Client::Join(RoomId(1))).await, first);
   let (mut three, _) = signed(address, "Three").await;
   assert_eq!(lobby(&mut three).await, listed(vec![first], &["Three"]));
-  assert_eq!(entered(&mut three, &Client::Create).await, room(2, "Quiet Harbor", "Three", 1));
+  assert_eq!(entered(&mut three, &create("First")).await, room(2, "First", "Three", 1));
   let names = |state: &State| state.shared.names.values().cloned().collect::<Vec<_>>();
   for socket in [&mut one, &mut two] {
     let state = until(socket, |state| ids(state).len() == 2).await;
@@ -246,13 +255,14 @@ async fn players_create_rooms_with_seeded_names_and_join_one_by_its_id_and_each_
   .await;
 }
 
-/// A quick join takes a room with a free place, else creates one. A join of a full room or of an
-/// unknown room is declined, and the player stays in the lobby.
+/// A quick join takes a room with a free place, else creates one of the default settings, whose
+/// name comes from the seeded source of the server. A join of a full room or of an unknown room is
+/// declined, and the player stays in the lobby.
 #[tokio::test]
 async fn a_quick_join_takes_a_free_place_else_creates_a_room_and_a_full_or_unknown_room_is_declined()
  {
   let address = started().await;
-  for number in 1..=16 {
+  for number in 1..=10 {
     let (mut socket, _) = signed(address, &format!("Player{number}")).await;
     lobby(&mut socket).await;
     let joined = room(1, "Misty Harbor", "Player1", number);
@@ -260,14 +270,110 @@ async fn a_quick_join_takes_a_free_place_else_creates_a_room_and_a_full_or_unkno
     kept(socket);
   }
   let (mut late, _) = signed(address, "Late").await;
-  let full = room(1, "Misty Harbor", "Player1", 16);
+  let full = room(1, "Misty Harbor", "Player1", 10);
   assert_eq!(lobby(&mut late).await, listed(vec![full], &["Late"]));
   for (id, declined) in [(1, Declined::Full), (2, Declined::Unknown)] {
     send(&mut late, &Client::Join(RoomId(id))).await;
     assert_eq!(received(&mut late).await, Server::Declined(declined));
   }
   let made = entered(&mut late, &Client::QuickJoin).await;
-  assert_eq!(made, room(2, "Hidden Quarry", "Late", 1));
+  assert_eq!(made, room(2, "Hidden Forge", "Late", 1));
+}
+
+/// A player creates a room with each value of each setting, and the name of each loses the spaces
+/// at its two ends. The other player, in the lobby, sees each room with its settings and its map.
+#[tokio::test]
+async fn a_player_creates_a_room_with_each_setting_and_the_lobby_lists_it_with_its_map() {
+  let address = started().await;
+  let (mut one, _) = signed(address, "One").await;
+  lobby(&mut one).await;
+  let (mut two, _) = signed(address, "Two").await;
+  let both = listed(Vec::new(), &["One", "Two"]);
+  assert_eq!((lobby(&mut one).await, lobby(&mut two).await), (both.clone(), both));
+  let back = listed(Vec::new(), &["Two", "One"]);
+  for ((count, &limit), id) in LIMITS.iter().enumerate().zip(1..) {
+    let name = format!("{}{count}", "R".repeat(49));
+    let (kills, packs) = (KILLS[count % KILLS.len()], count % 2 == 0);
+    let settings = Settings { name, mode: Mode::DeathMatch, limit, kills, packs, map: MapId(0) };
+    let typed = Settings { name: format!(" \t{}  ", settings.name), ..settings.clone() };
+    let made = Room { id: RoomId(id), settings, creator: "One".to_owned(), players: 1 };
+    assert_eq!(entered(&mut one, &Client::Create(typed)).await, made);
+    assert_eq!(lobby(&mut two).await, listed(vec![made], &["Two"]));
+    send(&mut one, &Client::Leave).await;
+    assert_eq!(told(&mut one).await, Server::Lobby(back.clone()));
+    assert_eq!(lobby(&mut two).await, back);
+  }
+}
+
+/// A create with a name that is empty, that holds only spaces, that holds 51 characters or that
+/// holds a control character, or with a limit of players, a limit of kills or a map out of its
+/// list, is declined with its reason, and the player stays in the lobby.
+#[tokio::test]
+async fn a_create_with_a_setting_out_of_its_rules_is_declined_and_the_player_stays_in_the_lobby() {
+  let address = started().await;
+  let (mut one, _) = signed(address, "One").await;
+  lobby(&mut one).await;
+  let given = |name: &str| Settings::new(name.to_owned());
+  for (settings, refused) in [
+    (given(""), Declined::EmptyRoomName),
+    (given("   "), Declined::EmptyRoomName),
+    (given(&"R".repeat(51)), Declined::LongRoomName),
+    (given("My\u{7}room"), Declined::RoomNameControl),
+    (Settings { limit: 5, ..given("Mine") }, Declined::Limit),
+    (Settings { kills: 30, ..given("Mine") }, Declined::Kills),
+    (Settings { map: MapId(1), ..given("Mine") }, Declined::Map),
+  ] {
+    send(&mut one, &Client::Create(settings)).await;
+    assert_eq!(received(&mut one).await, Server::Declined(refused));
+  }
+  send(&mut one, &Client::Chat("Still here".to_owned())).await;
+  assert_eq!(received(&mut one).await, Server::Chat(vec![said("One", "Still here")]));
+}
+
+/// A room of 4 players declines a join of a fifth, and a quick join skips it for a room of the
+/// default settings.
+#[tokio::test]
+async fn a_room_of_4_declines_its_fifth_player_and_a_quick_join_skips_it() {
+  let address = started().await;
+  let (mut one, _) = signed(address, "One").await;
+  lobby(&mut one).await;
+  let four = Settings { limit: 4, ..Settings::new("Four".to_owned()) };
+  entered(&mut one, &Client::Create(four)).await;
+  kept(one);
+  for number in 2..=4 {
+    let (mut socket, _) = signed(address, &format!("Player{number}")).await;
+    lobby(&mut socket).await;
+    assert_eq!(entered(&mut socket, &Client::Join(RoomId(1))).await.players, number);
+    kept(socket);
+  }
+  let (mut late, _) = signed(address, "Late").await;
+  lobby(&mut late).await;
+  send(&mut late, &Client::Join(RoomId(1))).await;
+  assert_eq!(received(&mut late).await, Server::Declined(Declined::Full));
+  assert_eq!(entered(&mut late, &Client::QuickJoin).await, room(2, "Misty Harbor", "Late", 1));
+}
+
+/// Under each value of `--pickups`, the world of a room with packs places packs, and the world of a
+/// room with no packs places none.
+#[tokio::test]
+async fn a_room_with_no_packs_places_none_under_each_placing() {
+  for placing in [Placing::Spots, Placing::Air(PackKind::Heal), Placing::Air(PackKind::Doom)] {
+    let address = served(placing).await;
+    let (mut with, _) = signed(address, "With").await;
+    lobby(&mut with).await;
+    entered(&mut with, &create("With")).await;
+    let (mut without, _) = signed(address, "Without").await;
+    lobby(&mut without).await;
+    let none = Settings { packs: false, ..Settings::new("Without".to_owned()) };
+    entered(&mut without, &Client::Create(none)).await;
+    let packs = |state: &State| World::from_state(FIRST, state.shared.world.clone()).packs().len();
+    let placed = until(&mut with, |state| packs(state) > 0).await.shared.world.step();
+    until(&mut without, |state| {
+      assert_eq!(packs(state), 0, "{placing:?}");
+      state.shared.world.step() > placed
+    })
+    .await;
+  }
 }
 
 /// A player leaves his room for the lobby, the room passes to the player who entered it after its
@@ -277,7 +383,7 @@ async fn a_player_leaves_for_the_lobby_the_room_passes_on_and_ends_with_its_last
   let address = started().await;
   let (mut one, _) = signed(address, "One").await;
   lobby(&mut one).await;
-  let name = entered(&mut one, &Client::Create).await.name;
+  let name = entered(&mut one, &create("Mine")).await.settings.name;
   let (mut two, _) = signed(address, "Two").await;
   lobby(&mut two).await;
   entered(&mut two, &Client::Join(RoomId(1))).await;
@@ -290,8 +396,9 @@ async fn a_player_leaves_for_the_lobby_the_room_passes_on_and_ends_with_its_last
   two.close(None).await.expect("the client closes");
   let ended = listed(Vec::new(), &["Three", "One"]);
   assert_eq!((lobby(&mut one).await, lobby(&mut three).await), (ended.clone(), ended.clone()));
-  let made = entered(&mut one, &Client::Create).await;
-  assert_eq!(lobby(&mut three).await, listed(vec![room(2, &made.name, "One", 1)], &["Three"]));
+  let made = entered(&mut one, &create("Again")).await;
+  assert_eq!(lobby(&mut three).await, listed(vec![room(2, "Again", "One", 1)], &["Three"]));
+  assert_eq!(made, room(2, "Again", "One", 1));
   send(&mut one, &Client::Leave).await;
   assert_eq!(told(&mut one).await, Server::Lobby(ended.clone()));
   assert_eq!(lobby(&mut three).await, ended);
@@ -310,7 +417,7 @@ async fn a_line_of_the_chat_goes_to_each_player_of_the_lobby_and_to_no_player_in
       lobby(socket).await;
     }
   }
-  entered(&mut three, &Client::Create).await;
+  entered(&mut three, &create("Mine")).await;
   for socket in [&mut one, &mut two] {
     lobby(socket).await;
   }

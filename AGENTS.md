@@ -9,12 +9,20 @@ the world places and that a fighter takes when he passes over one, and the lines
 makes for each kill, each leave of the world and each take of a pack of death;
 `crates/arena-protocol`, the messages between a client and the server and their codec; `crates/arena-server`, the
 server, which holds a lobby and rooms. A player who signs in enters the lobby, and the server tells each player there
-the rooms, the names of the players of the lobby and the last lines of its chat when he enters it, and the rooms and
-the players again each time they change. From the lobby, a player creates a room, which takes a random name of two
-words that no other room holds, joins a room by its id, unless it is full or does not exist, or quick joins a room with
-a free place, else a new room, and he says lines of at most 200 characters to the players of the lobby. A leave takes
-him back to the lobby. Each room runs one game on the first map, with its packs, in the mode DeathMatch, for at most 16
-players, sends the state of its world to its own players alone, goes to the player who entered it first after its
+the rooms, each with its settings, the names of the players of the lobby and the last lines of its chat when he enters
+it, and the rooms and the players again each time they change. From the lobby, a player creates a room with its
+settings: its name, its mode, its limit of players, its limit of kills, its packs on or off and its map. The name loses
+the spaces at its two ends, and holds 1 to 50 characters and no control character. Two rooms can hold the same name.
+The mode is DeathMatch. The limit of players is 4, 6, 8, 10, 12, 14 or 16, and the limit of kills is 10, 20, 40, 60, 80
+or 100, as the lists `LIMITS` and `KILLS` of `crates/arena-protocol` say. The map is one of the list `MAPS` of
+`crates/arena-sim`, which holds the first map, "Grey map", alone. The server refuses a setting out of these rules with
+its reason, and the player stays in the lobby. A player also joins a room by its id, unless it is full or does not
+exist, or quick joins a room with a free place, else a new room with the default settings of `Settings::new` of
+`crates/arena-protocol`: 10 players, 20 kills, packs and the first map, with a random name of two words that no other
+room holds. He says lines of at most 200 characters to the players of the lobby. A leave takes him back to the lobby.
+Each room runs one game on the map of its settings, in the mode DeathMatch, for at most its limit of players, with
+packs only when its settings ask for them, and keeps its limit of kills. It sends the state of its world to its own
+players alone, goes to the player who entered it first after its
 creator when the creator leaves, and ends with its last player. The server keeps the link of a client for as long as
 its connection lives: it sends the client a ping of WebSocket each second, counts each frame of the client as a sign of
 life, a pong too, and ends the link of a connection that sends nothing for 5 seconds, so a player who sends no intents
@@ -22,7 +30,8 @@ stays on the server; and
 `crates/arena-client`, the client, which shows the lobby of that server after its sign-in screen: the rooms, each
 with its name, its mode and its count of players, the buttons Quick Join and "Create a new room", the players of the
 lobby and its chat, whose field sends a line with Enter, a line that shows when the server sends it back. A click on a
-button or on the row of a room asks the server, and the client plays a fighter in the room where the server puts the
+button or on the row of a room asks the server, and "Create a new room" asks for a room of the default settings with
+the name `Come and join my room !`. The client plays a fighter in the room where the server puts the
 player, under the name with which he signs in, with the keys and the mouse, until Escape takes him back to the
 lobby. It draws the world of the server as characters, with the name of each fighter over its
 figure, the bar of the life of the player over his own fighter, a red veil over the whole view that fades in a quarter
@@ -265,7 +274,8 @@ fix what your change broke, and report what was broken before.
   `--listen <address>` gives. It puts a pack of life on each spot of the map, or, with `--pickups air`, packs of life
   at random points of the air, or, with `--pickups doom`, packs of death there, so that a person can see each kind. It
   prints one line when it starts, one with the name of the player when a player joins or leaves, and one with the names
-  of the player and of the room when a player creates a room or enters one, and it runs until you stop it:
+  of the player and of the room when a player enters a room, or creates one, with the settings of the room, and it runs
+  until you stop it:
   `kill <pid>` sends SIGTERM, and the server prints one line and exits
   with 0. Do not start it with `cargo run` through `script/build-slot.sh`: the slot would stay held for as long as the
   server runs, and the builds of the other worktrees would wait for it.

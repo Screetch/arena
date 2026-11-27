@@ -5,8 +5,8 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use arena_protocol::{
-  Answer, Client, Declined, Hello, Lobby, Misnamed, Mode, Refusal, Room, RoomId, STATE_EVERY, Said,
-  Server, Shared, Steps, VERSION, Welcome,
+  Answer, Client, Declined, Hello, Lobby, Misnamed, Refusal, Room, RoomId, STATE_EVERY, Said,
+  Server, Settings, Shared, Steps, VERSION, Welcome,
 };
 use arena_sim::clip::{Clip, Effect};
 use arena_sim::map::FIRST;
@@ -48,8 +48,8 @@ fn message(message: &Server) -> Heard {
 
 /// The room that the server lists first.
 fn room() -> Room {
-  let (name, creator) = ("Quiet Harbor".to_owned(), "Hello".to_owned());
-  Room { id: RoomId(1), name, creator, mode: Mode::DeathMatch, players: 1, limit: 16 }
+  let (settings, creator) = (Settings::new("Quiet Harbor".to_owned()), "Hello".to_owned());
+  Room { id: RoomId(1), settings, creator, players: 1 }
 }
 
 /// A session that joined as `Hello`, that the server welcomed in its lobby, and, when `quick`, put
@@ -217,7 +217,7 @@ fn the_welcome_leads_to_the_lobby_whose_requests_wait_for_the_answer_of_the_serv
   assert_eq!(chat(&session), Some(vec!["Bob: hi".to_owned(), "Hello: hello".to_owned()]));
   for (asked, request) in [
     (Asked::Quick, Client::QuickJoin),
-    (Asked::Create, Client::Create),
+    (Asked::Create, Client::Create(Settings::new("Come and join my room !".to_owned()))),
     (Asked::Join(RoomId(1)), Client::Join(RoomId(1))),
   ] {
     session.ask(asked);

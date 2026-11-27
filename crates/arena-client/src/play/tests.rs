@@ -2,7 +2,7 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-use arena_protocol::{Answer, Client, Mode, Room, RoomId, Server, VERSION, Welcome};
+use arena_protocol::{Answer, Client, Room, RoomId, Server, Settings, VERSION, Welcome};
 use arena_sim::clip::Clip;
 use arena_sim::map::FIRST;
 use arena_sim::moves::{Burst, Fighter, Id, Intents, Key as Move, PackKind, Placing, START, Spray};
@@ -105,8 +105,8 @@ fn the_time_of_the_window_plays_40_steps_a_second_and_at_most_5_in_a_frame() {
   let script = Script::new();
   let answer = Answer::Joined { player: Id(1), name: "Player".to_owned() };
   let welcome = Server::Welcome(Welcome { version: VERSION, answer }).encode();
-  let (name, mode) = ("Quiet Harbor".to_owned(), Mode::DeathMatch);
-  let room = Room { id: RoomId(1), name, creator: String::new(), mode, players: 1, limit: 16 };
+  let settings = Settings::new("Quiet Harbor".to_owned());
+  let room = Room { id: RoomId(1), settings, creator: String::new(), players: 1 };
   let entered = Heard::Message(Server::Entered(room).encode());
   script.borrow_mut().heard.push_back(vec![Heard::Opened, Heard::Message(welcome), entered]);
   let mut play = Play::new([1600, 1000], Rc::clone(&script));

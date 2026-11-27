@@ -3,7 +3,7 @@ use std::rc::Rc;
 use std::cell::RefCell;
 
 use arena_protocol::{
-  Answer, Client, Hello, Lobby, Mode, Refusal, Room, RoomId, Server, VERSION, Welcome,
+  Answer, Client, Hello, Lobby, Refusal, Room, RoomId, Server, Settings, VERSION, Welcome,
 };
 use arena_sim::moves::{Id, Intents, Key as Move};
 use winit::keyboard::{Key, NamedKey};
@@ -29,8 +29,8 @@ fn welcome(answer: Answer) -> Heard {
 type Shared<T> = Rc<RefCell<T>>;
 
 fn entered() -> Heard {
-  let (name, mode) = ("Quiet Harbor".to_owned(), Mode::DeathMatch);
-  let room = Room { id: RoomId(1), name, creator: String::new(), mode, players: 1, limit: 16 };
+  let settings = Settings::new("Quiet Harbor".to_owned());
+  let room = Room { id: RoomId(1), settings, creator: String::new(), players: 1 };
   Heard::Message(Server::Entered(room).encode())
 }
 
