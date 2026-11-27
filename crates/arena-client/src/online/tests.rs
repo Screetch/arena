@@ -459,6 +459,38 @@ fn the_end_of_a_round_logs_the_win_and_shows_each_fighter_at_once_where_it_rose(
   panic!("the round ends");
 }
 
+/// The player kills the other fighter in a world that ends its rounds at 1 kill: at the step where
+/// the server raises the player at the end, the predicted fighter of the player shows at that
+/// point, with its full life, no kill and the protection of a fighter that rose.
+#[test]
+fn the_predicted_fighter_of_the_player_shows_at_the_point_where_the_server_raised_it() {
+  const OTHER: Id = Id(9);
+  let net = Net::new(Faults::default());
+  {
+    let mut server = net.borrow_mut();
+    server.world().end_rounds_at(1);
+    assert!(server.world().add(OTHER, 1));
+    server.name(OTHER, "Other");
+  }
+  let mut session = connected(&net);
+  let aim = [START[0] + 100.0, START[1] - 60.0];
+  let firing = Intents { keys: [false; 5], aim, button: true, slot: 2, role: 3 };
+  let mut wounded = false;
+  for step in 0..400 {
+    play(&mut session, &net, firing);
+    let (raised, other) = (server(&net, ME), server(&net, OTHER));
+    if wounded && other.life == other.most() {
+      let shown = session.me().expect("the fighter of the client");
+      assert!(SPAWNS.contains(&[raised.x, raised.y]), "{raised:?}");
+      assert_eq!(shown, &raised, "step {step}");
+      assert_eq!((shown.life, shown.kills), (shown.most(), 0));
+      return;
+    }
+    wounded = other.life < other.most();
+  }
+  panic!("the round ends");
+}
+
 /// An effect that the fighter of the player starts.
 fn air_jump(by: Id) -> Start {
   let at = [START[0], START[1]];

@@ -159,10 +159,15 @@ impl Packs {
   /// and that waits no more, or packs at random points of the air from `chance`.
   pub(super) fn sync(&mut self, map: &Map, chance: &mut impl Chance) {
     self.syncs += 1;
-    let Some(placing) = self.placing else { return };
-    if !self.syncs.is_multiple_of(EVERY) {
-      return;
+    if self.syncs.is_multiple_of(EVERY) {
+      self.check(map, chance);
     }
+  }
+
+  /// Checks the packs: a heal on each spot that no pack holds and that waits no more, or packs at
+  /// random points of the air from `chance`.
+  fn check(&mut self, map: &Map, chance: &mut impl Chance) {
+    let Some(placing) = self.placing else { return };
     let Self { spots, standing, count, .. } = self;
     for spot in spots.iter_mut() {
       if standing.iter().any(|pack| (pack.x, pack.y) == (spot.x, spot.y)) {
@@ -197,14 +202,16 @@ impl Packs {
     }
   }
 
-  /// Places the packs again for a new round: no pack stands, each spot waits for no check, and
-  /// the next sync checks the packs.
-  pub(super) fn again(&mut self) {
+  /// Places the packs again for a new round, at once: the packs of the old round end, each spot
+  /// waits for no check, the packs of a first check stand, and the next check comes after the
+  /// syncs of a second, as in a new world.
+  pub(super) fn again(&mut self, map: &Map, chance: &mut impl Chance) {
     self.standing.clear();
     for spot in &mut self.spots {
       spot.wait = 0;
     }
-    self.syncs = (self.syncs / EVERY + 1) * EVERY - 1;
+    self.syncs = 0;
+    self.check(map, chance);
   }
 
   /// The fighter `id` takes each pack near its feet, the oldest first, unless it has no life:

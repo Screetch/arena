@@ -8,8 +8,12 @@ impl<C: Chance> World<C> {
   /// Ends a round at the step where a kill brings a fighter to `kills` kills, from now on. That
   /// step logs [`Line::Won`] last. Then each fighter rises at one of the [`SPAWNS`] as after a
   /// death, with its full life and no kill, the shots, the effects, the drops in flight and the
-  /// takes of packs end, and the packs place again from the next sync. The stuck shots and the
-  /// stains stay. The next round starts at the next step.
+  /// takes of packs end, and the packs place again at that step, as the first check of a new
+  /// world does, so that the round starts at the next step with its packs, whatever the step
+  /// of the end is among the syncs. Only a kill counts: a flight out of the top, a fall out of
+  /// the world and a take of a pack of death count for nobody. The stuck shots and the stains
+  /// stay: they are marks of the map that no fighter owns, as a fighter that leaves leaves its
+  /// stuck shots, so the next round plays on the map as the last one left it.
   ///
   /// [`SPAWNS`]: super::SPAWNS
   pub fn end_rounds_at(&mut self, kills: u32) {
@@ -45,7 +49,7 @@ impl<C: Chance> World<C> {
     }
     shots.clear();
     bursts.clear();
-    packs.again();
+    packs.again(&self.map, chance);
     self.calm();
   }
 
