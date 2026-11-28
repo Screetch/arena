@@ -5,8 +5,8 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use arena_protocol::{
-  Answer, Client, Declined, Hello, Lobby, Misnamed, Refusal, Room, RoomId, STATE_EVERY, Said,
-  Server, Settings, Shared, Steps, VERSION, Welcome,
+  Answer, Client, Declined, Hello, Lobby, Member, Misnamed, Refusal, Room, RoomId, STATE_EVERY,
+  Said, Server, Settings, Shared, Steps, VERSION, Welcome,
 };
 use arena_sim::clip::{Clip, Effect};
 use arena_sim::map::FIRST;
@@ -268,6 +268,28 @@ fn escape_in_a_room_sends_one_leave_and_the_lobby_shows_again_with_its_chat() {
   let lines = ["Bob: hi", "Bob: hi", "Ann: yo", "Ann: yo"].map(str::to_owned);
   assert_eq!((session.playing(), chat(&session)), (false, Some(lines.to_vec())));
   assert_eq!(session.title(), "arena: lobby");
+}
+
+/// A roster that comes while the leave waits for the server still counts, and the lobby drops it.
+#[test]
+fn a_session_keeps_the_last_players_of_its_room_and_drops_them_in_the_lobby() {
+  let mut session = welcomed(true);
+  assert_eq!(session.roster(), Some(&[][..]));
+  let member = |id: u32, name: &str| Member { id: Id(id), name: name.to_owned() };
+  let both = vec![member(2, "Bob"), member(4, "Hello")];
+  hear(&mut session, message(&Server::Roster(vec![member(4, "Hello")])));
+  hear(&mut session, message(&Server::Roster(both.clone())));
+  assert_eq!(session.roster(), Some(both.as_slice()));
+  session.back();
+  let three = vec![member(2, "Bob"), member(4, "Hello"), member(5, "Ann")];
+  hear(&mut session, message(&Server::Roster(three.clone())));
+  assert_eq!(session.roster(), Some(three.as_slice()));
+  hear(&mut session, message(&Server::Lobby(Lobby::default())));
+  assert_eq!(session.roster(), None);
+  assert_eq!(session.ended(), None);
+  session.ask(Asked::Quick);
+  hear(&mut session, message(&Server::Entered(room())));
+  assert_eq!(session.roster(), Some(&[][..]));
 }
 
 #[test]

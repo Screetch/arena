@@ -12,7 +12,8 @@
 //! that the server started and that the client did not predict, as the hits of the shots. Each
 //! line of the log of the fights that a shown step started enters the log of the player, a hit
 //! that wounds the fighter of the player shows the red veil, and the death of that fighter keeps
-//! the name of its killer.
+//! the name of its killer. The client keeps the players of its room as the server said them last,
+//! until the player goes back to the lobby.
 //! No code here waits for a message, reads a clock or starts a thread: the frames give the time,
 //! and the transport gives what came.
 
@@ -31,7 +32,8 @@ use std::collections::{BTreeMap, VecDeque};
 use std::mem;
 
 use arena_protocol::{
-  Answer, Client, Declined, Error, Hello, REPEATS, Refusal, Server, State, Steps, VERSION, Welcome,
+  Answer, Client, Declined, Error, Hello, Member, REPEATS, Refusal, Server, State, Steps, VERSION,
+  Welcome,
 };
 use arena_sim::clip::Clip;
 use arena_sim::map::FIRST;
@@ -172,6 +174,8 @@ struct Playing {
   pending: VecDeque<(u32, Intents)>,
   /// What the client shows, from the first state that it got.
   seen: Option<Seen>,
+  /// The players of the room, its creator first, as the server said them last.
+  roster: Vec<Member>,
 }
 
 struct Seen {
@@ -340,6 +344,14 @@ impl<T: Transport> Session<T> {
     joined.refusal.take()
   }
 
+  /// The players of the room of the player, its creator first, as the server said them last, while
+  /// he is in a room.
+  #[cfg_attr(not(test), expect(dead_code, reason = "no screen shows the players of a room"))]
+  pub(crate) fn roster(&self) -> Option<&[Member]> {
+    let (_, playing) = self.room()?;
+    Some(&playing.roster)
+  }
+
   /// Says whether the player is in a room.
   pub(crate) fn playing(&self) -> bool {
     self.room().is_some()
@@ -459,6 +471,9 @@ impl Joined {
       }
       (Place::Lobby | Place::Asking | Place::Creating, Server::Chat(said)) => {
         self.hall.hear(said, arrival == Arrival::Chat);
+      }
+      (Place::Room(playing) | Place::Leaving(playing), Server::Roster(roster)) => {
+        playing.roster = roster;
       }
       (Place::Asking | Place::Creating, Server::Entered(_)) => {
         self.place = Place::Room(Box::default());

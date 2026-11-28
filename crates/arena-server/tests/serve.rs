@@ -17,8 +17,8 @@ use std::process::Command;
 use std::time::Duration;
 
 use arena_protocol::{
-  Answer, Client, Declined, Hello, KILLS, LIMITS, Lobby, MapId, Mode, REPEATS, Refusal, Room,
-  RoomId, Said, Server, Settings, Shared, State, Steps, VERSION, Welcome,
+  Answer, Client, Declined, Hello, KILLS, LIMITS, Lobby, MapId, Member, Mode, REPEATS, Refusal,
+  Room, RoomId, Said, Server, Settings, Shared, State, Steps, VERSION, Welcome,
 };
 use arena_server::{Error, run, serve};
 use arena_sim::map::FIRST;
@@ -103,16 +103,38 @@ async fn joined(socket: &mut Socket, role: u8) -> Id {
   }
 }
 
-/// The next state that `socket` receives.
+/// The next state that `socket` receives. A roster of its room before it passes, since a test of
+/// the world reads none.
 async fn state(socket: &mut Socket) -> State {
-  match received(socket).await {
-    Server::State(state) => state,
+  loop {
+    match received(socket).await {
+      Server::State(state) => return state,
+      Server::Roster(_) => {}
+      other => panic!("{other:?}"),
+    }
+  }
+}
+
+/// The next message that `socket` receives that is neither a state nor a roster of its room.
+async fn told(socket: &mut Socket) -> Server {
+  loop {
+    let message = heard(socket).await;
+    if !matches!(message, Server::Roster(_)) {
+      return message;
+    }
+  }
+}
+
+/// The players of the room of `socket`, from the next message that it receives that is no state.
+async fn roster(socket: &mut Socket) -> Vec<Member> {
+  match heard(socket).await {
+    Server::Roster(roster) => roster,
     other => panic!("{other:?}"),
   }
 }
 
 /// The next message that `socket` receives that is no state.
-async fn told(socket: &mut Socket) -> Server {
+async fn heard(socket: &mut Socket) -> Server {
   let waited = async {
     loop {
       let message = received(socket).await;
@@ -424,6 +446,47 @@ async fn a_player_leaves_for_the_lobby_the_room_passes_on_and_ends_with_its_last
   send(&mut one, &Client::Leave).await;
   assert_eq!(told(&mut one).await, Server::Lobby(ended.clone()));
   assert_eq!(lobby(&mut three).await, ended);
+}
+
+fn members(players: &[(Id, &str)]) -> Vec<Member> {
+  players.iter().map(|&(id, name)| Member { id, name: name.to_owned() }).collect()
+}
+
+/// Each player of a room gets its players, the creator first, when he enters it and each time a
+/// player enters it or leaves it, so the next creator comes first when the creator leaves. A player
+/// in the lobby or in another room gets none of them.
+#[tokio::test]
+async fn each_player_of_a_room_gets_its_players_at_each_change_and_no_other_player_does() {
+  let address = started().await;
+  let (mut one, first) = signed(address, "One").await;
+  lobby(&mut one).await;
+  entered(&mut one, &create("Mine")).await;
+  assert_eq!(roster(&mut one).await, members(&[(first, "One")]));
+  let (mut two, second) = signed(address, "Two").await;
+  lobby(&mut two).await;
+  entered(&mut two, &Client::Join(RoomId(1))).await;
+  let both = members(&[(first, "One"), (second, "Two")]);
+  assert_eq!((roster(&mut one).await, roster(&mut two).await), (both.clone(), both));
+  let (mut three, third) = signed(address, "Three").await;
+  lobby(&mut three).await;
+  entered(&mut three, &Client::Join(RoomId(1))).await;
+  let all = members(&[(first, "One"), (second, "Two"), (third, "Three")]);
+  for socket in [&mut one, &mut two, &mut three] {
+    assert_eq!(roster(socket).await, all);
+  }
+  let (mut apart, alone) = signed(address, "Apart").await;
+  lobby(&mut apart).await;
+  entered(&mut apart, &create("Other")).await;
+  assert_eq!(roster(&mut apart).await, members(&[(alone, "Apart")]));
+  send(&mut one, &Client::Leave).await;
+  let passed = members(&[(second, "Two"), (third, "Three")]);
+  assert_eq!((roster(&mut two).await, roster(&mut three).await), (passed.clone(), passed));
+  assert!(matches!(heard(&mut one).await, Server::Lobby(_)));
+  three.close(None).await.expect("the client closes");
+  assert_eq!(roster(&mut two).await, members(&[(second, "Two")]));
+  assert!(matches!(heard(&mut one).await, Server::Lobby(_)));
+  send(&mut apart, &Client::Leave).await;
+  assert!(matches!(heard(&mut apart).await, Server::Lobby(_)));
 }
 
 /// A line of the chat goes to each player in the lobby and to no player in a room, who gets the
