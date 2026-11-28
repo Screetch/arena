@@ -168,16 +168,16 @@ impl Default for Options {
   }
 }
 
-/// The players of the room of the player, its creator first, with the player and the role that he
-/// asks for his fighter.
+/// The players of the room of the player, its creator first, with the player and the role of his
+/// fighter.
 #[derive(Clone, Copy, Debug)]
 pub struct Roster<'a> {
   /// The player himself.
   pub me: Id,
   /// The players of the room, its creator first.
   pub players: &'a [Member],
-  /// The role that the player asks for his fighter, from 1 to 3, which the fighter takes at its
-  /// next step.
+  /// The role of the fighter of the player as the client predicts it, from 1 to 3, or 0, the
+  /// spectator, while the client predicts no fighter for him.
   pub role: u8,
 }
 

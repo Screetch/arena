@@ -13,7 +13,7 @@ use super::{Showing, Stage};
 use crate::font::Font;
 use crate::lobby::Cursor;
 use crate::login::Fault;
-use crate::online::fake::{Faults, Net, Script};
+use crate::online::fake::{End, Faults, Net, Script};
 use crate::online::{Heard, Transport};
 use crate::picture::Mark;
 
@@ -560,8 +560,8 @@ fn class<T: Transport>(stage: &Stage<T>) -> u8 {
 }
 
 /// On the menu, a click on the card of a role, or its key of the row or of the numpad, sends that
-/// role with the first weapon at the next step, and the menu stays open on that card. The card of
-/// the spectator and the key 0 send no other role. The menu opens on the role that C took.
+/// role with the first weapon at the next step, and the menu stays open. The card of the spectator
+/// and the key 0 send no other role.
 #[test]
 fn a_card_or_its_key_on_the_menu_sends_its_role_and_the_spectator_sends_none() {
   let script = Script::new();
@@ -581,7 +581,6 @@ fn a_card_or_its_key_on_the_menu_sends_its_role_and_the_spectator_sends_none() {
   press(&mut stage, &letter(KeyCode::KeyC, "c"));
   press(&mut stage, &letter(KeyCode::Digit3, "3"));
   press(&mut stage, &named(KeyCode::Escape, NamedKey::Escape));
-  assert_eq!(class(&stage), 2);
   let mut now = 0.0;
   let mut step = |stage: &mut Stage<_>| {
     now += 0.025;
@@ -590,12 +589,70 @@ fn a_card_or_its_key_on_the_menu_sends_its_role_and_the_spectator_sends_none() {
   };
   assert_eq!(step(&mut stage), Some((2, 3)));
   click(&mut stage, [106.0, 112.0]);
-  assert_eq!((step(&mut stage), class(&stage)), (Some((1, 1)), 1));
+  assert_eq!(step(&mut stage), Some((1, 1)));
   press(&mut stage, &letter(KeyCode::Digit2, "\u{e9}"));
-  assert_eq!((step(&mut stage), class(&stage)), (Some((2, 1)), 2));
+  assert_eq!(step(&mut stage), Some((2, 1)));
   press(&mut stage, &letter(KeyCode::Numpad3, "3"));
-  assert_eq!((step(&mut stage), class(&stage)), (Some((3, 1)), 3));
+  assert_eq!(step(&mut stage), Some((3, 1)));
   click(&mut stage, [52.0, 112.0]);
   press(&mut stage, &letter(KeyCode::Digit0, "0"));
-  assert_eq!((step(&mut stage), class(&stage)), (Some((3, 1)), 3));
+  assert_eq!(step(&mut stage), Some((3, 1)));
+}
+
+/// The chosen card of the menu shows the role of the fighter that the client predicts for the
+/// player: the spectator while it has none, then the role of the hello, the role that C asked
+/// before the menu opened, and the role that a card or its key asks, from the next step. The card
+/// of the spectator and the key 0 change nothing, and the server takes the same role.
+#[test]
+fn the_chosen_card_follows_the_role_of_the_fighter_of_the_player() {
+  let net = Net::new(Faults::default());
+  net.borrow_mut().lobby = true;
+  let mut stage = Stage::new([700, 500], Net::end(&net), None);
+  for key in [letter(KeyCode::KeyH, "H"), letter(KeyCode::KeyI, "i"), enter()] {
+    press(&mut stage, &key);
+  }
+  let escape = named(KeyCode::Escape, NamedKey::Escape);
+  // The first frame owes half a step, so that each later frame owes one step whatever the
+  // rounding of its time.
+  stage.frame(-0.0125);
+  let mut now = 0.0;
+  let mut step = |stage: &mut Stage<End>| {
+    now += 0.025;
+    stage.frame(now);
+    net.borrow_mut().step();
+    class(stage)
+  };
+  let hall = (1..20).find(|_| {
+    step(&mut stage);
+    stage.play().lobby().is_some()
+  });
+  assert!(hall.is_some());
+  click(&mut stage, [428.95, 28.0]);
+  let entered = (1..20).find(|_| {
+    step(&mut stage);
+    stage.play().playing()
+  });
+  assert!(entered.is_some());
+  press(&mut stage, &escape);
+  assert_eq!(class(&stage), 0);
+  let first = (0..20).map(|_| step(&mut stage)).find(|&role| role != 0);
+  assert_eq!(first, Some(1));
+  press(&mut stage, &escape);
+  press(&mut stage, &letter(KeyCode::KeyC, "c"));
+  press(&mut stage, &escape);
+  assert_eq!(class(&stage), 2);
+  // The menu played a step at Escape, which the next frame owes, so that frame plays none.
+  click(&mut stage, [106.0, 112.0]);
+  assert_eq!([step(&mut stage), step(&mut stage)], [2, 1]);
+  press(&mut stage, &letter(KeyCode::Digit2, "\u{e9}"));
+  assert_eq!([step(&mut stage), step(&mut stage)], [2, 2]);
+  press(&mut stage, &letter(KeyCode::Numpad3, "3"));
+  assert_eq!([step(&mut stage), step(&mut stage)], [3, 3]);
+  click(&mut stage, [52.0, 112.0]);
+  press(&mut stage, &letter(KeyCode::Digit0, "0"));
+  assert_eq!([step(&mut stage), step(&mut stage)], [3, 3]);
+  for _ in 0..4 {
+    step(&mut stage);
+  }
+  assert_eq!(net.borrow_mut().world().fighters()[&Id(1)].role, 3);
 }
