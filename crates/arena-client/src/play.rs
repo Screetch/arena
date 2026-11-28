@@ -182,10 +182,10 @@ impl<T: Transport> Play<T> {
     self.session.back();
   }
 
-  /// The players of the room of the player, its creator first, with the player, while he is in a
-  /// room.
+  /// The players of the room of the player, its creator first, with the player and the role of the
+  /// fighter that the client predicts for him, while he is in a room.
   pub fn roster(&self) -> Option<Roster<'_>> {
-    let role = self.intents.role;
+    let role = self.session.me().map_or(0, |fighter| fighter.role);
     self.session.roster().map(|(me, players)| Roster { me, players, role })
   }
 
