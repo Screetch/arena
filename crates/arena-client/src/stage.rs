@@ -264,12 +264,14 @@ impl<T: Transport> Stage<T> {
     if let Some(menu) = &mut self.menu {
       menu.tick();
     }
-    // A refusal that comes once the player cancelled the screen shows nowhere, since he no longer
-    // asks for that room.
-    if let Some(refusal) = self.play.refusal()
-      && let Some(creation) = &mut self.creation
-    {
-      creation.refuse(refusal);
+    // A refusal that comes once the player cancelled the screen or closed the menu shows nowhere,
+    // since he no longer looks at what he asked.
+    if let Some(refusal) = self.play.refusal() {
+      match (&mut self.creation, &mut self.menu) {
+        (Some(creation), _) => creation.refuse(refusal),
+        (None, Some(menu)) => menu.refuse(refusal),
+        (None, None) => {}
+      }
     }
     if self.signing {
       self.login.tick();
@@ -315,12 +317,15 @@ impl<T: Transport> Stage<T> {
     }
   }
 
-  /// Does what the player picked on the menu: the menu closes, and Exit asks to go back to the
-  /// lobby. The play takes the pointer where it stands.
+  /// Does what the player picked on the menu: a kick goes to the server and the menu stays, and
+  /// else the menu closes, with the change of the room or the leave for the lobby sent. The play
+  /// takes the pointer where it stands.
   fn picked(&mut self, picked: Option<Picked>) {
     match picked {
       Some(Picked::Continue) => {}
       Some(Picked::Exit) => self.play.back(),
+      Some(Picked::Change(change)) => self.play.change(change),
+      Some(Picked::Kick(kicked)) => return self.play.kick(kicked),
       None => return,
     }
     self.menu = None;

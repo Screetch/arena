@@ -3,10 +3,10 @@
 //! frame measures the characters of the world that the server shows, and of the interface of the
 //! player over it.
 
-use arena_protocol::Declined;
+use arena_protocol::{Change, Declined};
 use arena_sim::clip::{Clip, FPS};
 use arena_sim::map::FIRST;
-use arena_sim::moves::{Intents, Key as Move};
+use arena_sim::moves::{Id, Intents, Key as Move};
 use winit::keyboard::{Key, KeyCode, NamedKey, PhysicalKey};
 
 use crate::feed::Feed;
@@ -153,9 +153,20 @@ impl<T: Transport> Play<T> {
     self.session.ask(asked);
   }
 
-  /// Takes why the server refused the last create of the player, once it did.
+  /// Takes why the server refused the last create of the player, or the last kick or change of
+  /// his room, once it did.
   pub fn refusal(&mut self) -> Option<Declined> {
     self.session.refusal()
+  }
+
+  /// Asks the server to kick the player `kicked` out of the room of the player, while he is in it.
+  pub fn kick(&mut self, kicked: Id) {
+    self.session.kick(kicked);
+  }
+
+  /// Asks the server to change the map or the mode of the room of the player, while he is in it.
+  pub fn change(&mut self, change: Change) {
+    self.session.change(change);
   }
 
   /// Says whether the player is in a room.

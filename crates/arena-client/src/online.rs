@@ -33,8 +33,8 @@ use std::collections::{BTreeMap, VecDeque};
 use std::mem;
 
 use arena_protocol::{
-  Answer, Client, Declined, Error, Hello, Member, REPEATS, Refusal, Server, State, Steps, VERSION,
-  Welcome,
+  Answer, Change, Client, Declined, Error, Hello, Member, REPEATS, Refusal, Server, State, Steps,
+  VERSION, Welcome,
 };
 use arena_sim::clip::Clip;
 use arena_sim::map::FIRST;
@@ -132,7 +132,8 @@ struct Joined {
   hall: Hall,
   place: Place,
   arrival: Arrival,
-  /// Why the server refused the last create, until the stage takes it.
+  /// Why the server refused the last create, or the last kick or change of the room of the
+  /// player, until the stage takes it.
   refusal: Option<Declined>,
 }
 
@@ -339,7 +340,27 @@ impl<T: Transport> Session<T> {
     matches!(joined.place, Place::Lobby | Place::Asking | Place::Creating).then_some(&joined.hall)
   }
 
-  /// Takes why the server refused the last create of the player, once it did.
+  /// Asks the server to kick the player `kicked` out of the room of the player, while he is in it.
+  pub(crate) fn kick(&mut self, kicked: Id) {
+    self.rule(&Client::Kick(kicked));
+  }
+
+  /// Asks the server to change the map or the mode of the room of the player, while he is in it.
+  pub(crate) fn change(&mut self, change: Change) {
+    self.rule(&Client::Change(change));
+  }
+
+  /// Sends `ruling`, a kick or a change, while the player is in a room and asked no leave.
+  fn rule(&mut self, ruling: &Client) {
+    if let Link::Joined(joined) = &self.link
+      && let Place::Room(_) = joined.place
+    {
+      self.transport.send(ruling.encode());
+    }
+  }
+
+  /// Takes why the server refused the last create of the player, or the last kick or change of his
+  /// room, once it did.
   pub(crate) fn refusal(&mut self) -> Option<Declined> {
     let Link::Joined(joined) = &mut self.link else { return None };
     joined.refusal.take()
@@ -474,6 +495,9 @@ impl Joined {
       }
       (Place::Room(playing) | Place::Leaving(playing), Server::Roster(roster)) => {
         playing.roster = roster;
+      }
+      (Place::Room(_) | Place::Leaving(_), Server::Declined(declined)) => {
+        self.refusal = Some(declined);
       }
       (Place::Room(_) | Place::Leaving(_), Server::Kicked(room)) => {
         self.place = Place::Lobby;

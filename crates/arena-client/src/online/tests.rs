@@ -5,8 +5,8 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use arena_protocol::{
-  Answer, Client, Declined, Hello, Lobby, Member, Misnamed, Refusal, Room, RoomId, STATE_EVERY,
-  Said, Server, Settings, Shared, Steps, VERSION, Welcome,
+  Answer, Client, Declined, Hello, Lobby, MapId, Member, Misnamed, Mode, Refusal, Room, RoomId,
+  STATE_EVERY, Said, Server, Settings, Shared, Steps, VERSION, Welcome,
 };
 use arena_sim::clip::{Clip, Effect};
 use arena_sim::map::FIRST;
@@ -294,6 +294,34 @@ fn a_kick_shows_the_lobby_again_and_its_chat_says_from_which_room() {
     assert_eq!(chat(&session), Some(lines.to_vec()));
     assert_eq!((sent(&session), session.ended()), (vec![Client::QuickJoin], None));
   }
+}
+
+/// A kick and a change go to the server from a room alone, never from the lobby or while a leave
+/// waits, and a refusal of one waits for the stage, once, while the player stays in his room.
+#[test]
+fn a_kick_and_a_change_go_to_the_server_from_a_room_and_a_refusal_waits_for_the_stage_once() {
+  let mut session = welcomed(false);
+  sent(&session);
+  let map = arena_protocol::Change::Map(MapId(0));
+  session.kick(Id(2));
+  session.change(map);
+  assert_eq!(sent(&session), []);
+  session.ask(Asked::Quick);
+  hear(&mut session, message(&Server::Entered(room())));
+  sent(&session);
+  let mode = arena_protocol::Change::Mode(Mode::DeathMatch);
+  session.kick(Id(2));
+  session.change(map);
+  session.change(mode);
+  assert_eq!(sent(&session), [Client::Kick(Id(2)), Client::Change(map), Client::Change(mode)]);
+  hear(&mut session, message(&Server::Declined(Declined::NotCreator)));
+  assert_eq!((session.refusal(), session.refusal()), (Some(Declined::NotCreator), None));
+  assert_eq!((session.playing(), session.ended()), (true, None));
+  session.back();
+  sent(&session);
+  session.kick(Id(2));
+  hear(&mut session, message(&Server::Declined(Declined::Absent)));
+  assert_eq!((sent(&session), session.refusal()), (vec![], Some(Declined::Absent)));
 }
 
 /// A roster that comes while the leave waits for the server still counts, and the lobby drops it.

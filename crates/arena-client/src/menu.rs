@@ -7,16 +7,16 @@
 
 use std::f64::consts::TAU;
 
-use arena_protocol::{Member, Mode};
+use arena_protocol::{Change, Declined, Member};
 use arena_sim::moves::Id;
 use winit::keyboard::{Key, NamedKey};
 
-use crate::creation::{LIST_EDGE, alone, combo, maps, named, said};
+use crate::creation::{LIST_EDGE, MODES, alone, combo, maps, named, said};
 use crate::font::Family;
 use crate::lobby::{Cursor, GREEN, bars, dim, glowing, label, text};
 use crate::login::{GREY, Looks, look};
 use crate::picture::{Anchor, Line, Mark, curve, outline};
-use crate::stage::{Part, STAGE};
+use crate::stage::{Part, STAGE, sentence};
 
 /// The left edge, the top, the width and the height of the first card of a class, and the step
 /// from a card to the next.
@@ -141,10 +141,16 @@ pub enum Picked {
   Continue,
   /// The player leaves the room for the lobby.
   Exit,
+  /// The creator kicks the player of the id, and the menu stays open: its rows follow the players
+  /// that the server sends next.
+  Kick(Id),
+  /// The creator changes the map or the mode of the room, and the menu closes.
+  Change(Change),
 }
 
 /// The menu: the row that the player chose, the parts of it under the pointer, the slider that he
-/// drags with the value under the pointer, and the frames that the note still shows.
+/// drags with the value under the pointer, and the refusal that the note shows with the frames for
+/// which it still shows.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Menu {
   /// The player of the chosen row, or none for the first row. A row whose player leaves gives the
@@ -153,7 +159,7 @@ pub struct Menu {
   hover: Option<Target>,
   pressed: Option<Target>,
   drag: Option<(Slider, u8)>,
-  note: u32,
+  note: Option<(Declined, u32)>,
 }
 
 /// A part of the menu that the pointer can press.
@@ -207,7 +213,8 @@ impl Menu {
 
   /// Lets go the button of the pointer at `at`: a drag sets the value under the pointer in
   /// `options`, and a press and a release on the same part do what it does. A part that only the
-  /// creator rules shows the note to a player who is not the creator.
+  /// creator rules shows the note to a player who is not the creator, and sends nothing. Kick picks
+  /// the player of the chosen row, and Change map and Change mode the value that their list holds.
   pub fn release(
     &mut self,
     at: [f64; 2],
@@ -224,23 +231,26 @@ impl Menu {
     let hit = pressed.filter(|&pressed| Some(pressed) == target)?;
     if self.dead(hit, roster) {
       if !roster.host() {
-        self.note = NOTE_FRAMES;
+        self.refuse(Declined::NotCreator);
       }
       return None;
     }
     match hit {
       Target::Continue => return Some(Picked::Continue),
       Target::Exit => return Some(Picked::Exit),
+      Target::Kick => return roster.players.get(self.row(roster)).map(|row| Picked::Kick(row.id)),
+      Target::ChangeMap => return Some(Picked::Change(Change::Map(maps()[0].0))),
+      Target::ChangeMode => return Some(Picked::Change(Change::Mode(MODES[0]))),
       Target::Mute => options.volume = if options.volume == 0 { 100 } else { 0 },
       Target::Player(row) => self.chosen = roster.players.get(row).map(|player| player.id),
-      Target::Slider(_)
-      | Target::Kick
-      | Target::MapList
-      | Target::ChangeMap
-      | Target::ModeList
-      | Target::ChangeMode => {}
+      Target::Slider(_) | Target::MapList | Target::ModeList => {}
     }
     None
+  }
+
+  /// Shows why the server refused a kick or a change of the player in the note.
+  pub fn refuse(&mut self, declined: Declined) {
+    self.note = Some((declined, NOTE_FRAMES));
   }
 
   /// The pointer of the system: the hand over a part that the pointer can press, and the arrow
@@ -251,7 +261,7 @@ impl Menu {
 
   /// Plays one frame of the note.
   pub fn tick(&mut self) {
-    self.note = self.note.saturating_sub(1);
+    self.note = self.note.filter(|&(_, frames)| frames > 1).map(|(why, frames)| (why, frames - 1));
   }
 
   /// The parts that draw the menu for `roster` and `options`, in their order: the ground, the
@@ -282,14 +292,14 @@ impl Menu {
     parts.extend(self.rows(roster, &width));
     parts.push(self.button(Target::Kick, roster));
     let lists =
-      [(MAP, maps()[0].1, Target::ChangeMap), (MODE, named(Mode::DeathMatch), Target::ChangeMode)];
+      [(MAP, maps()[0].1, Target::ChangeMap), (MODE, named(MODES[0]), Target::ChangeMode)];
     for (rect, value, change) in lists {
       let list = combo(rect, value, true, (1.0, LIST_EDGE));
       parts.extend(list.map(|part| guest(part, host)));
       parts.push(self.button(change, roster));
     }
-    if self.note > 0 {
-      parts.push(note(self.note));
+    if let Some((declined, frames)) = self.note {
+      parts.push(note(declined, frames));
     }
     parts
   }
@@ -562,12 +572,17 @@ fn speaker(muted: bool) -> Vec<Mark> {
   marks
 }
 
-/// The note "You're not the host" at the opacity of its last `frames`.
-fn note(frames: u32) -> Part {
+/// The note of `declined` at the opacity of its last `frames`: "You're not the host" when the
+/// player is not the creator, else the reason of the server.
+fn note(declined: Declined, frames: u32) -> Part {
+  let reason = match declined {
+    Declined::NotCreator => "You're not the host".to_owned(),
+    _ => sentence(&declined.to_string()),
+  };
   let opacity = f64::from(frames.min(NOTE_FADE)) / f64::from(NOTE_FADE);
   let back = Mark::Faded { opacity: 0.85, marks: vec![Mark::Fill { rect: NOTE, colour: BLACK }] };
   let [x, y, w, h] = NOTE;
-  let words = text("You're not the host", [x + w / 2.0, y + h / 2.0], 14.0, WHITE, Anchor::Centre);
+  let words = text(&reason, [x + w / 2.0, y + h / 2.0], 14.0, WHITE, Anchor::Centre);
   Part { rect: NOTE, marks: vec![Mark::Faded { opacity, marks: vec![back, words] }] }
 }
 

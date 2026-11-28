@@ -792,6 +792,59 @@ mod tests {
     );
   }
 
+  /// The events of the room panel of the menu of its creator, in their order.
+  fn ruled() -> [Felt; 8] {
+    fn click(menu: &mut Menu, room: &Seat, at: [f64; 2]) {
+      let mut options = room.options;
+      menu.press(at, roster(room));
+      menu.release(at, roster(room), &mut options);
+    }
+    [
+      |menu, room| click(menu, room, [300.0, 150.0]),
+      |menu, room| menu.point([600.0, 95.0], roster(room)),
+      |menu, room| menu.press([600.0, 95.0], roster(room)),
+      |menu, room| {
+        let mut options = room.options;
+        menu.release([600.0, 95.0], roster(room), &mut options);
+      },
+      |_, room| {
+        room.players.remove(2);
+      },
+      |menu, _| menu.refuse(Declined::Absent),
+      |menu, _| (0..120).for_each(|_| menu.tick()),
+      |_, _| {},
+    ]
+  }
+
+  /// Each event of the room panel of the menu, at the scale 3.42 of a window of 1440 by 900 points
+  /// at a density of 2, draws again only the parts that it changes, as the parts and the texts
+  /// alone that the screen keeps count them, each with the pixels of its texture: each part at
+  /// first; the row that the choice leaves, the row that it takes and Kick, which turns live; Kick
+  /// over; Kick down; Kick over when the kick goes to the server; the back of the first row, which
+  /// the choice takes again, the back of the row that the kicked player left to the next one, and
+  /// Kick, which turns dead on the row of the player, when the roster drops the kicked player; the
+  /// note of the refusal; none when the note ends; and none for a frame with no change.
+  #[test]
+  fn each_event_of_the_room_panel_of_the_menu_draws_again_only_the_parts_that_it_changes() {
+    let gpu = Gpu::held();
+    let mut screen = Screen::new(gpu.painter(), Map { blocks: &[], ramps: &[], ..FIRST });
+    let (mut menu, mut room) = (Menu::default(), four());
+    let mut counts = Vec::new();
+    for event in [(|_, _| {}) as Felt].into_iter().chain(ruled()) {
+      event(&mut menu, &mut room);
+      let (size, shown) = (room.size, Shown::default());
+      let view = View::new(&FIRST, size);
+      counts.push(redrawn(&mut screen, fit(size), |screen| {
+        gpu.painted(size, |target| {
+          screen.menu(&view, &shown, &menu, (roster(&room), room.options), target);
+        });
+      }));
+    }
+    let (parts, pixels): (Vec<usize>, Vec<u32>) = counts.into_iter().unzip();
+    assert_eq!(parts, [26, 3, 1, 1, 1, 3, 1, 0, 0]);
+    assert_eq!(pixels, [4_965_109, 188_880, 30_160, 30_160, 30_160, 188_880, 103_298, 0, 0]);
+  }
+
   /// The parts of the menu of a guest with the note, the button of the sound under the pointer and
   /// the volume dragged, on a target whose stage starts between two pixels, stay within 2 in each
   /// channel of one picture of all their marks in their order over the back of the world: a part

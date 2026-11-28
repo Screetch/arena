@@ -1,4 +1,4 @@
-use arena_protocol::Member;
+use arena_protocol::{Change, Declined, MapId, Member, Mode};
 use arena_sim::moves::Id;
 use winit::keyboard::{Key, NamedKey};
 
@@ -402,13 +402,15 @@ fn each_button_shows_its_look_up_over_and_down() {
   assert_eq!(shown(&menu, options), shape.parts());
 }
 
+/// A click chooses a row, Kick shows its looks on the row of another player and picks his kick,
+/// and Change map and Change mode pick the map and the mode that their lists hold.
 #[test]
-fn a_click_chooses_a_row_and_kick_shows_its_looks_on_the_row_of_another_player() {
+fn a_click_chooses_a_row_whose_kick_kick_picks_and_each_change_picks_the_value_of_its_list() {
   let four = players(4);
   let mut options = Options::default();
   let mut menu = Menu::default();
   assert_eq!(click(&mut menu, KICK, roster(&four, 0), &mut options), None);
-  assert_eq!(menu.note, 0);
+  assert_eq!(menu.note, None);
   assert_eq!(click(&mut menu, [300.0, 150.0], roster(&four, 0), &mut options), None);
   menu.point([300.0, 175.0], roster(&four, 0));
   let mut shape = Shape { chosen: 2, over: Some(3), kick: Some(RED_UP), ..Shape::default() };
@@ -420,10 +422,17 @@ fn a_click_chooses_a_row_and_kick_shows_its_looks_on_the_row_of_another_player()
   menu.press(KICK, roster(&four, 0));
   shape.kick = Some([[0x77, 0x23, 0x23], [0x91, 0x3d, 0x3d]]);
   assert_eq!(drawn(&menu, roster(&four, 0), options), shape.parts());
-  for at in [KICK, [400.0, 205.0], CHANGE_MAP, [400.0, 240.0], CHANGE_MODE] {
-    assert_eq!(click(&mut menu, at, roster(&four, 0), &mut options), None);
+  let picks = [
+    (KICK, Some(Picked::Kick(Id(2)))),
+    ([400.0, 205.0], None),
+    (CHANGE_MAP, Some(Picked::Change(Change::Map(MapId(0))))),
+    ([400.0, 240.0], None),
+    (CHANGE_MODE, Some(Picked::Change(Change::Mode(Mode::DeathMatch)))),
+  ];
+  for (at, picked) in picks {
+    assert_eq!(click(&mut menu, at, roster(&four, 0), &mut options), picked);
   }
-  assert_eq!((menu.note, options), (0, Options::default()));
+  assert_eq!((menu.note, options), (None, Options::default()));
   let left = [four[0].clone(), four[1].clone(), four[3].clone()];
   let shape = Shape { names: vec!["Name  (you)", "Cible 1", "Cible 3"], ..Shape::default() };
   assert_eq!(
@@ -483,17 +492,12 @@ fn a_guest_who_clicks_a_part_of_the_room_sees_the_note_which_fades_in_its_last_2
   let mut options = Options::default();
   let mut menu = Menu::default();
   for at in [[300.0, 150.0], KICK, [400.0, 205.0], CHANGE_MAP, [400.0, 240.0], CHANGE_MODE] {
-    menu.note = 0;
+    menu.note = None;
     assert_eq!(click(&mut menu, at, roster(&four, 1), &mut options), None);
-    assert_eq!(menu.note, 120);
+    assert_eq!(menu.note, Some((Declined::NotCreator, 120)));
   }
   assert_eq!(menu.chosen, None);
-  let note = |opacity: f64| {
-    let rect = [240.0, 200.0, 220.0, 40.0];
-    let back = Mark::Faded { opacity: 0.85, marks: vec![Mark::Fill { rect, colour: [0; 3] }] };
-    let words = text("You're not the host", [350.0, 220.0], 14.0, WHITE, Anchor::Centre);
-    Part { rect, marks: vec![Mark::Faded { opacity, marks: vec![back, words] }] }
-  };
+  let note = |opacity: f64| note("You're not the host", opacity);
   assert_eq!(parts(&menu, roster(&four, 1), options).last(), Some(&note(1.0)));
   for _ in 0..110 {
     menu.tick();
@@ -504,7 +508,33 @@ fn a_guest_who_clicks_a_part_of_the_room_sees_the_note_which_fades_in_its_last_2
   }
   assert_eq!(parts(&menu, roster(&four, 1), options).len(), 26);
   menu.tick();
-  assert_eq!(menu.note, 0);
+  assert_eq!(menu.note, None);
+}
+
+/// The note of `words` at `opacity`.
+fn note(words: &str, opacity: f64) -> Part {
+  let rect = [240.0, 200.0, 220.0, 40.0];
+  let back = Mark::Faded { opacity: 0.85, marks: vec![Mark::Fill { rect, colour: [0; 3] }] };
+  let words = text(words, [350.0, 220.0], 14.0, WHITE, Anchor::Centre);
+  Part { rect, marks: vec![Mark::Faded { opacity, marks: vec![back, words] }] }
+}
+
+/// A refusal of the server shows its reason in the note, as a sentence, and the refusal of a
+/// player who is not the creator shows the note of a guest.
+#[test]
+fn a_refusal_of_the_server_shows_its_reason_in_the_note_for_120_frames() {
+  let four = players(4);
+  let mut menu = Menu::default();
+  menu.refuse(Declined::Absent);
+  let shown = |menu: &Menu| parts(menu, roster(&four, 0), Options::default()).pop();
+  assert_eq!(shown(&menu), Some(note("The player is not in the room.", 1.0)));
+  menu.refuse(Declined::NotCreator);
+  assert_eq!(shown(&menu), Some(note("You're not the host", 1.0)));
+  (0..120).for_each(|_| menu.tick());
+  assert_eq!(
+    (menu.note, shown(&menu).map(|part| part.rect)),
+    (None, Some([562.0, 230.0, 110.0, 22.0]))
+  );
 }
 
 #[test]

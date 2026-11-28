@@ -145,7 +145,7 @@ mod tests {
   use std::time::{Duration, Instant};
 
   use arena_protocol::{
-    Answer, Client, Hello, Refusal, RoomId, Server, Settings, VERSION, Welcome,
+    Answer, Change, Client, Hello, MapId, Refusal, RoomId, Server, Settings, VERSION, Welcome,
   };
   use arena_server::serve;
   use arena_sim::clip::Clip;
@@ -161,6 +161,7 @@ mod tests {
   use crate::creation::Creation;
   use crate::font::Family;
   use crate::lobby::{Asked, Lobby};
+  use crate::menu::{Menu, Options, Picked, Roster};
   use crate::online::{Heard, Seen, Session, Transport};
   use crate::picture::Mark;
   use crate::stage::Choice;
@@ -352,6 +353,63 @@ mod tests {
     sessions[1].back();
     heeded(&mut sessions, |sessions| shows(&sessions[1], "1/16"));
     assert!(sessions[0].playing() && shows(&sessions[1], "Bob: hi all"));
+  }
+
+  /// What a click at the point `at` of the menu of `session` picks.
+  fn picked(menu: &mut Menu, session: &Session<Socket>, at: [f64; 2]) -> Option<Picked> {
+    let (me, players) = session.roster().expect("the player is in a room");
+    let roster = Roster { me, players };
+    menu.press(at, roster);
+    menu.release(at, roster, &mut Options::default())
+  }
+
+  /// The creator of a room chooses the row of the second player on the menu and kicks him, who
+  /// stands in the lobby again with the line of the kick, then changes the map on the menu, and
+  /// the room plays a new round, whose line of the change his log shows.
+  #[test]
+  #[expect(
+    clippy::disallowed_methods,
+    reason = "the test polls the sessions as the frames of a window do, with a pause between two"
+  )]
+  fn the_creator_kicks_a_player_and_changes_the_map_through_the_menu() {
+    let (_server, url) = server(Placing::Spots);
+    let mut sessions = [Session::new(Socket::new(&url)), Session::new(Socket::new(&url))];
+    sessions[0].join("Ann", true);
+    heeded(&mut sessions, |sessions| sessions[0].playing());
+    sessions[1].join("Bob", true);
+    let two = |session: &Session<Socket>| session.roster().is_some_and(|(_, all)| all.len() == 2);
+    heeded(&mut sessions, |sessions| two(&sessions[0]));
+    let mut menu = Menu::default();
+    assert_eq!(picked(&mut menu, &sessions[0], [300.0, 120.0]), None);
+    let bob = sessions[0].roster().map(|(_, all)| all[1].id).expect("Bob plays in the room");
+    assert_eq!(picked(&mut menu, &sessions[0], [600.0, 95.0]), Some(Picked::Kick(bob)));
+    sessions[0].kick(bob);
+    let told = |session: &Session<Socket>| {
+      session
+        .lobby()
+        .is_some_and(|hall| hall.lines().any(|(line, _)| line.starts_with("You were kicked from ")))
+    };
+    heeded(&mut sessions, |sessions| told(&sessions[1]));
+    heeded(&mut sessions, |sessions| sessions[0].roster().is_some_and(|(_, all)| all.len() == 1));
+    let change = Change::Map(MapId(0));
+    assert_eq!(picked(&mut menu, &sessions[0], [600.0, 205.0]), Some(Picked::Change(change)));
+    sessions[0].change(change);
+    let changed = |session: &Session<Socket>| {
+      session
+        .scene()
+        .is_some_and(|scene| scene.feed.lines().iter().any(|line| line.verb == "changed the map"))
+    };
+    let end = Instant::now() + LIMIT;
+    let ann = &mut sessions[0];
+    while !changed(ann) {
+      assert!(Instant::now() < end, "the log shows the change of the map in time");
+      ann.hear(1);
+      if ready(ann) {
+        ann.step(intents(1, 1, &[], false, [0.0; 2]));
+      }
+      thread::sleep(Duration::from_millis(5));
+    }
+    assert!(ann.playing() && ann.refusal().is_none());
   }
 
   /// Says whether fewer than 3 steps of intents of `session` wait for the server, as of its last
