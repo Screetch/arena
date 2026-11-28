@@ -1,5 +1,6 @@
 //! The lines of the log of the fights, which a step of the world makes as [`Start::Line`] for
-//! each kill, each leave of the world, each take of a doom and each end of a round.
+//! each kill, each leave of the world, each take of a doom and each end of a round, by a win or
+//! by a change of the map or of the mode.
 //!
 //! [`Start::Line`]: super::Start::Line
 
@@ -26,6 +27,10 @@ pub enum Line {
   Doomed(Id),
   /// The kill of the fighter brought it to the limit of kills of its world, and ended the round.
   Won(Id),
+  /// The fighter, the creator of the room of the world, changed its map, and ended the round.
+  ChangedMap(Id),
+  /// The fighter, the creator of the room of the world, changed its mode, and ended the round.
+  ChangedMode(Id),
 }
 
 impl Line {
@@ -35,7 +40,9 @@ impl Line {
     | Self::FellOffMap(id)
     | Self::FlewTooNearTheSun(id)
     | Self::Doomed(id)
-    | Self::Won(id)) = self;
+    | Self::Won(id)
+    | Self::ChangedMap(id)
+    | Self::ChangedMode(id)) = self;
     id
   }
 
@@ -47,6 +54,8 @@ impl Line {
       Self::FlewTooNearTheSun(_) => "flew too near the sun",
       Self::Doomed(_) => "may R.I.P",
       Self::Won(_) => "won the round",
+      Self::ChangedMap(_) => "changed the map",
+      Self::ChangedMode(_) => "changed the mode",
     }
   }
 
@@ -54,7 +63,17 @@ impl Line {
   pub fn object(self) -> Option<Id> {
     match self {
       Self::Killed { of, .. } => Some(of),
-      Self::FellOffMap(_) | Self::FlewTooNearTheSun(_) | Self::Doomed(_) | Self::Won(_) => None,
+      Self::FellOffMap(_)
+      | Self::FlewTooNearTheSun(_)
+      | Self::Doomed(_)
+      | Self::Won(_)
+      | Self::ChangedMap(_)
+      | Self::ChangedMode(_) => None,
     }
+  }
+
+  /// Says whether the line ends the round, after which each fighter rises at once for the next.
+  pub fn ends_round(self) -> bool {
+    matches!(self, Self::Won(_) | Self::ChangedMap(_) | Self::ChangedMode(_))
   }
 }

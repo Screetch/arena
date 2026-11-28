@@ -1,8 +1,18 @@
 //! The rounds of a world: each fighter counts the kills of the round that the log of the fights
 //! gives to him, and in a world with a limit of kills, the kill that brings a fighter to the limit
-//! ends the round.
+//! ends the round. A change of the map or of the mode starts a new round at once.
 
 use super::{Chance, Fighter, Id, Line, Start, State, World};
+use crate::map::Map;
+
+/// What the creator of the room of a world changes, which starts a new round at once.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Change {
+  /// The map of the world, on which the new round plays.
+  Map(Map),
+  /// The mode of the room, the set of rules that the caller holds.
+  Mode,
+}
 
 impl<C: Chance> World<C> {
   /// Ends a round at the step where a kill brings a fighter to `kills` kills, from now on. That
@@ -18,6 +28,21 @@ impl<C: Chance> World<C> {
   /// [`SPAWNS`]: super::SPAWNS
   pub fn end_rounds_at(&mut self, kills: u32) {
     self.state.limit = Some(kills);
+  }
+
+  /// Starts a new round at once for the `change` of the fighter `by`, as the end of a round does
+  /// after the step that ends it, also when the world plays that map already: the next step logs
+  /// [`Line::ChangedMap`] or [`Line::ChangedMode`] first. A new map takes the place of the old
+  /// one with no mark: the stuck shots and the stains of the old map end.
+  pub fn change(&mut self, by: Id, change: Change) {
+    let line = match change {
+      Change::Map(map) => {
+        self.map = map;
+        Line::ChangedMap(by)
+      }
+      Change::Mode => Line::ChangedMode(by),
+    };
+    self.restart(line);
   }
 
   /// Counts each kill of the step for its killer, and ends the round at the first kill that
@@ -36,13 +61,13 @@ impl<C: Chance> World<C> {
       }
     }
     if let Some(winner) = won {
-      self.end(winner);
+      self.restart(Line::Won(winner));
     }
   }
 
-  /// Ends the round that `winner` won.
-  fn end(&mut self, winner: Id) {
-    self.started.push(Start::Line(Line::Won(winner)));
+  /// Logs `line`, which ends the round, and starts the next one.
+  fn restart(&mut self, line: Line) {
+    self.started.push(Start::Line(line));
     let State { fighters, chance, shots, bursts, packs, .. } = &mut self.state;
     for fighter in fighters.values_mut() {
       fighter.renew(&mut *chance);
@@ -50,14 +75,19 @@ impl<C: Chance> World<C> {
     shots.clear();
     bursts.clear();
     packs.again(&self.map, chance);
-    self.calm();
+    self.calm(line);
   }
 
-  /// Ends the effects, the drops in flight and the takes of packs that play.
-  pub(super) fn calm(&mut self) {
+  /// Ends the effects, the drops in flight and the takes of packs that play at the end of a round
+  /// that `line` logs, and also the stuck shots and the stains when it changed the map.
+  pub(super) fn calm(&mut self, line: Line) {
     self.effects.clear();
     self.drops.live.clear();
     self.takes.clear();
+    if let Line::ChangedMap(_) = line {
+      self.state.stuck.clear();
+      self.drops.stamps.clear();
+    }
   }
 }
 

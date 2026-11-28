@@ -1,8 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use arena_protocol::{
-  Answer, Client, Declined, Hello, Lobby, Misnamed, Refusal, RoomId, STATE_EVERY, Said, Server,
-  Settings, Steps, VERSION, Welcome,
+  Answer, Change, Client, Declined, Hello, Lobby, MapId, Misnamed, Mode, Refusal, RoomId,
+  STATE_EVERY, Said, Server, Settings, Steps, VERSION, Welcome,
 };
 use arena_sim::moves::{Id, Intents, Placing};
 
@@ -283,13 +283,14 @@ fn a_create_says_the_name_and_the_settings_of_the_room() {
   assert_eq!(said, [Do::Say(created.to_owned()), Do::Say(entered.to_owned())]);
 }
 
-/// The intents, the leave and the kick of a player in the lobby, which the client of a kicked
-/// player sends until it learns of the kick, change nothing and end no link.
+/// The intents, the leave, the kick and the change of a player in the lobby, which the client of a
+/// kicked player sends until it learns of the kick, change nothing and end no link.
 #[test]
 fn a_request_of_a_room_from_a_player_in_the_lobby_does_nothing() {
   let mut hall = Hall::new(Placing::Spots);
   let id = signed(&mut hall, "One");
-  for bytes in [still(), Client::Leave.encode(), Client::Kick(id).encode()] {
+  let change = Client::Change(Change::Mode(Mode::DeathMatch)).encode();
+  for bytes in [still(), Client::Leave.encode(), Client::Kick(id).encode(), change] {
     assert_eq!(hall.hear(id, &bytes), []);
   }
   assert!(hall.players.contains_key(&id));
@@ -308,4 +309,19 @@ fn a_kick_says_the_names_of_the_creator_of_the_player_and_of_the_room() {
     .collect();
   let kicked = "player 1 One kicks the player 2 Two out of the room Mine";
   assert_eq!(said, [Do::Say(kicked.to_owned())]);
+}
+
+#[test]
+fn a_change_says_the_names_of_the_creator_and_of_the_room_and_the_new_setting() {
+  let mut hall = Hall::new(Placing::Spots);
+  let one = signed(&mut hall, "One");
+  hall.hear(one, &create());
+  let mut said = |change| -> Vec<Do> {
+    let done = hall.hear(one, &Client::Change(change).encode());
+    done.into_iter().filter(|one| matches!(one, Do::Say(_))).collect()
+  };
+  let map = "player 1 One changes the room Mine to the map Grey map";
+  assert_eq!(said(Change::Map(MapId(0))), [Do::Say(map.to_owned())]);
+  let mode = "player 1 One changes the room Mine to the mode DeathMatch";
+  assert_eq!(said(Change::Mode(Mode::DeathMatch)), [Do::Say(mode.to_owned())]);
 }

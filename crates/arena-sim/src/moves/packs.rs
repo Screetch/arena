@@ -202,13 +202,13 @@ impl Packs {
     }
   }
 
-  /// Places the packs again for a new round, at once: the packs of the old round end, each spot
-  /// waits for no check, the packs of a first check stand, and the next check comes after the
-  /// syncs of a second, as in a new world.
+  /// Places the packs again for a new round on `map`, at once: the packs of the old round end,
+  /// each spot of `map` waits for no check, the packs of a first check stand, and the next check
+  /// comes after the syncs of a second, as in a new world.
   pub(super) fn again(&mut self, map: &Map, chance: &mut impl Chance) {
     self.standing.clear();
-    for spot in &mut self.spots {
-      spot.wait = 0;
+    if let Some(placing) = self.placing {
+      self.place(placing, map);
     }
     self.syncs = 0;
     self.check(map, chance);

@@ -11,8 +11,8 @@ use arena_protocol::{
 use arena_sim::clip::{Clip, Effect};
 use arena_sim::map::FIRST;
 use arena_sim::moves::{
-  Cue, Fighter, Id, Impact, Intents, Key, Line, Pack, PackKind, Placing, SPAWNS, START, Seeded,
-  Shot, Spawn, Start, Take, Taking, World,
+  Change, Cue, Fighter, Id, Impact, Intents, Key, Line, Pack, PackKind, Placing, SPAWNS, START,
+  Seeded, Shot, Spawn, Start, Take, Taking, World,
 };
 
 use super::fake::{End, Faults, Net, Script};
@@ -539,6 +539,41 @@ fn the_predicted_fighter_of_the_player_shows_at_the_point_where_the_server_raise
   panic!("the round ends");
 }
 
+/// The server changes the mode of the room for the player, with no kill: the log shows the line of
+/// the change in his colour, the other fighter shows at once where it rose, and the predicted
+/// fighter of the player shows at the point where the server raised it.
+#[test]
+fn a_change_of_the_mode_logs_its_line_and_shows_each_fighter_at_once_where_it_rose() {
+  const FOE: Id = Id(9);
+  let net = Net::new(Faults::default());
+  {
+    let mut server = net.borrow_mut();
+    assert!(server.world().add(FOE, 1));
+    server.name(FOE, "Other");
+  }
+  let mut session = connected(&net);
+  for _ in 0..30 {
+    play(&mut session, &net, idle());
+  }
+  net.borrow_mut().world().change(ME, Change::Mode);
+  for step in 0..60 {
+    play(&mut session, &net, idle());
+    let Some(scene) = session.scene() else { continue };
+    let Some(last) = scene.feed.lines().back() else { continue };
+    let shown = &scene.fighters[&FOE];
+    assert_eq!(
+      (last.subject.as_str(), last.verb, last.colour),
+      ("Player", "changed the mode", MINE)
+    );
+    assert!(SPAWNS.iter().any(|&[x, _]| shown.x.to_bits() == x.to_bits()), "{}", shown.x);
+    let raised = server(&net, ME);
+    assert!(SPAWNS.iter().any(|&[x, _]| raised.x.to_bits() == x.to_bits()), "{raised:?}");
+    assert_eq!(session.me(), Some(&raised), "step {step}");
+    return;
+  }
+  panic!("the log shows the change");
+}
+
 /// An effect that the fighter of the player starts.
 fn air_jump(by: Id) -> Start {
   let at = [START[0], START[1]];
@@ -547,10 +582,12 @@ fn air_jump(by: Id) -> Start {
 }
 
 /// A predicted effect of the player that the server confirms plays on, unless the server ends a
-/// round at its step, which ends it.
+/// round at its step, by a win or by a change of the map or of the mode, which ends it.
 #[test]
 fn the_end_of_a_round_ends_each_effect_that_the_client_predicted_before_it() {
-  for (end, plays) in [(Vec::new(), true), (vec![Start::Line(Line::Won(Id(9)))], false)] {
+  let ends = [Line::Won(Id(9)), Line::ChangedMap(Id(9)), Line::ChangedMode(Id(9))];
+  let ended = ends.map(|line| (vec![Start::Line(line)], false));
+  for (end, plays) in [(Vec::new(), true)].into_iter().chain(ended) {
     let mut forecast = super::forecast::Forecast::new(ME);
     forecast.step(1, &[air_jump(ME)], 0);
     let mut starts = vec![air_jump(ME)];

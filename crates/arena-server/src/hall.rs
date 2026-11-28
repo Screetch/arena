@@ -9,8 +9,8 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use arena_protocol::{
-  Answer, Client, Declined, Error, Hello, Lobby, Refusal, RoomId, Said, Server, Settings, VERSION,
-  Welcome, named, settled, spoken,
+  Answer, Change, Client, Declined, Error, Hello, Lobby, Refusal, RoomId, Said, Server, Settings,
+  VERSION, Welcome, named, settled, spoken,
 };
 use arena_sim::moves::{Chance, Id, Placing, ROLES, Seeded};
 
@@ -118,7 +118,8 @@ impl Hall {
   }
 
   /// Hears a message of the client of the link `id`: first its hello, then the requests of its
-  /// player in the lobby, or the intents, the leave and the kicks of its player in a room. A
+  /// player in the lobby, or the intents, the leave, the kicks and the changes of its player in a
+  /// room. A
   /// request of a room from a player in the lobby does nothing, since the client of a player whom
   /// the creator kicked plays on until it learns of the kick. Any other message ends the link.
   pub(crate) fn hear(&mut self, id: Id, bytes: &[u8]) -> Vec<Do> {
@@ -141,9 +142,13 @@ impl Hall {
           self.arrive(id, &mut done);
         }
         (Place::Room(room), Ok(Client::Kick(kicked))) => self.kick(id, room, kicked, &mut done),
-        (Place::Lobby(_), Ok(Client::Intents(_) | Client::Leave | Client::Kick(_))) => {
-          return done;
+        (Place::Room(room), Ok(Client::Change(change))) => {
+          self.change(id, room, change, &mut done);
         }
+        (
+          Place::Lobby(_),
+          Ok(Client::Intents(_) | Client::Leave | Client::Kick(_) | Client::Change(_)),
+        ) => return done,
         (Place::Lobby(_), Ok(Client::Create(settings))) => self.create(id, settings, &mut done),
         (Place::Lobby(_), Ok(Client::Join(room))) => self.join(id, room, &mut done),
         (Place::Lobby(_), Ok(Client::QuickJoin)) => self.quick(id, &mut done),
@@ -338,6 +343,20 @@ impl Hall {
       "player {by} {creator} kicks the player {out} {player} out of the room {name}"
     )));
     self.arrive(kicked, done);
+  }
+
+  /// Lets the player `id`, in the room `room`, change its map or its mode, which the lobby lists
+  /// next, unless [`Room::change`] declines it.
+  fn change(&mut self, id: Id, room: RoomId, change: Change, done: &mut Vec<Do>) {
+    let held = self.rooms.get_mut(&room).expect("a room of a player");
+    match held.change(id, change) {
+      Ok(setting) => {
+        let (creator, name) = (&self.players[&id].name, held.name());
+        let said = format!("player {} {creator} changes the room {name} to {setting}", id.0);
+        done.push(Do::Say(said));
+      }
+      Err(refused) => done.push(declined(id, refused)),
+    }
   }
 
   /// Sends the line of the player `id` to each player in the lobby, unless [`spoken`] refuses it.

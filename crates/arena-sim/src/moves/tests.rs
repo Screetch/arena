@@ -17,8 +17,8 @@ use std::collections::BTreeMap;
 
 use super::shot::{Kind, Launch};
 use super::{
-  Burst, Drop, Drops, Fighter, Id, Intents, Key, Line, PackKind, Placing, SPAWNS, START, Seeded,
-  Shot, Spawn, Spray, Start, State, World,
+  Burst, Change, Drop, Drops, Fighter, Id, Intents, Key, Line, PackKind, Placing, SPAWNS, START,
+  Seeded, Shot, Spawn, Spray, Start, State, World,
 };
 use crate::clip::{Clip, Effect};
 use crate::map::{Block, FIRST, Map};
@@ -651,6 +651,64 @@ fn a_round_ends_at_the_kill_that_brings_a_fighter_to_the_limit() {
   for later in 1..=40 {
     bout(&mut world, firing, step + later);
     assert_eq!(points(&world), points(&fresh), "step {later} after the end");
+  }
+}
+
+/// A change of the map or of the mode by the fighter, after its kill and while its shots fly and
+/// stain the map, and a hand sticks one of them in the map, starts a new round at once: each
+/// fighter rises at one of the [`SPAWNS`] with its full life and no kill, the shots, the effects,
+/// the drops in flight and the takes end, the packs of a new world stand, and the next step logs
+/// the line of the change first. A change of the map ends the stuck shots and the stains too, and
+/// a change of the mode keeps them. A world from a copy of the state before the change, which gets
+/// the same change, gives the same steps and the same state.
+#[test]
+fn a_change_of_the_map_or_of_the_mode_starts_a_new_round_at_once() {
+  let mut fresh = World::new(FIRST, Seeded::new(1));
+  fresh.place(Placing::Spots);
+  for _ in 0..40 {
+    fresh.frame();
+  }
+  let points = |world: &World<Seeded>| -> Vec<_> {
+    world.packs().iter().map(|pack| (pack.kind, pack.x, pack.y)).collect()
+  };
+  let changes = [
+    (Change::Map(FIRST), Line::ChangedMap(ME), "changed the map", false),
+    (Change::Mode, Line::ChangedMode(ME), "changed the mode", true),
+  ];
+  for (change, line, verb, marked) in changes {
+    let (mut world, intents, _) = arena(&["3", "820", "1750", "1"]);
+    world.place(Placing::Spots);
+    let firing = Intents { slot: 2, button: true, aim: [950.0, 1700.0], ..intents };
+    let mut step = 0;
+    while world.fighters()[&ME].kills == 0
+      || world.shots().is_empty()
+      || world.drops().stamps().is_empty()
+    {
+      step += 1;
+      assert!(step < 2000, "the fighter kills");
+      bout(&mut world, firing, step);
+    }
+    world.state.stuck.push(world.shots()[0].clone());
+    let mut copy = World::from_state(FIRST, world.state().clone());
+    world.change(ME, change);
+    copy.change(ME, change);
+    for fighter in world.fighters().values() {
+      let risen = (fighter.life, fighter.kills, fighter.down_time, fighter.safe, fighter.last_hit);
+      assert_eq!(risen, (fighter.most(), 0, 0, 10, None), "{fighter:?}");
+      assert!(SPAWNS.contains(&[fighter.x, fighter.y]), "{fighter:?}");
+    }
+    assert!(world.shots().is_empty() && world.state().bursts.is_empty());
+    assert!(world.effects().is_empty() && world.drops().live().is_empty());
+    assert!(world.takes().is_empty());
+    let marks = (!world.stuck().is_empty(), !world.drops().stamps().is_empty());
+    assert_eq!(marks, (marked, marked));
+    assert_eq!(points(&world), points(&fresh));
+    let started = bout(&mut world, firing, step + 1);
+    assert_eq!(bout(&mut copy, firing, step + 1), started);
+    assert_eq!(copy.state(), world.state());
+    assert_eq!(started.first(), Some(&Start::Line(line)));
+    let said = (line.subject(), line.verb(), line.object(), line.ends_round());
+    assert_eq!(said, (ME, verb, None, true));
   }
 }
 

@@ -80,6 +80,17 @@ fn the_end_of_a_round_logs_its_line_in_yellow_for_the_player_and_in_grey_else() 
   death(50, 5, Line::Won(Id(3)), ("2", "won the round", "", OTHER), None);
 }
 
+/// The fighter of the player changes the map of the room at the step 5 of 50, then its mode, and
+/// another fighter does each: each line shows with no message, in yellow for the player and in
+/// grey for the other.
+#[test]
+fn a_change_of_the_map_or_of_the_mode_logs_its_line_in_yellow_for_the_player_and_in_grey_else() {
+  death(50, 5, Line::ChangedMap(ME), ("0", "changed the map", "", MINE), None);
+  death(50, 5, Line::ChangedMode(ME), ("0", "changed the mode", "", MINE), None);
+  death(50, 5, Line::ChangedMap(Id(3)), ("2", "changed the map", "", OTHER), None);
+  death(50, 5, Line::ChangedMode(Id(3)), ("2", "changed the mode", "", OTHER), None);
+}
+
 /// The log keeps the last 4 lines, each in its colour, with an empty name for a fighter with no
 /// name, and a second kill starts the message again with its name.
 #[test]

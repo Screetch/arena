@@ -17,8 +17,8 @@ use std::process::Command;
 use std::time::Duration;
 
 use arena_protocol::{
-  Answer, Client, Declined, Hello, KILLS, LIMITS, Lobby, MapId, Member, Mode, REPEATS, Refusal,
-  Room, RoomId, Said, Server, Settings, Shared, State, Steps, VERSION, Welcome,
+  Answer, Change, Client, Declined, Hello, KILLS, LIMITS, Lobby, MapId, Member, Mode, REPEATS,
+  Refusal, Room, RoomId, Said, Server, Settings, Shared, State, Steps, VERSION, Welcome,
 };
 use arena_server::{Error, run, serve};
 use arena_sim::map::FIRST;
@@ -976,5 +976,68 @@ async fn a_kick_from_another_player_of_the_creator_or_of_a_stranger_is_declined(
   let all = members(&[(first, "One"), (second, "Two"), (stranger, "Apart")]);
   for socket in [&mut one, &mut two, &mut apart] {
     assert_eq!(roster(socket).await, all);
+  }
+}
+/// The lines of the log of the fights that the steps of `state` started.
+fn lines(state: &State) -> Vec<Line> {
+  let line = |start: &Start| if let Start::Line(line) = start { Some(*line) } else { None };
+  state.shared.starts.iter().flatten().filter_map(line).collect()
+}
+
+/// The creator kills the other player, then changes the mode of the room, then its map, each the
+/// one that it plays already. Each change starts a new round at once, of which both players see the
+/// same state: the step of the change logs its line first, and each fighter stands at one of the
+/// [`SPAWNS`] with its full life and no kill.
+#[tokio::test]
+async fn a_change_of_the_mode_or_of_the_map_by_the_creator_starts_a_new_round_at_once() {
+  let address = started().await;
+  let (mut one, creator) = signed(address, "One").await;
+  lobby(&mut one).await;
+  entered(&mut one, &create("Mine")).await;
+  let (mut two, _) = signed(address, "Two").await;
+  lobby(&mut two).await;
+  entered(&mut two, &Client::Join(RoomId(1))).await;
+  let aim = [START[0] + 100.0, START[1] - 60.0];
+  let firing = Intents { keys: [false; 5], aim, button: true, slot: 2, role: 3 };
+  send(&mut one, &Client::Intents(Steps { sequence: 1, intents: [firing; REPEATS] })).await;
+  until(&mut one, |state| fighters(&state.shared)[&creator].kills == 1).await;
+  let changes = [
+    (Change::Mode(Mode::DeathMatch), Line::ChangedMode(creator)),
+    (Change::Map(MapId(0)), Line::ChangedMap(creator)),
+  ];
+  for (change, line) in changes {
+    send(&mut one, &Client::Change(change)).await;
+    let logged = move |state: &State| lines(state).contains(&line);
+    let (first, second) = tokio::join!(until(&mut one, logged), until(&mut two, logged));
+    assert_eq!(first.shared, second.shared);
+    let step = first.shared.starts.iter().find(|started| started.contains(&Start::Line(line)));
+    assert_eq!(step.and_then(|started| started.first()), Some(&Start::Line(line)));
+    for fighter in fighters(&first.shared).values() {
+      assert_eq!((fighter.life, fighter.kills, fighter.down_time), (fighter.most(), 0, 0));
+      let spawned = SPAWNS.iter().any(|&[x, _]| fighter.x.to_bits() == x.to_bits());
+      assert!(spawned, "{:?}", [fighter.x, fighter.y]);
+    }
+  }
+}
+
+/// The server declines a change from a player who is not the creator, and a change to a map out of
+/// [`MAPS`], and the world of the room starts no new round.
+///
+/// [`MAPS`]: arena_sim::map::MAPS
+#[tokio::test]
+async fn a_change_from_another_player_or_to_a_map_out_of_the_game_is_declined() {
+  let address = started().await;
+  let (mut one, _) = signed(address, "One").await;
+  lobby(&mut one).await;
+  entered(&mut one, &create("Mine")).await;
+  let (mut two, _) = signed(address, "Two").await;
+  lobby(&mut two).await;
+  entered(&mut two, &Client::Join(RoomId(1))).await;
+  send(&mut two, &Client::Change(Change::Mode(Mode::DeathMatch))).await;
+  assert_eq!(told(&mut two).await, Server::Declined(Declined::NotCreator));
+  send(&mut one, &Client::Change(Change::Map(MapId(1)))).await;
+  assert_eq!(told(&mut one).await, Server::Declined(Declined::Map));
+  for _ in 0..5 {
+    assert_eq!(lines(&state(&mut one).await), []);
   }
 }

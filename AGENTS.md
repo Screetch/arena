@@ -6,74 +6,81 @@ crates: `crates/arena-sim`, the shared simulation, which holds the map of the wo
 effects, of the interface of the player and of the packs, the moves of the fighters and the hits of their shots, the
 death of a fighter at 0 life and its return after 100 steps at a point of the map, the packs of life and of death that
 the world places and that a fighter takes when he passes over one, the kills of each fighter in the round and the end of
-the round at the limit of kills of the world, and the lines of the log of the fights, which a step makes for each kill,
-each leave of the world, each take of a pack of death and each end of a round; `crates/arena-protocol`, the messages
-between a client and the server and their codec; `crates/arena-server`, the server, which holds a lobby and rooms. A
-player who signs in enters the lobby, and the server tells each player there the rooms, each with its settings, the
-names of the players of the lobby and the last lines of its chat when he enters it, and the rooms and the players again
-each time they change. From the lobby, a player creates a room with its settings: its name, its mode, its limit of
-players, its limit of kills, its packs on or off and its map. The name loses the white space at its two ends, unless it
-is a control character, and holds 1 to 50 characters and no control character, a tab or a new line at an end too. Two
-rooms can hold the same name. The mode is DeathMatch. The limit of players is 4, 6, 8, 10, 12, 14 or 16, and the limit
-of kills is 10, 20, 40, 60, 80 or 100, as the lists `LIMITS` and `KILLS` of `crates/arena-protocol` say. The map is one
-of the list `MAPS` of `crates/arena-sim`, which holds the first map, "Grey map", alone. The server refuses a setting out
-of these rules with its reason, and the player stays in the lobby. A player also joins a room by its id, unless it is
-full or does not exist, or quick joins a room with a free place, else a new room with the default settings of
-`Settings::new` of `crates/arena-protocol`: 10 players, 20 kills, packs and the first map, with a random name of two
-words that no other room holds. He says lines of at most 200 characters to the players of the lobby. A leave takes him
-back to the lobby. Each room runs one game on the map of its settings, in the mode DeathMatch, for at most its limit of
-players, with packs only when its settings ask for them, and ends a round at the kill that brings a fighter to its limit
-of kills. A kill counts for its killer, and a fall out of the world, a flight out of its top and a take of a pack of
-death count for nobody. The step of that kill logs `<name> won the round`, with the name that the fighter had then, and
-each fighter then comes back at once at a point of the map with its full life and no kill, the shots, the effects and
-the drops in flight end, and the packs place again. The next round starts at the next step, with no pause. The room
-sends the state of its world, which gives the kills of each fighter in the round, to its own players alone, goes to the
-player who entered it first after its creator when the creator leaves, and ends with its last player. It tells each of
-its players who plays in it, each player with his id and his name, in the order in which they entered it, its creator
-first, when he enters it and each time a player enters it or leaves it, and a player finds himself there by the id of
-his sign-in. Its creator kicks a player of the room by his id: the server takes that player and his fighter out of the
-room as a leave does, tells the other players their new list, and puts him back in the lobby, where his client learns
-that the creator kicked him and from which room, and from which he can join that room again, as any room. The server
-refuses a kick from a player who is not the creator, of the creator himself and of an id that is not in the room, each
-with its reason, and changes nothing. A request of a room from a player in the lobby, as the intents that the client of
-a kicked player sends before it learns of the kick, does nothing. The client keeps the last of these lists until its
-player goes back to the lobby, and no screen shows it yet. The server keeps the link of a client for as long as its
-connection lives: it sends the client a ping of WebSocket each second, counts each frame of the client as a sign of
-life, a pong too, and ends the link of a connection that sends nothing for 5 seconds, so a player who sends no intents
-stays on the server; and `crates/arena-client`, the client, which shows the lobby of that server after its sign-in
-screen: the rooms, each with its name, its mode, its count of players and its map, the buttons Quick Join and "Create a
-new room", the players of the lobby and its chat, whose field sends a line with Enter, a line that shows when the server
-sends it back. A click on Quick Join or on the row of a room asks the server. "Create a new room" opens the screen that
-creates a room and asks the server nothing: there the player gives the name of his room, of at most 50 characters, its
-limit of players, its limit of kills and its packs, sees the row of his room before the first room of the server, and
-START, or Enter, asks the server for the room, while Cancel, or Escape, shows the lobby again. A refusal of the server
-shows on that screen until he changes a setting. The client plays a fighter in the room where the server puts the
-player, under the name with which he signs in, with the keys and the mouse, until Escape takes him back to the lobby, or
-until the creator of the room kicks him there, and the chat of the lobby then shows him alone, in grey, the line `You
-were kicked from <name of the room>`. The client sends no kick yet. The keys of a move count by their place on the
-keyboard: the places of W, A, S and D of a QWERTY keyboard, which are Z, Q, S and D on an AZERTY keyboard, move the
-fighter, as the arrows do. Space, Shift and 0 of the numpad play the special. 1, 2 and 3 of the row and of the numpad
-take a weapon, by their place too, and the wheel takes the next or the last weapon. C takes the next role, and + and -
-zoom, by their character. The web client takes the same keys. It draws the world of the server as characters, with the
-name of each fighter over its figure, the bar of the life of the player over his own fighter, a red veil over the whole
-view that fades in a quarter of a second each time a shot wounds his own fighter, the word "HIT!" over his own fighter,
-a short white streak and the word with a yellow glow, which shrinks and fades in less than a second, each time a shot of
-his own fighter strikes another fighter, a parried shot too, each fighter that is down at half opacity, while his own
-fighter is down a screen with the name of his killer over the full veil, with the view on that killer, a log of the
-fights at the top right of the view, and a pointer of the game in place of the pointer of the system. The log shows the
-last 4 lines that the server sent, one for each kill, each fall out of the world, each flight out of its top, each take
-of a pack of death and each end of a round, with the names that the fighters had then, the names in bold, in yellow when
-the fighter of the player killed or won the round, in red when it died, and in grey else. When the fighter of the player
-kills another, `You killed` and the name of that fighter show at the top of the view, in its middle, for 3 seconds, then
-fade in 4 seconds. When its window or its tab loses the focus or stops to show, the client lets go each key and the
-button of its player and sends these intents at once, plays on each second with no drawing while it shows no frame, and
-shows the last state of the server at once when it shows again. The client predicts the fighter of its player: it shows
-at once the moves of that fighter and what it starts, its shots, its effects, the effects of its specials, the packs
-that it takes and its "HIT!" when one of its shots strikes another fighter, and it ends each of these starts that the
-server did not make, and each of these starts that an end of a round ends. It shows the rest about 100 ms in the past,
-as the server decided it: each other fighter, with a warp at the step of the warp and the return of each fighter at the
-step of the end of a round, what each other fighter starts, the hits of each shot, the lines of the log, the life of the
-player, his veil and his death. Claude Code reads this file through `CLAUDE.md`, which holds only `@AGENTS.md`.
+the round at the limit of kills of the world or at a change of its map or of its mode, and the lines of the log of the
+fights, which a step makes for each kill, each leave of the world, each take of a pack of death, each end of a round and
+each change of the map or of the mode; `crates/arena-protocol`, the messages between a client and the server and their
+codec; `crates/arena-server`, the server, which holds a lobby and rooms. A player who signs in enters the lobby, and the
+server tells each player there the rooms, each with its settings, the names of the players of the lobby and the last
+lines of its chat when he enters it, and the rooms and the players again each time they change. From the lobby, a player
+creates a room with its settings: its name, its mode, its limit of players, its limit of kills, its packs on or off and
+its map. The name loses the white space at its two ends, unless it is a control character, and holds 1 to 50 characters
+and no control character, a tab or a new line at an end too. Two rooms can hold the same name. The mode is DeathMatch.
+The limit of players is 4, 6, 8, 10, 12, 14 or 16, and the limit of kills is 10, 20, 40, 60, 80 or 100, as the lists
+`LIMITS` and `KILLS` of `crates/arena-protocol` say. The map is one of the list `MAPS` of `crates/arena-sim`, which
+holds the first map, "Grey map", alone. The server refuses a setting out of these rules with its reason, and the player
+stays in the lobby. A player also joins a room by its id, unless it is full or does not exist, or quick joins a room
+with a free place, else a new room with the default settings of `Settings::new` of `crates/arena-protocol`: 10 players,
+20 kills, packs and the first map, with a random name of two words that no other room holds. He says lines of at most
+200 characters to the players of the lobby. A leave takes him back to the lobby. Each room runs one game on the map of
+its settings, in the mode DeathMatch, for at most its limit of players, with packs only when its settings ask for them,
+and ends a round at the kill that brings a fighter to its limit of kills. A kill counts for its killer, and a fall out
+of the world, a flight out of its top and a take of a pack of death count for nobody. The step of that kill logs `<name>
+won the round`, with the name that the fighter had then, and each fighter then comes back at once at a point of the map
+with its full life and no kill, the shots, the effects and the drops in flight end, and the packs place again. The next
+round starts at the next step, with no pause. Its creator changes its map, to one of `MAPS`, or its mode: the room takes
+it in its settings, which the lobby lists at once, and its world starts a new round at once, as at the end of a round,
+also on the map or in the mode that it plays already, and the step of the change logs `<name> changed the map` or
+`<name> changed the mode` first, with the name that the creator had then, in place of `<name> won the round`. A new map
+leaves no mark of the old one: its stuck shots and its stains end. The server refuses a change from a player who is not
+the creator and a map out of `MAPS`, each with its reason, and changes nothing. The room sends the state of its world,
+which gives the kills of each fighter in the round, to its own players alone, goes to the player who entered it first
+after its creator when the creator leaves, and ends with its last player. It tells each of its players who plays in it,
+each player with his id and his name, in the order in which they entered it, its creator first, when he enters it and
+each time a player enters it or leaves it, and a player finds himself there by the id of his sign-in. Its creator kicks
+a player of the room by his id: the server takes that player and his fighter out of the room as a leave does, tells the
+other players their new list, and puts him back in the lobby, where his client learns that the creator kicked him and
+from which room, and from which he can join that room again, as any room. The server refuses a kick from a player who is
+not the creator, of the creator himself and of an id that is not in the room, each with its reason, and changes nothing.
+A request of a room from a player in the lobby, as the intents that the client of a kicked player sends before it learns
+of the kick, does nothing. The client keeps the last of these lists until its player goes back to the lobby, and no
+screen shows it yet. The server keeps the link of a client for as long as its connection lives: it sends the client a
+ping of WebSocket each second, counts each frame of the client as a sign of life, a pong too, and ends the link of a
+connection that sends nothing for 5 seconds, so a player who sends no intents stays on the server; and
+`crates/arena-client`, the client, which shows the lobby of that server after its sign-in screen: the rooms, each with
+its name, its mode, its count of players and its map, the buttons Quick Join and "Create a new room", the players of the
+lobby and its chat, whose field sends a line with Enter, a line that shows when the server sends it back. A click on
+Quick Join or on the row of a room asks the server. "Create a new room" opens the screen that creates a room and asks
+the server nothing: there the player gives the name of his room, of at most 50 characters, its limit of players, its
+limit of kills and its packs, sees the row of his room before the first room of the server, and START, or Enter, asks
+the server for the room, while Cancel, or Escape, shows the lobby again. A refusal of the server shows on that screen
+until he changes a setting. The client plays a fighter in the room where the server puts the player, under the name with
+which he signs in, with the keys and the mouse, until Escape takes him back to the lobby, or until the creator of the
+room kicks him there, and the chat of the lobby then shows him alone, in grey, the line `You were kicked from <name of
+the room>`. The client sends no kick and no change yet. The keys of a move count by their place on the keyboard: the
+places of W, A, S and D of a QWERTY keyboard, which are Z, Q, S and D on an AZERTY keyboard, move the fighter, as the
+arrows do. Space, Shift and 0 of the numpad play the special. 1, 2 and 3 of the row and of the numpad take a weapon, by
+their place too, and the wheel takes the next or the last weapon. C takes the next role, and + and - zoom, by their
+character. The web client takes the same keys. It draws the world of the server as characters, with the name of each
+fighter over its figure, the bar of the life of the player over his own fighter, a red veil over the whole view that
+fades in a quarter of a second each time a shot wounds his own fighter, the word "HIT!" over his own fighter, a short
+white streak and the word with a yellow glow, which shrinks and fades in less than a second, each time a shot of his own
+fighter strikes another fighter, a parried shot too, each fighter that is down at half opacity, while his own fighter is
+down a screen with the name of his killer over the full veil, with the view on that killer, a log of the fights at the
+top right of the view, and a pointer of the game in place of the pointer of the system. The log shows the last 4 lines
+that the server sent, one for each kill, each fall out of the world, each flight out of its top, each take of a pack of
+death, each end of a round and each change of the map or of the mode, with the names that the fighters had then, the
+names in bold, in yellow when the fighter of the player killed, won the round or changed the map or the mode, in red
+when it died, and in grey else. When the fighter of the player kills another, `You killed` and the name of that fighter
+show at the top of the view, in its middle, for 3 seconds, then fade in 4 seconds. When its window or its tab loses the
+focus or stops to show, the client lets go each key and the button of its player and sends these intents at once, plays
+on each second with no drawing while it shows no frame, and shows the last state of the server at once when it shows
+again. The client predicts the fighter of its player: it shows at once the moves of that fighter and what it starts, its
+shots, its effects, the effects of its specials, the packs that it takes and its "HIT!" when one of its shots strikes
+another fighter, and it ends each of these starts that the server did not make, and each of these starts that an end of
+a round ends. It shows the rest about 100 ms in the past, as the server decided it: each other fighter, with a warp at
+the step of the warp and the return of each fighter at the step of the end of a round, by a win or by a change, what
+each other fighter starts, the hits of each shot, the lines of the log, the life of the player, his veil and his death.
+Claude Code reads this file through `CLAUDE.md`, which holds only `@AGENTS.md`.
 
 The shape of the game is fixed, and each crate serves it:
 
@@ -296,11 +303,11 @@ fix what your change broke, and report what was broken before.
   random points of the air, or, with `--pickups doom`, packs of death there, so that a person can see each kind. It
   prints one line when it starts, one with the name of the player when a player joins or leaves, and one with the names
   of the player and of the room when a player enters a room, or creates one, with the settings of the room, one with the
-  names of the creator, of the player and of the room when the creator of a room kicks a player, one with the names of
-  the creator, of the player and of the room when the creator of a room kicks a player, and it runs until you stop it:
-  `kill <pid>` sends SIGTERM, and the server prints one line and exits with 0. Do not start it with `cargo run` through
-  `script/build-slot.sh`: the slot would stay held for as long as the server runs, and the builds of the other worktrees
-  would wait for it.
+  names of the creator, of the player and of the room when the creator of a room kicks a player, and one with the names
+  of the creator and of the room and the new setting when the creator of a room changes its map or its mode, and it runs
+  until you stop it: `kill <pid>` sends SIGTERM, and the server prints one line and exits with 0. Do not start it with
+  `cargo run` through `script/build-slot.sh`: the slot would stay held for as long as the server runs, and the builds of
+  the other worktrees would wait for it.
 - To play locally with several players, a person starts the server as the line above says, with `--pickups air` or
   `--pickups doom` to see the packs in the air, then builds the client with `sh script/build-slot.sh cargo build -p
   arena-client` and starts `target/debug/arena-client` once for each player, each in a terminal of its own. Each client

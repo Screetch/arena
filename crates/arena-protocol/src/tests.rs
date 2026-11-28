@@ -6,8 +6,8 @@ use arena_sim::moves::{
 };
 
 use super::{
-  Answer, Client, Declined, Error, Hello, Lobby, MapId, Member, Misnamed, Mode, Refusal, Room,
-  RoomId, STATE_EVERY, Said, Server, Settings, Shared, State, Steps, VERSION, Welcome, named,
+  Answer, Change, Client, Declined, Error, Hello, Lobby, MapId, Member, Misnamed, Mode, Refusal,
+  Room, RoomId, STATE_EVERY, Said, Server, Settings, Shared, State, Steps, VERSION, Welcome, named,
   settled, spoken,
 };
 
@@ -101,6 +101,8 @@ fn messages() -> (Vec<Client>, Vec<Server>) {
     Client::Leave,
     Client::Chat("Hello all".to_owned()),
     Client::Kick(Id(u32::MAX)),
+    Client::Change(Change::Map(MapId(u8::MAX))),
+    Client::Change(Change::Mode(Mode::DeathMatch)),
   ];
   let welcome = |answer| Server::Welcome(Welcome { version: VERSION, answer });
   let room = |id, players| Room {

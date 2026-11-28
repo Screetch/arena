@@ -59,7 +59,7 @@ pub struct Drop {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Drops {
   pub(super) live: Vec<Drop>,
-  stamps: Vec<Drop>,
+  pub(super) stamps: Vec<Drop>,
 }
 
 impl Spray {

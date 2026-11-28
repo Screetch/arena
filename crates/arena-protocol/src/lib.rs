@@ -5,6 +5,7 @@
 //! the lobby of the server, where he reads the [`Lobby`] and its chat. From there he creates a
 //! room with its [`Settings`], joins one or quick joins one, and the server sends him the state of
 //! the world of his room alone until he leaves it, or until its creator kicks him out of it. The
+//! creator also changes the map and the mode of his room, which starts a new round at once. The
 //! messages travel as the binary messages of a WebSocket, the same for the native client and for
 //! the web client, and this crate holds no socket.
 //!
@@ -27,7 +28,7 @@ use serde::{Deserialize, Serialize};
 
 /// The version of the protocol. It comes first in a hello and in a welcome, and a side that
 /// decodes one of another version gives [`Error::Version`].
-pub const VERSION: u16 = 13;
+pub const VERSION: u16 = 14;
 
 /// The most characters of a name.
 pub const NAME_MOST: usize = 12;
@@ -85,6 +86,21 @@ pub enum Client {
   /// himself, and for an id that is not in the room. A player in the lobby, as one whom the
   /// creator kicked while his client still played, gets nothing for it.
   Kick(Id),
+  /// The creator of a room changes its map or its mode, which its settings take and the lobby
+  /// lists. The world of the room starts a new round at once, also on the map or in the mode that
+  /// it plays already, and logs the change. The server declines it from another player of the
+  /// room, and for a map out of [`MAPS`]. A player in the lobby, as one whom the creator kicked
+  /// while his client still played, gets nothing for it.
+  Change(Change),
+}
+
+/// What the creator of a room changes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Change {
+  /// The map of the room.
+  Map(MapId),
+  /// The mode of the room.
+  Mode(Mode),
 }
 
 /// The first message of a client: the version of its protocol, the role that its player
@@ -259,7 +275,8 @@ impl MapId {
   }
 }
 
-/// The settings of a room, which its creator gives when he creates it.
+/// The settings of a room, which its creator gives when he creates it, and of which he changes
+/// the map and the mode.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Settings {
   /// The name of the room. Two rooms can hold the same name, and their ids tell them apart.
@@ -354,11 +371,11 @@ pub enum Declined {
   /// The limit of kills of the room to create is not one of [`KILLS`].
   #[error("the limit of kills is not one of {KILLS:?}")]
   Kills,
-  /// The game holds no map of the id of the room to create.
+  /// The game holds no map of the id of the room to create, or of the change of a room.
   #[error("the game holds no such map")]
   Map,
-  /// The player who kicks is not the creator of his room.
-  #[error("only the creator of the room kicks a player")]
+  /// The player who kicks or changes the map or the mode is not the creator of his room.
+  #[error("only the creator of the room kicks a player or changes its map or its mode")]
   NotCreator,
   /// The creator kicks himself.
   #[error("the creator cannot kick himself")]
