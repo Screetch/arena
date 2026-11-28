@@ -345,12 +345,11 @@ impl<T: Transport> Session<T> {
     joined.refusal.take()
   }
 
-  /// The players of the room of the player, its creator first, as the server said them last, while
-  /// he is in a room.
-  #[cfg_attr(not(test), expect(dead_code, reason = "no screen shows the players of a room"))]
-  pub(crate) fn roster(&self) -> Option<&[Member]> {
-    let (_, playing) = self.room()?;
-    Some(&playing.roster)
+  /// The id of the player and the players of his room, its creator first, as the server said them
+  /// last, while he is in a room.
+  pub(crate) fn roster(&self) -> Option<(Id, &[Member])> {
+    let (me, playing) = self.room()?;
+    Some((me, &playing.roster))
   }
 
   /// Says whether the player is in a room.

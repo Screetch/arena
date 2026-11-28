@@ -174,7 +174,7 @@ fn the_arrows_and_the_places_of_w_a_s_d_move_the_fighter_on_each_layout() {
     assert!(!give(&mut play, &key, false), "{key:?}");
   }
   let escape = named(KeyCode::Escape, NamedKey::Escape);
-  assert!(give(&mut play, &escape, true) && give(&mut play, &escape, false));
+  assert!(!give(&mut play, &escape, true) && !give(&mut play, &escape, false));
   play_steps(&mut play, &net, 4);
   assert!(play.playing());
 }

@@ -7,8 +7,10 @@ use arena_protocol::{Declined, KILLS, LIMITS, MapId, Mode, ROOM_NAME_MOST, Setti
 use winit::keyboard::{Key, NamedKey};
 
 use crate::font::Family;
-use crate::lobby::{Asked, BUTTONS, Cursor, Hall, ROW, ROW_STEP, backdrop, dim, label, row, text};
-use crate::login::{GREY, Looks, look};
+use crate::lobby::{
+  Asked, BUTTONS, Cursor, GREEN, Hall, ROW, ROW_STEP, backdrop, dim, glowing, row, text,
+};
+use crate::login::{GREY, look};
 use crate::picture::{Anchor, Line, Mark, outline};
 use crate::stage::{Choice, Part, STAGE, sentence};
 
@@ -16,8 +18,6 @@ use crate::stage::{Choice, Part, STAGE, sentence};
 const NAME: &str = "Come and join my room !";
 /// The frames of a blink of the caret: it shows in the first half.
 const BLINK: u32 = 40;
-/// The blur of the glow of START, in pixels of the screen at each scale.
-const GLOW: f64 = 4.0;
 const START: [f64; 4] = BUTTONS[0];
 const FIELD: [f64; 4] = [130.0, 64.0, 545.5, 21.05];
 /// The labels of the settings and of the commands, each with its place and its size.
@@ -56,12 +56,6 @@ const LIST_RADIUS: f64 = 3.0;
 const WHITE: [u8; 3] = [0xff, 0xff, 0xff];
 const HEAD: [u8; 3] = [0xcc, 0xcc, 0xcc];
 const NOTE_INK: [u8; 3] = [0x99, 0x99, 0x99];
-const GREEN: Looks = [
-  [[0x8c, 0xad, 0x62], [0x6c, 0x8d, 0x42]],
-  [[0xa4, 0xc5, 0x7a], [0x6c, 0x8d, 0x42]],
-  [[0x6c, 0x8d, 0x42], [0x9e, 0xbf, 0x74]],
-];
-const GLOW_INK: [u8; 3] = [0x00, 0xff, 0x00];
 const MINE: [u8; 3] = [0x80, 0x55, 0x55];
 const MINE_EDGE: [u8; 3] = [0xa8, 0x6a, 0x6a];
 const FIELD_BACK: [u8; 3] = [0x14, 0x14, 0x14];
@@ -69,7 +63,7 @@ const FIELD_FOCUS: [u8; 3] = [0x8a, 0x8a, 0x8a];
 const ERROR: [u8; 3] = [0xe0, 0x31, 0x31];
 const LIST_TOP: [u8; 3] = [0x26, 0x26, 0x26];
 const LIST_BOTTOM: [u8; 3] = [0x1b, 0x1b, 0x1b];
-const LIST_EDGE: [u8; 3] = [0x55, 0x55, 0x55];
+pub(crate) const LIST_EDGE: [u8; 3] = [0x55, 0x55, 0x55];
 const LIST_OVER: [u8; 3] = [0x80, 0x55, 0x55];
 const LIST_DOWN: [u8; 3] = [0x76, 0x34, 0x34];
 const LIST_INK: [u8; 3] = [0xe6, 0xe6, 0xe6];
@@ -235,7 +229,7 @@ impl Creation {
   ) -> Vec<Part> {
     let settings = Settings { name: self.name.clone(), ..self.settings() };
     let cancel = Some(Target::Cancel);
-    let cancel = dim("Cancel", look(GREY, self.hover == cancel, self.pressed == cancel));
+    let cancel = dim("Cancel", 16.0, look(GREY, self.hover == cancel, self.pressed == cancel));
     let mut parts = vec![ground(), self.start_button(scale), cancel];
     parts.push(alone(said(rule(settings.mode, settings.kills), RULE, 13.0, WHITE), &width));
     parts.extend(preview(&settings, hall));
@@ -328,17 +322,10 @@ impl Creation {
     }
   }
 
-  /// START in its look, green with its glow, which a canvas draws under each of its two fills.
-  /// The glow reaches 3 sigma, `1.5 * GLOW` pixels, out of the button.
+  /// START in its look, green with its glow.
   fn start_button(&self, scale: f64) -> Part {
     let hit = Some(Target::Start);
-    let [top, bottom] = look(GREEN, self.hover == hit, self.pressed == hit);
-    let glow = Mark::Glow { rect: START, blur: GLOW, colour: GLOW_INK };
-    let fill = Mark::Gradient { rect: START, radius: 0.0, top, bottom };
-    let marks = vec![glow.clone(), fill.clone(), glow, fill, label("START", START, 15.0)];
-    let [x, y, w, h] = START;
-    let reach = (1.5 * GLOW / scale).ceil();
-    Part { rect: [x - reach, y - reach, w + 2.0 * reach, h + 2.0 * reach], marks }
+    glowing("START", look(GREEN, self.hover == hit, self.pressed == hit), scale)
   }
 
   /// The frame of the field of the name, red while START found it empty, the text of the field
@@ -369,49 +356,16 @@ impl Creation {
     parts
   }
 
-  /// The parts of `list`: its box, with the line and the arrow at its right end, faded for a list
-  /// that holds one value alone, its edge in its look, and its chosen value, grey for a list that
-  /// holds one value alone. Each is a part of its own, so that a look draws only the edge and a
-  /// choice only the value. The line and the arrow lie apart from the edge.
+  /// The parts of `list`, its edge in its look, as [`combo`] draws them.
   fn list(&self, list: List) -> [Part; 3] {
-    let rect @ [x, y, w, h] = list.rect();
     let target = Some(Target::List(list));
     let (fixed, open) = (list.fixed(), self.open.is_some_and(|(shown, _)| shown == list));
-    let (edge, colour) = match (fixed, open, self.hover == target, self.pressed == target) {
+    let edge = match (fixed, open, self.hover == target, self.pressed == target) {
       (true, ..) | (false, false, false, _) => (1.0, LIST_EDGE),
       (false, true, ..) | (false, false, true, true) => (1.5, LIST_DOWN),
       (false, false, true, false) => (1.5, LIST_OVER),
     };
-    let arrow = x + w - 22.0;
-    let opener = vec![
-      Mark::Fill { rect: [arrow, y + 4.0, 1.0, h - 8.0], colour: LIST_EDGE },
-      Mark::Polygon {
-        points: vec![
-          [arrow + 7.0, y + h / 2.0 - 2.5],
-          [arrow + 15.0, y + h / 2.0 - 2.5],
-          [arrow + 11.0, y + h / 2.0 + 2.5],
-        ],
-        colour: ARROW_INK,
-      },
-    ];
-    let value = &list.values()[self.chosen[list as usize]];
-    let ink = if fixed { FIXED_INK } else { LIST_INK };
-    let back = vec![
-      Mark::Gradient { rect, radius: LIST_RADIUS, top: LIST_TOP, bottom: LIST_BOTTOM },
-      Mark::Faded { opacity: if fixed { 0.3 } else { 1.0 }, marks: opener },
-    ];
-    let line = Mark::Stroke {
-      segments: outline([x + 0.5, y + 0.5, w - 1.0, h - 1.0], LIST_RADIUS),
-      width: edge,
-      colour,
-    };
-    let shown = [x + 1.0, y, w - 24.0, h];
-    let value = text(value, [x + 6.0, y + h / 2.0 + 0.5], 12.0, ink, Anchor::Middle);
-    [
-      Part { rect, marks: back },
-      Part { rect: [x - 0.25, y - 0.25, w + 0.5, h + 0.5], marks: vec![line] },
-      Part { rect: shown, marks: vec![Mark::Clipped { rect: shown, marks: vec![value] }] },
-    ]
+    combo(list.rect(), &list.values()[self.chosen[list as usize]], fixed, edge)
   }
 
   /// The parts of the values of the open `list`: their back, each value in its row, the chosen
@@ -489,6 +443,43 @@ impl List {
   }
 }
 
+/// The parts of a list on `rect` that shows `value`: its box, with the line and the arrow at its
+/// right end, faded for a list that holds one value alone, which is `fixed`, its `edge` of a width
+/// and a colour, and its value, grey for a fixed list. Each is a part of its own, so that a look
+/// draws only the edge and a choice only the value. The line and the arrow lie apart from the edge.
+pub(crate) fn combo(rect: [f64; 4], value: &str, fixed: bool, edge: (f64, [u8; 3])) -> [Part; 3] {
+  let [x, y, w, h] = rect;
+  let arrow = x + w - 22.0;
+  let opener = vec![
+    Mark::Fill { rect: [arrow, y + 4.0, 1.0, h - 8.0], colour: LIST_EDGE },
+    Mark::Polygon {
+      points: vec![
+        [arrow + 7.0, y + h / 2.0 - 2.5],
+        [arrow + 15.0, y + h / 2.0 - 2.5],
+        [arrow + 11.0, y + h / 2.0 + 2.5],
+      ],
+      colour: ARROW_INK,
+    },
+  ];
+  let ink = if fixed { FIXED_INK } else { LIST_INK };
+  let back = vec![
+    Mark::Gradient { rect, radius: LIST_RADIUS, top: LIST_TOP, bottom: LIST_BOTTOM },
+    Mark::Faded { opacity: if fixed { 0.3 } else { 1.0 }, marks: opener },
+  ];
+  let line = Mark::Stroke {
+    segments: outline([x + 0.5, y + 0.5, w - 1.0, h - 1.0], LIST_RADIUS),
+    width: edge.0,
+    colour: edge.1,
+  };
+  let shown = [x + 1.0, y, w - 24.0, h];
+  let value = text(value, [x + 6.0, y + h / 2.0 + 0.5], 12.0, ink, Anchor::Middle);
+  [
+    Part { rect, marks: back },
+    Part { rect: [x - 0.25, y - 0.25, w + 0.5, h + 0.5], marks: vec![line] },
+    Part { rect: shown, marks: vec![Mark::Clipped { rect: shown, marks: vec![value] }] },
+  ]
+}
+
 /// The rectangle of `count` values of a list whose box is `rect`: under the box, or over it when
 /// they do not fit 4 units above the bottom of the stage.
 fn dropped([x, y, w, h]: [f64; 4], count: usize) -> [f64; 4] {
@@ -501,7 +492,7 @@ fn dropped([x, y, w, h]: [f64; 4], count: usize) -> [f64; 4] {
 fn ground() -> Part {
   let mut marks = backdrop("Set up your room, then click START !");
   marks.extend(LABELS.map(|(words, at, size)| text(words, at, size, HEAD, Anchor::Baseline)));
-  marks.push(text("Escape: back to the lobby", COMMANDS, 13.0, WHITE, Anchor::Baseline));
+  marks.push(text("Escape menu", COMMANDS, 13.0, WHITE, Anchor::Baseline));
   marks.push(text("One mode and one map for now.", NOTE, 12.0, NOTE_INK, Anchor::Baseline));
   marks.push(text("Your room in the list:", PREVIEW, 13.5, HEAD, Anchor::Baseline));
   marks.extend(HEADS.map(|(words, at)| text(words, at, 13.5, HEAD, Anchor::Baseline)));
@@ -546,25 +537,25 @@ fn summary(settings: &Settings) -> String {
 }
 
 /// The full name of `mode`.
-fn named(mode: Mode) -> &'static str {
+pub(crate) fn named(mode: Mode) -> &'static str {
   match mode {
     Mode::DeathMatch => "DeathMatch",
   }
 }
 
 /// Each map of the game, with its name.
-fn maps() -> Vec<(MapId, &'static str)> {
+pub(crate) fn maps() -> Vec<(MapId, &'static str)> {
   (0..=u8::MAX).map(MapId).map_while(|id| Some((id, id.map()?.0))).collect()
 }
 
 /// The line of `words` in Arial of `size` in `colour`, on its baseline at `at`.
-fn said(words: String, at: [f64; 2], size: f64, colour: [u8; 3]) -> Line {
+pub(crate) fn said(words: String, at: [f64; 2], size: f64, colour: [u8; 3]) -> Line {
   Line { text: words, at, family: Family::Arial, size, colour, anchor: Anchor::Baseline }
 }
 
 /// The part of `line` alone: its box holds its advance, which `width` gives, from a size above its
 /// baseline to a quarter of a size under it, which hold the ascent and the descent of its font.
-fn alone(line: Line, width: impl Fn(&str, Family, f64) -> f64) -> Part {
+pub(crate) fn alone(line: Line, width: impl Fn(&str, Family, f64) -> f64) -> Part {
   let [x, y] = line.at;
   let rect = [x, y - line.size, width(&line.text, line.family, line.size), 1.25 * line.size];
   Part { rect, marks: vec![Mark::Text(line)] }

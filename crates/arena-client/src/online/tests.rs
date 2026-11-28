@@ -300,22 +300,22 @@ fn a_kick_shows_the_lobby_again_and_its_chat_says_from_which_room() {
 #[test]
 fn a_session_keeps_the_last_players_of_its_room_and_drops_them_in_the_lobby() {
   let mut session = welcomed(true);
-  assert_eq!(session.roster(), Some(&[][..]));
+  assert_eq!(session.roster().map(|(_, players)| players), Some(&[][..]));
   let member = |id: u32, name: &str| Member { id: Id(id), name: name.to_owned() };
   let both = vec![member(2, "Bob"), member(4, "Hello")];
   hear(&mut session, message(&Server::Roster(vec![member(4, "Hello")])));
   hear(&mut session, message(&Server::Roster(both.clone())));
-  assert_eq!(session.roster(), Some(both.as_slice()));
+  assert_eq!(session.roster().map(|(_, players)| players), Some(both.as_slice()));
   session.back();
   let three = vec![member(2, "Bob"), member(4, "Hello"), member(5, "Ann")];
   hear(&mut session, message(&Server::Roster(three.clone())));
-  assert_eq!(session.roster(), Some(three.as_slice()));
+  assert_eq!(session.roster().map(|(_, players)| players), Some(three.as_slice()));
   hear(&mut session, message(&Server::Lobby(Lobby::default())));
-  assert_eq!(session.roster(), None);
+  assert_eq!(session.roster().map(|(_, players)| players), None);
   assert_eq!(session.ended(), None);
   session.ask(Asked::Quick);
   hear(&mut session, message(&Server::Entered(room())));
-  assert_eq!(session.roster(), Some(&[][..]));
+  assert_eq!(session.roster().map(|(_, players)| players), Some(&[][..]));
 }
 
 #[test]

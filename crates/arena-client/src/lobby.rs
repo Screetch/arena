@@ -10,7 +10,7 @@ use arena_protocol::{Declined, LINE_MOST, Lobby as Listed, Mode, RoomId, Said, S
 use winit::keyboard::{Key, NamedKey};
 
 use crate::font::Family;
-use crate::login::{GREY, look};
+use crate::login::{GREY, Looks, look};
 use crate::picture::{Anchor, Line, Mark};
 use crate::stage::{Choice, Part, STAGE, sentence};
 
@@ -64,6 +64,14 @@ const BAR_BACK: [u8; 3] = [0x22, 0x22, 0x22];
 const PANEL: [u8; 3] = [0x33, 0x33, 0x33];
 const HEAD: [u8; 3] = [0xcc, 0xcc, 0xcc];
 const GLOW: [u8; 3] = [0x00, 0xff, 0x00];
+/// The blur of the glow of a green button, in pixels of the screen at each scale.
+const GLOW_BLUR: f64 = 4.0;
+/// The top and the bottom colours of the gradient of a green button, up, over and down.
+pub(crate) const GREEN: Looks = [
+  [[0x8c, 0xad, 0x62], [0x6c, 0x8d, 0x42]],
+  [[0xa4, 0xc5, 0x7a], [0x6c, 0x8d, 0x42]],
+  [[0x6c, 0x8d, 0x42], [0x9e, 0xbf, 0x74]],
+];
 pub(crate) const ROW: [u8; 3] = [0x76, 0x34, 0x34];
 const ROW_OVER: [u8; 3] = [0x80, 0x55, 0x55];
 const SPLIT_INK: [u8; 3] = [0x66, 0x66, 0x66];
@@ -292,7 +300,7 @@ impl Lobby {
       label("Quick Join", QUICK, 15.0),
     ];
     let reach = [x - line, y - line, w + 2.0 * line, h + 2.0 * line];
-    [Part { rect: reach, marks: quick }, dim("Create a new room", look(Target::Create))]
+    [Part { rect: reach, marks: quick }, dim("Create a new room", 16.0, look(Target::Create))]
   }
 
   /// The parts of the rows of the rooms that fit in their panel, the back of each in the colour of
@@ -355,6 +363,14 @@ fn ground() -> Part {
 /// The marks under each screen of the stage: its black back, its bar with `hint` and the arrow
 /// after it, and its two panels.
 pub(crate) fn backdrop(hint: &str) -> Vec<Mark> {
+  let mut marks = vec![Mark::Fill { rect: [0.0, 0.0, STAGE[0], STAGE[1]], colour: BLACK }];
+  marks.extend(bars(hint));
+  marks
+}
+
+/// The marks of the bar with `hint` and the arrow after it, and of the two panels, which each
+/// screen of the stage draws over its back.
+pub(crate) fn bars(hint: &str) -> Vec<Mark> {
   let [left, right, y] = ARROW;
   let arrow = vec![
     [[left, y], [right, y]],
@@ -363,7 +379,6 @@ pub(crate) fn backdrop(hint: &str) -> Vec<Mark> {
   ];
   let panels = PANELS.map(|rect| Mark::Round { rect, radius: RADIUS, colour: PANEL });
   vec![
-    Mark::Fill { rect: [0.0, 0.0, STAGE[0], STAGE[1]], colour: BLACK },
     Mark::Round { rect: BAR, radius: RADIUS, colour: BAR_BACK },
     Mark::Faded { opacity: PANEL_OPACITY, marks: panels.to_vec() },
     text(hint, HINT, 15.5, WHITE, Anchor::Baseline),
@@ -371,11 +386,24 @@ pub(crate) fn backdrop(hint: &str) -> Vec<Mark> {
   ]
 }
 
-/// The grey button at 40 percent at the right end of the bar, with `words`, and its gradient from
-/// the top to the bottom colour of its look.
-pub(crate) fn dim(words: &str, [top, bottom]: [[u8; 3]; 2]) -> Part {
+/// The green button with `words` at the left end of the bar, with the gradient from the top to the
+/// bottom colour of its look and its glow, which a canvas draws under each of its two fills, at
+/// `scale` pixels for each unit. The glow reaches 3 sigma, `1.5 * GLOW_BLUR` pixels, out of the
+/// button.
+pub(crate) fn glowing(words: &str, [top, bottom]: [[u8; 3]; 2], scale: f64) -> Part {
+  let glow = Mark::Glow { rect: QUICK, blur: GLOW_BLUR, colour: GLOW };
+  let fill = Mark::Gradient { rect: QUICK, radius: 0.0, top, bottom };
+  let marks = vec![glow.clone(), fill.clone(), glow, fill, label(words, QUICK, 15.0)];
+  let [x, y, w, h] = QUICK;
+  let reach = (1.5 * GLOW_BLUR / scale).ceil();
+  Part { rect: [x - reach, y - reach, w + 2.0 * reach, h + 2.0 * reach], marks }
+}
+
+/// The grey button at 40 percent at the right end of the bar, with `words` of `size`, and its
+/// gradient from the top to the bottom colour of its look.
+pub(crate) fn dim(words: &str, size: f64, [top, bottom]: [[u8; 3]; 2]) -> Part {
   let gradient = Mark::Gradient { rect: CREATE, radius: 0.0, top, bottom };
-  let marks = vec![Mark::Faded { opacity: 0.4, marks: vec![gradient] }, label(words, CREATE, 16.0)];
+  let marks = vec![Mark::Faded { opacity: 0.4, marks: vec![gradient] }, label(words, CREATE, size)];
   Part { rect: CREATE, marks }
 }
 

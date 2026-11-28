@@ -430,6 +430,10 @@ impl Open {
       Showing::Lobby(lobby, hall) => self.screen.lobby(lobby, hall, size, &target),
       Showing::Creation(creation, hall) => self.screen.creation(creation, hall, size, &target),
       Showing::Play => self.screen.draw(self.stage.play().view(), &shown, &target),
+      Showing::Menu(menu, roster, options) => {
+        let view = self.stage.play().view();
+        self.screen.menu(view, &shown, menu, (roster, options), &target);
+      }
     }
     self.window.pre_present_notify();
     self.queue.present(frame);

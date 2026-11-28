@@ -9,6 +9,7 @@ use winit::keyboard::{Key, KeyCode, NamedKey, PhysicalKey};
 use crate::creation::Creation;
 use crate::lobby::{Asked, Cursor, Hall, Lobby};
 use crate::login::{Fault, Login, Sent, placed};
+use crate::menu::{Menu, Options, Picked, Roster};
 use crate::online::Transport;
 use crate::picture::Mark;
 use crate::play::{Play, Shown};
@@ -51,6 +52,10 @@ pub struct Stage<T> {
   /// The screen that creates a room, while it shows over the lobby.
   creation: Option<Creation>,
   play: Play<T>,
+  /// The menu that Escape opens in a room, while it shows over the play.
+  menu: Option<Menu>,
+  /// The sound and the graphics that the player chose on the menu.
+  options: Options,
   size: [u32; 2],
   pointer: [f64; 2],
   signing: bool,
@@ -68,6 +73,8 @@ pub enum Showing<'a> {
   Creation(&'a Creation, &'a Hall),
   /// The play in a room.
   Play,
+  /// The menu over the play in a room, with the players of the room and the options of the player.
+  Menu(&'a Menu, Roster<'a>, Options),
 }
 
 impl<T: Transport> Stage<T> {
@@ -77,8 +84,9 @@ impl<T: Transport> Stage<T> {
     let (login, lobby, play) =
       (Login::new(name.unwrap_or_default()), Lobby::default(), Play::new(size, transport));
     let (pointer, signing, quick) = ([0.0; 2], true, name.is_some());
-    let creation = None;
-    let mut stage = Self { login, lobby, creation, play, size, pointer, signing, quick };
+    let (creation, menu, options) = (None, None, Options::default());
+    let mut stage =
+      Self { login, lobby, creation, play, menu, options, size, pointer, signing, quick };
     if name.is_some() {
       stage.key(PhysicalKey::Code(KeyCode::Enter), &Key::Named(NamedKey::Enter), true, true);
     }
@@ -90,7 +98,12 @@ impl<T: Transport> Stage<T> {
     if self.signing {
       return Showing::Login(&self.login);
     }
-    let Some(hall) = self.play.lobby() else { return Showing::Play };
+    let Some(hall) = self.play.lobby() else {
+      return match (&self.menu, self.play.roster()) {
+        (Some(menu), Some(roster)) => Showing::Menu(menu, roster, self.options),
+        _ => Showing::Play,
+      };
+    };
     self
       .creation
       .as_ref()
@@ -112,6 +125,7 @@ impl<T: Transport> Stage<T> {
       Showing::Login(_) => Some(Cursor::Default),
       Showing::Lobby(lobby, _) => Some(lobby.cursor()),
       Showing::Creation(creation, _) => Some(creation.cursor()),
+      Showing::Menu(menu, ..) => Some(menu.cursor()),
       Showing::Play => None,
     }
   }
@@ -129,15 +143,18 @@ impl<T: Transport> Stage<T> {
 
   /// Holds or lets go a key that the window gives at `place` on the keyboard as `key`, held with
   /// no modifier when `plain`. The play takes it by its place or by its key, and the other screens
-  /// by its key. On the sign-in screen, a key that ends a name that the server changed ends the
+  /// by its key, but for Escape, which opens the menu, and each key that the player presses while
+  /// it shows. On the sign-in screen, a key that ends a name that the server changed ends the
   /// connection too. The play lets go each key that the player lets go, so that no key stays held
-  /// in it while the lobby shows.
+  /// in it while the lobby or the menu shows.
   pub fn key(&mut self, place: PhysicalKey, key: &Key, pressed: bool, plain: bool) {
     if self.signing {
       if pressed {
         self.sign(key, plain);
       }
-    } else if self.play.lobby().is_none() || !pressed {
+    } else if self.play.lobby().is_none() {
+      self.room_key(place, key, pressed);
+    } else if !pressed {
       self.play.key(place, key, pressed);
     } else if let Some(creation) = &mut self.creation {
       let chosen = creation.key(key, plain);
@@ -164,7 +181,10 @@ impl<T: Transport> Stage<T> {
       (true, ..) => self.login.point(self.boxed(at)),
       (false, Some(_), Some(creation)) => creation.point(staged),
       (false, Some(hall), None) => self.lobby.point(hall, staged),
-      (false, None, _) => self.play.point(at),
+      (false, None, _) => match (&mut self.menu, self.play.roster()) {
+        (Some(menu), Some(roster)) => menu.point(staged, roster),
+        _ => self.play.point(at),
+      },
     }
   }
 
@@ -185,7 +205,7 @@ impl<T: Transport> Stage<T> {
       }
       return;
     }
-    let Some(hall) = self.play.lobby() else { return self.play.button(pressed) };
+    let Some(hall) = self.play.lobby() else { return self.room_button(pressed, staged) };
     let chosen = match (&mut self.creation, pressed) {
       (Some(creation), true) => {
         creation.press(staged);
@@ -238,6 +258,12 @@ impl<T: Transport> Stage<T> {
     if self.play.lobby().is_none() {
       self.creation = None;
     }
+    if self.play.roster().is_none() {
+      self.menu = None;
+    }
+    if let Some(menu) = &mut self.menu {
+      menu.tick();
+    }
     // A refusal that comes once the player cancelled the screen shows nowhere, since he no longer
     // asks for that room.
     if let Some(refusal) = self.play.refusal()
@@ -254,6 +280,57 @@ impl<T: Transport> Stage<T> {
       }
     }
     shown
+  }
+
+  /// Takes a key in a room: while the menu shows, it takes each key that the player presses, and
+  /// Escape closes it, else Escape opens it and lets go each key and the button of the play.
+  fn room_key(&mut self, place: PhysicalKey, key: &Key, pressed: bool) {
+    if let Some(menu) = &mut self.menu {
+      if !pressed {
+        self.play.key(place, key, false);
+      } else if let Some(picked) = menu.key(key) {
+        self.picked(Some(picked));
+      }
+      return;
+    }
+    if pressed && *key == Key::Named(NamedKey::Escape) && self.play.playing() {
+      self.menu = Some(Menu::default());
+      self.play.away();
+      return;
+    }
+    self.play.key(place, key, pressed);
+  }
+
+  /// Holds or lets go the button of the pointer at the unit `staged` of the stage in a room: on
+  /// the menu while it shows, else in the play.
+  fn room_button(&mut self, pressed: bool, staged: [f64; 2]) {
+    let (Some(menu), Some(roster)) = (&mut self.menu, self.play.roster()) else {
+      return self.play.button(pressed);
+    };
+    if pressed {
+      menu.press(staged, roster);
+    } else {
+      let picked = menu.release(staged, roster, &mut self.options);
+      self.picked(picked);
+    }
+  }
+
+  /// Does what the player picked on the menu: the menu closes, and Exit asks to go back to the
+  /// lobby. The play takes the pointer where it stands.
+  fn picked(&mut self, picked: Option<Picked>) {
+    match picked {
+      Some(Picked::Continue) => {}
+      Some(Picked::Exit) => self.play.back(),
+      None => return,
+    }
+    self.menu = None;
+    self.play.point(self.pointer);
+  }
+
+  /// The sound and the graphics that the player chose, which the client keeps for the whole
+  /// session.
+  pub fn options(&self) -> Options {
+    self.options
   }
 
   /// Does what the player chose. A screen that shows again takes the pointer where it stands.

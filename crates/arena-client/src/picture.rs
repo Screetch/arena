@@ -25,6 +25,9 @@ pub enum Mark {
   Glow { rect: [f64; 4], blur: f64, colour: [u8; 3] },
   /// The polygon whose corners are `points`, in their order, filled with `colour`.
   Polygon { points: Vec<[f64; 2]>, colour: [u8; 3] },
+  /// The polygon whose corners are `points` filled with the gradient between the two `ends`, each
+  /// a unit y and the colour there.
+  Slope { points: Vec<[f64; 2]>, ends: [(f64, [u8; 3]); 2] },
   /// The line of `width` units in `colour` whose middle runs round a rectangle.
   Frame { rect: [f64; 4], width: f64, colour: [u8; 3] },
   /// A line of text.
@@ -49,6 +52,8 @@ pub enum Anchor {
   Middle,
   /// The middle of the text and of its em box.
   Centre,
+  /// The middle of the text and its baseline.
+  Foot,
 }
 
 /// A line of text of a screen.
@@ -77,6 +82,7 @@ impl Line {
       Anchor::Baseline => [x, y - written.ascent],
       Anchor::Middle => [x, y - size / 2.0],
       Anchor::Centre => [x - written.width / 2.0, y - size / 2.0],
+      Anchor::Foot => [x - written.width / 2.0, y - written.ascent],
     }
   }
 }
@@ -136,6 +142,7 @@ impl Picture {
         }
         Mark::Glow { rect, blur: spread, colour } => self.glow(*rect, *spread, *colour),
         Mark::Polygon { points, colour } => self.polygon(points, *colour),
+        Mark::Slope { points, ends } => self.slope(points, *ends),
         Mark::Frame { rect, width, colour } => self.frame(*rect, *width, *colour),
         Mark::Text(line) => self.line(line, writing),
         Mark::Stroke { segments, width, colour } => self.stroke(segments, *width, *colour),
@@ -249,11 +256,7 @@ impl Picture {
   /// Fills the rectangle `rect` with round corners of `radius`, as [`Picture::round`] does, with a
   /// gradient from `top` at its top edge to `bottom` at its bottom edge.
   pub fn gradient(&mut self, rect: [f64; 4], radius: f64, top: [u8; 3], bottom: [u8; 3]) {
-    let colour = |v: f64| {
-      let part = ((v - rect[1]) / rect[3]).clamp(0.0, 1.0);
-      [0, 1, 2]
-        .map(|at| channel(f64::from(top[at]) + (f64::from(bottom[at]) - f64::from(top[at])) * part))
-    };
+    let colour = |v: f64| mix(top, bottom, ((v - rect[1]) / rect[3]).clamp(0.0, 1.0));
     let radius = radius.min(rect[2] / 2.0).min(rect[3] / 2.0);
     self.cover(rect, &Area::Round { rect, radius }, colour);
   }
@@ -286,10 +289,16 @@ impl Picture {
   /// Fills the polygon whose corners are `points` with `colour`. A point lies in it when a ray
   /// from it crosses its edges an odd count of times.
   pub fn polygon(&mut self, points: &[[f64; 2]], colour: [u8; 3]) {
-    let low = [0, 1].map(|axis| points.iter().map(|at| at[axis]).fold(f64::INFINITY, f64::min));
-    let high = [0, 1].map(|axis| points.iter().map(|at| at[axis]).fold(-f64::INFINITY, f64::max));
-    let rect = [low[0], low[1], high[0] - low[0], high[1] - low[1]];
-    self.cover(rect, &Area::Polygon { points }, |_| colour);
+    self.cover(bounds(points), &Area::Polygon { points }, |_| colour);
+  }
+
+  /// Fills the polygon whose corners are `points` with the gradient between the two `ends`, each a
+  /// unit y and the colour there, flat past each end, as a canvas fills a path with a linear
+  /// gradient along y.
+  pub fn slope(&mut self, points: &[[f64; 2]], ends: [(f64, [u8; 3]); 2]) {
+    let [(from, first), (to, last)] = ends;
+    let colour = |v: f64| mix(first, last, ((v - from) / (to - from)).clamp(0.0, 1.0));
+    self.cover(bounds(points), &Area::Polygon { points }, colour);
   }
 
   /// Draws the line of `width` units in `colour` whose middle runs round the rectangle `rect`.
@@ -593,6 +602,33 @@ fn inside(points: &[[f64; 2]], at: [f64; 2]) -> bool {
   edges.filter(crossed).count() % 2 == 1
 }
 
+/// The rectangle that holds each of `points`.
+fn bounds(points: &[[f64; 2]]) -> [f64; 4] {
+  let low = [0, 1].map(|axis| points.iter().map(|at| at[axis]).fold(f64::INFINITY, f64::min));
+  let high = [0, 1].map(|axis| points.iter().map(|at| at[axis]).fold(-f64::INFINITY, f64::max));
+  [low[0], low[1], high[0] - low[0], high[1] - low[1]]
+}
+
+/// The colour at the part `part`, from 0 to 1, of the way from `first` to `last`.
+fn mix(first: [u8; 3], last: [u8; 3], part: f64) -> [u8; 3] {
+  [0, 1, 2]
+    .map(|at| channel(f64::from(first[at]) + (f64::from(last[at]) - f64::from(first[at])) * part))
+}
+
+/// The 9 points of the curve of second degree from `from` to `to` about `control`, at each eighth
+/// of its parameter, as a canvas bends a path: a [`Mark::Stroke`] along them draws the curve.
+pub(crate) fn curve(from: [f64; 2], control: [f64; 2], to: [f64; 2]) -> [[f64; 2]; 9] {
+  std::array::from_fn(|step| {
+    let part = f64::from(u8::try_from(step).unwrap_or_default()) / 8.0;
+    let remaining = 1.0 - part;
+    [0, 1].map(|axis| {
+      remaining * remaining * from[axis]
+        + 2.0 * remaining * part * control[axis]
+        + part * part * to[axis]
+    })
+  })
+}
+
 /// The segments of the edge of the rectangle `rect` with round corners of `radius`, the path that
 /// [`Picture::round`] fills, with each corner as 8 segments of its curve: a [`Mark::Stroke`] along
 /// them draws the edge as a canvas strokes that path.
@@ -608,16 +644,7 @@ pub(crate) fn outline(rect: [f64; 4], radius: f64) -> Vec<[[f64; 2]; 2]> {
   ];
   let mut points = Vec::new();
   for [from, control, to] in corners {
-    for step in 0..=8 {
-      let part = f64::from(step) / 8.0;
-      let at = |axis: usize| {
-        let remaining = 1.0 - part;
-        remaining * remaining * from[axis]
-          + 2.0 * remaining * part * control[axis]
-          + part * part * to[axis]
-      };
-      points.push([at(0), at(1)]);
-    }
+    points.extend(curve(from, control, to));
   }
   points.iter().zip(points.iter().cycle().skip(1)).map(|(&from, &to)| [from, to]).collect()
 }
