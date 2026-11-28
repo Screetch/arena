@@ -100,6 +100,7 @@ fn messages() -> (Vec<Client>, Vec<Server>) {
     Client::QuickJoin,
     Client::Leave,
     Client::Chat("Hello all".to_owned()),
+    Client::Kick(Id(u32::MAX)),
   ];
   let welcome = |answer| Server::Welcome(Welcome { version: VERSION, answer });
   let room = |id, players| Room {
@@ -122,6 +123,8 @@ fn messages() -> (Vec<Client>, Vec<Server>) {
     Server::Declined(Declined::Full),
     Server::Declined(Declined::LongLine),
     Server::Declined(Declined::Map),
+    Server::Declined(Declined::Absent),
+    Server::Kicked(room(5, 2)),
     Server::Roster(vec![
       Member { id: Id(3), name: "Hello_1".to_owned() },
       Member { id: Id(u32::MAX), name: "Other".to_owned() },

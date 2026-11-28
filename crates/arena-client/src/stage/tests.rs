@@ -346,7 +346,7 @@ fn the_screen_that_creates_a_room_sends_only_its_create_and_the_room_starts_the_
   stage.frame(0.0);
   let sent = |script: &Shared<Script>| script.borrow().sent.len();
   let creating = |stage: &Stage<Shared<Script>>| matches!(stage.showing(), Showing::Creation(..));
-  let lobby = |stage: &Stage<Shared<Script>>| matches!(stage.showing(), Showing::Lobby(_, hall) if hall.lines().eq(["Bob: hello".to_owned()]));
+  let lobby = |stage: &Stage<Shared<Script>>| matches!(stage.showing(), Showing::Lobby(_, hall) if hall.lines().map(|(line, _)| line).eq(["Bob: hello".to_owned()]));
   assert_eq!((sent(&script), stage.title().as_str()), (1, "arena: lobby"));
   for back in [
     |stage: &mut Stage<_>| press(stage, &named(KeyCode::Escape, NamedKey::Escape)),

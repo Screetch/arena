@@ -360,13 +360,32 @@ fn the_chat_keeps_its_last_lines_and_an_arrival_adds_only_the_lines_after_those_
   hall.hear(vec![said("A", "1"), said("B", "2"), said("C", "3")], true);
   hall.hear(vec![said("C", "3")], false);
   hall.hear(vec![said("D", "4")], true);
-  let lines: Vec<String> = hall.lines().collect();
+  let lines: Vec<String> = hall.lines().map(|(line, _)| line).collect();
   assert_eq!(lines, ["A: 1", "B: 2", "The room does not exist.", "C: 3", "C: 3", "D: 4"]);
   for line in 0..CHAT_KEEP {
     hall.hear(vec![said("E", &line.to_string())], false);
   }
-  let lines: Vec<String> = hall.lines().collect();
+  let lines: Vec<String> = hall.lines().map(|(line, _)| line).collect();
   assert_eq!((lines.len(), lines[0].as_str()), (CHAT_KEEP, "E: 0"));
+}
+
+#[test]
+fn the_line_of_a_kick_shows_in_grey() {
+  let mut hall = hall(Vec::new(), &[]);
+  hall.hear(vec![said("Bob", "hi")], false);
+  hall.kicked("Mine".to_owned());
+  let parts = Lobby::default().parts(&hall, width);
+  let height = 12.65 + 4.0;
+  let at = [22.75, 326.599_999_999_999_97];
+  let kicked = text("You were kicked from Mine", at, 11.0, [0x99; 3], Anchor::Baseline);
+  let expected = [
+    Part {
+      rect: [20.75, 302.0, 503.2, height],
+      marks: vec![white("Bob: hi", [22.75, 313.95], 11.0)],
+    },
+    Part { rect: [20.75, 302.0 + 12.65, 503.2, height], marks: vec![kicked] },
+  ];
+  assert_eq!(parts[3..5], expected);
 }
 
 #[test]

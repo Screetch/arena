@@ -72,6 +72,8 @@ const LIST_FRAME: [u8; 3] = [0x55, 0x55, 0x55];
 const LIST_INK: [u8; 3] = [0xe6, 0xe6, 0xe6];
 const FIELD_BACK: [u8; 3] = [0x14, 0x14, 0x14];
 const FIELD_FRAME: [u8; 3] = [0x66, 0x66, 0x66];
+/// The grey of the line of the chat that tells the player that the creator of his room kicked him.
+const KICKED: [u8; 3] = [0x99, 0x99, 0x99];
 
 /// What the server said of the lobby: its rooms, its players, and the lines of its chat, of which
 /// it keeps the last [`CHAT_KEEP`].
@@ -88,6 +90,8 @@ enum Note {
   Said(Said),
   /// The reason for which the server declined a request of the player.
   Declined(Declined),
+  /// The creator of the room of the name kicked the player, which the chat tells him alone.
+  Kicked(String),
 }
 
 /// The screen of the lobby: its field, and the parts of it under the pointer.
@@ -166,6 +170,11 @@ impl Hall {
     self.note(Note::Declined(declined));
   }
 
+  /// Shows in the chat, in grey, that the creator of the room `room` kicked the player.
+  pub fn kicked(&mut self, room: String) {
+    self.note(Note::Kicked(room));
+  }
+
   fn note(&mut self, note: Note) {
     self.chat.push_back(note);
     if self.chat.len() > CHAT_KEEP {
@@ -173,11 +182,12 @@ impl Hall {
     }
   }
 
-  /// The text of each line of the chat, the oldest first.
-  pub(crate) fn lines(&self) -> impl DoubleEndedIterator<Item = String> {
+  /// The text and the colour of each line of the chat, the oldest first.
+  pub(crate) fn lines(&self) -> impl DoubleEndedIterator<Item = (String, [u8; 3])> {
     self.chat.iter().map(|note| match note {
-      Note::Said(Said { name, line }) => format!("{name}: {line}"),
-      Note::Declined(declined) => sentence(&declined.to_string()),
+      Note::Said(Said { name, line }) => (format!("{name}: {line}"), WHITE),
+      Note::Declined(declined) => (sentence(&declined.to_string()), WHITE),
+      Note::Kicked(room) => (format!("You were kicked from {room}"), KICKED),
     })
   }
 }
@@ -406,19 +416,19 @@ pub(crate) fn row(top: f64, settings: &Settings, players: u8, colour: [u8; 3]) -
 fn chat(hall: &Hall, width: impl Fn(&str, Family, f64) -> f64) -> Vec<Part> {
   let [x, y, w, _] = CHAT;
   let fits = |line: &str| width(line, Family::Arial, 11.0) <= w - 4.0;
-  let mut lines: Vec<String> = Vec::new();
-  for said in hall.lines().rev() {
+  let mut lines: Vec<(String, [u8; 3])> = Vec::new();
+  for (said, colour) in hall.lines().rev() {
     if lines.len() >= CHAT_LINES {
       break;
     }
-    let mut earlier = wrapped(&said, fits);
+    let mut earlier: Vec<_> = wrapped(&said, fits).into_iter().map(|one| (one, colour)).collect();
     earlier.append(&mut lines);
     lines = earlier;
   }
   let shown = lines[lines.len().saturating_sub(CHAT_LINES)..].iter().zip(0_u32..);
-  let line = |(line, row): (&String, u32)| {
+  let line = |((line, colour), row): (&(String, [u8; 3]), u32)| {
     let at = [x + 2.0, y + 2.0 + 9.95 + f64::from(row) * CHAT_LINE];
-    let said = text(line, at, 11.0, WHITE, Anchor::Baseline);
+    let said = text(line, at, 11.0, *colour, Anchor::Baseline);
     let rect = [x, y + f64::from(row) * CHAT_LINE, w, CHAT_LINE + 4.0];
     Part { rect, marks: kept(CHAT, fits(line), said) }
   };
