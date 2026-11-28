@@ -404,9 +404,7 @@ mod tests {
     while !changed(ann) {
       assert!(Instant::now() < end, "the log shows the change of the map in time");
       ann.hear(1);
-      if ready(ann) {
-        ann.step(intents(1, 1, &[], false, [0.0; 2]));
-      }
+      ann.step(intents(1, 1, &[], false, [0.0; 2]));
       thread::sleep(Duration::from_millis(5));
     }
     assert!(ann.playing() && ann.refusal().is_none());
