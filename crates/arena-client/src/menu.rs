@@ -433,7 +433,7 @@ impl Menu {
     width: impl Fn(&str, Font, f64) -> f64,
   ) -> Vec<Part> {
     let host = roster.host();
-    let mut parts = vec![ground()];
+    let mut parts = ground(&width);
     parts.push(glowing("CONTINUE", self.look(Target::Continue, GREEN), scale));
     parts.push(dim("Exit to the lobby", 15.0, self.look(Target::Exit, GREY)));
     parts.push(self.mute(options.volume));
@@ -548,12 +548,7 @@ impl Menu {
       if on { WHITE } else { CARD_NAME },
     );
     let named = Line { anchor: Anchor::Foot, ..named };
-    let advance = width(&named.text, named.font, named.size);
-    let name = Part {
-      rect: [named.at[0] - advance / 2.0, named.at[1] - named.size, advance, 1.25 * named.size],
-      marks: vec![Mark::Text(named)],
-    };
-    [Part { rect, marks }, alone(number, &width), name]
+    [Part { rect, marks }, alone(number, &width), alone(named, &width)]
   }
 
   /// The parts of the box of the powers of the class of the card under the pointer, else of the
@@ -717,8 +712,8 @@ impl Slider {
     }
   }
 
-  /// The marks of the slider that no value changes: its rail and its ticks.
-  fn rail(self) -> Vec<Mark> {
+  /// The part of the slider that no value changes: its rail and its ticks.
+  fn rail(self) -> Part {
     let [x, y] = self.origin();
     let (most, step) = self.most();
     let mut marks = vec![
@@ -729,7 +724,7 @@ impl Slider {
       let rect = [x + self.along(value) - 0.5, y - 3.0, 1.0, 2.0];
       marks.push(Mark::Fill { rect, colour: TICK });
     }
-    marks
+    Part { rect: [x - 0.5, y - 3.0, RAIL + 1.0, 5.0], marks }
   }
 }
 
@@ -773,20 +768,31 @@ fn guest(part: Part, host: bool) -> Part {
   Part { rect: part.rect, marks: vec![Mark::Faded { opacity: GUEST, marks: part.marks }] }
 }
 
-/// The marks that no state changes: the veil of the stage, its bar with the hint, its panels, the
+/// The parts that no state changes: the veil of the stage, its bar with the hint, its panels, the
 /// line that splits the top panel, the head of the classes, the names of the sliders and of the
-/// ends of the quality, the rails of the sliders, and the help of the keys.
-fn ground() -> Part {
-  let veil = Mark::Fill { rect: [0.0, 0.0, STAGE[0], STAGE[1]], colour: BLACK };
-  let mut marks = vec![Mark::Faded { opacity: SHADE, marks: vec![veil] }];
-  marks.extend(bars(HINT));
-  marks.push(Mark::Stroke { segments: vec![SPLIT], width: 1.0, colour: SPLIT_INK });
-  marks.push(text("Class:", CLASS, 16.0, HEAD, Anchor::Baseline));
-  marks.extend(CAPTIONS.map(|(words, at)| text(words, at, 9.0, SOFT, Anchor::Baseline)));
-  marks.extend(ENDS.map(|(words, at)| text(words, at, 9.0, SOFT, Anchor::Foot)));
-  marks.extend([Slider::Volume, Slider::Quality].into_iter().flat_map(Slider::rail));
-  marks.extend(help());
-  Part { rect: [0.0, 0.0, STAGE[0], STAGE[1]], marks }
+/// ends of the quality, the rails of the sliders, and the help of the keys. The veil, the bar and
+/// each panel are a plain rectangle alone, which a screen draws in slices, and each other part
+/// holds its marks closely, so that the processor draws few pixels that no mark touches.
+fn ground(width: impl Fn(&str, Font, f64) -> f64) -> Vec<Part> {
+  let stage = [0.0, 0.0, STAGE[0], STAGE[1]];
+  let veil = Mark::Fill { rect: stage, colour: BLACK };
+  let mut parts =
+    vec![Part { rect: stage, marks: vec![Mark::Faded { opacity: SHADE, marks: vec![veil] }] }];
+  parts.extend(bars(HINT));
+  let [[x, top], [_, bottom]] = SPLIT;
+  let split = Mark::Stroke { segments: vec![SPLIT], width: 1.0, colour: SPLIT_INK };
+  parts.push(Part { rect: [x - 0.5, top - 0.5, 1.0, bottom - top + 1.0], marks: vec![split] });
+  parts.push(alone(said("Class:".to_owned(), CLASS, 16.0, HEAD), &width));
+  for (words, at) in CAPTIONS {
+    parts.push(alone(said(words.to_owned(), at, 9.0, SOFT), &width));
+  }
+  for (words, at) in ENDS {
+    let end = Line { anchor: Anchor::Foot, ..said(words.to_owned(), at, 9.0, SOFT) };
+    parts.push(alone(end, &width));
+  }
+  parts.extend([Slider::Volume, Slider::Quality].map(Slider::rail));
+  parts.extend(help(&width));
+  parts
 }
 
 /// Says whether the card of `role` is lit: chosen, as the player asks `chosen`, or under the
@@ -886,22 +892,22 @@ fn note(declined: Declined, frames: u32) -> Part {
   Part { rect: NOTE, marks: vec![Mark::Faded { opacity, marks: vec![back, words] }] }
 }
 
-/// The marks of the help of the keys, lifted by [`LIFT`]: the keys of a move, of the special and of
+/// The parts of the help of the keys, lifted by [`LIFT`]: the keys of a move, of the special and of
 /// the weapons, the mouse, the bar of the stamina, and the box of the wall run and the stamina.
-fn help() -> Vec<Mark> {
-  [keys(), mouse(), notes()].concat()
+fn help(width: &impl Fn(&str, Font, f64) -> f64) -> Vec<Part> {
+  [keys(width), mouse(width), notes(width)].concat()
 }
 
 /// The keys of a move, of the special and of the weapons, with their names.
-fn keys() -> Vec<Mark> {
-  let mut marks = vec![white("Movement :", [51.0, 336.0])];
+fn keys(width: &impl Fn(&str, Font, f64) -> f64) -> Vec<Part> {
+  let mut parts = vec![white("Movement :", [51.0, 336.0], width)];
   for rect in [
     [133.75, 324.2, 20.0, 20.0],
     [110.75, 347.45, 20.0, 20.0],
     [133.75, 347.45, 20.0, 20.0],
     [156.25, 347.45, 20.0, 20.0],
   ] {
-    marks.push(key(rect));
+    parts.push(key(rect, None));
   }
   for points in [
     &[[139.0, 332.95], [144.0, 328.45], [148.75, 332.95]][..],
@@ -913,68 +919,69 @@ fn keys() -> Vec<Mark> {
     &[[138.75, 358.7], [143.5, 363.2], [148.5, 358.7]],
     &[[143.5, 363.2], [143.5, 352.2]],
   ] {
-    marks.push(line(points, WHITE, false));
+    parts.push(line(points, WHITE, false));
   }
-  marks.push(white("or", [91.0, 381.0]));
+  parts.push(white("or", [91.0, 381.0], width));
   for (rect, words, size) in [
     ([133.0, 372.9, 20.0, 20.0], "Z/W", 9.0),
     ([110.0, 395.45, 20.0, 20.0], "Q/A", 9.0),
     ([133.0, 395.45, 20.0, 20.0], "S", 10.0),
     ([155.5, 395.45, 20.0, 20.0], "D", 10.0),
   ] {
-    marks.extend(cap(rect, words, size));
+    parts.push(key(rect, Some((words, size))));
   }
-  marks.push(white("Special ability :", [36.0, 452.0]));
-  marks.extend(cap([110.85, 439.25, 55.5, 20.0], "Space", 10.0));
-  marks.push(white("or", [171.0, 451.0]));
-  marks.extend(cap([186.45, 439.25, 55.5, 20.0], "0 Numpad", 10.0));
-  marks.push(white("or", [246.0, 451.0]));
-  marks.extend(cap([259.4, 439.25, 55.5, 20.0], "SHIFT", 10.0));
-  marks.push(white("Weapons :", [357.0, 465.0]));
-  marks.extend(cap([358.05, 469.3, 20.0, 20.0], "1", 10.0));
-  marks.extend(cap([381.05, 469.35, 20.0, 20.0], "2", 10.0));
-  marks.extend(cap([403.55, 469.3, 20.0, 20.0], "3", 10.0));
-  marks.push(white("or Numpad numbers", [431.0, 484.0]));
-  marks
+  parts.push(white("Special ability :", [36.0, 452.0], width));
+  parts.push(key([110.85, 439.25, 55.5, 20.0], Some(("Space", 10.0))));
+  parts.push(white("or", [171.0, 451.0], width));
+  parts.push(key([186.45, 439.25, 55.5, 20.0], Some(("0 Numpad", 10.0))));
+  parts.push(white("or", [246.0, 451.0], width));
+  parts.push(key([259.4, 439.25, 55.5, 20.0], Some(("SHIFT", 10.0))));
+  parts.push(white("Weapons :", [357.0, 465.0], width));
+  parts.push(key([358.05, 469.3, 20.0, 20.0], Some(("1", 10.0))));
+  parts.push(key([381.05, 469.35, 20.0, 20.0], Some(("2", 10.0))));
+  parts.push(key([403.55, 469.3, 20.0, 20.0], Some(("3", 10.0))));
+  parts.push(white("or Numpad numbers", [431.0, 484.0], width));
+  parts
 }
 
 /// The mouse with its buttons and their names, and the bar of the stamina with its names.
-fn mouse() -> Vec<Mark> {
+fn mouse(width: &impl Fn(&str, Font, f64) -> f64) -> Vec<Part> {
   let ellipse: Vec<[f64; 2]> = (0..=32)
     .map(|step| {
       let angle = TAU * f64::from(step) / 32.0;
       [377.25 + 12.0 * angle.cos(), 435.9 + 17.5 * angle.sin()]
     })
     .collect();
-  let mut marks = vec![
+  let mut parts = vec![
     line(&ellipse, WHITE, false),
     line(&[[365.3, 436.9], [389.25, 436.9]], WHITE, false),
     line(&[[377.25, 418.4], [377.3, 424.65]], WHITE, false),
-    key([374.8, 424.65, 5.0, 9.25]),
+    key([374.8, 424.65, 5.0, 9.25], None),
     line(&[[370.3, 421.6], [376.05, 409.9], [412.05, 410.15]], WHITE, false),
     line(&[[379.8, 429.25], [412.55, 429.25]], WHITE, false),
-    white("Attack", [418.0, 412.0]),
-    white("Next / Previous", [418.0, 431.0]),
-    white("weapon", [418.0, 444.0]),
+    white("Attack", [418.0, 412.0], width),
+    white("Next / Previous", [418.0, 431.0], width),
+    white("weapon", [418.0, 444.0], width),
   ];
-  let stamina = Mark::Fill { rect: [551.25, 445.4 + LIFT, 56.0, 9.5], colour: STAMINA };
-  marks.push(Mark::Faded { opacity: 0.95, marks: vec![stamina] });
+  let rect = [551.25, 445.4 + LIFT, 56.0, 9.5];
+  let stamina = Mark::Fill { rect, colour: STAMINA };
+  parts.push(Part { rect, marks: vec![Mark::Faded { opacity: 0.95, marks: vec![stamina] }] });
   let bar = [[551.25, 445.4], [621.25, 445.4], [621.25, 454.9], [551.25, 454.9]];
-  marks.push(line(&bar, STAMINA_EDGE, true));
+  parts.push(line(&bar, STAMINA_EDGE, true));
   let weapon = [[635.1, 409.5], [620.1, 409.5], [612.35, 417.25], [612.35, 432.5]];
-  marks.push(line(&weapon, WHITE, false));
+  parts.push(line(&weapon, WHITE, false));
   let pointer = [[629.1, 450.5], [650.35, 451.0], [656.35, 445.5], [656.35, 428.35]];
-  marks.push(line(&pointer, STAMINA_EDGE, false));
-  marks.push(white("Sword", [593.0, 441.0]));
-  marks.push(white("Weapon", [639.0, 411.0]));
-  marks.push(lifted("Stamina", [639.0, 424.0], 10.0, STAMINA));
-  marks
+  parts.push(line(&pointer, STAMINA_EDGE, false));
+  parts.push(white("Sword", [593.0, 441.0], width));
+  parts.push(white("Weapon", [639.0, 411.0], width));
+  parts.push(lifted("Stamina", [639.0, 424.0], (10.0, STAMINA), width));
+  parts
 }
 
 /// The box of the wall run and of the stamina.
-fn notes() -> Vec<Mark> {
+fn notes(width: &impl Fn(&str, Font, f64) -> f64) -> Vec<Part> {
   let frame = [[360.25, 319.9], [669.45, 319.9], [669.45, 389.85], [360.25, 389.85]];
-  let mut marks = vec![line(&frame, HELP_EDGE, true)];
+  let mut parts = vec![line(&frame, HELP_EDGE, true)];
   for (said, at, size) in [
     ("Wall run :", [366.0, 334.0], 10.0),
     ("Hold LEFT or RIGHT until you hit a wall, then while you keep", [418.0, 334.0], 9.0),
@@ -983,43 +990,53 @@ fn notes() -> Vec<Mark> {
     ("Don't use up your stamina too much or else you", [418.0, 363.0], 9.0),
     ("won't be able to defend yourself properly.", [418.0, 376.0], 9.0),
   ] {
-    marks.push(lifted(said, at, size, HELP_SOFT));
+    parts.push(lifted(said, at, (size, HELP_SOFT), width));
   }
-  marks
+  parts
 }
 
-/// The text of the help `words` of `size` in `colour`, on its baseline at `at` lifted by [`LIFT`].
-fn lifted(words: &str, [x, y]: [f64; 2], size: f64, colour: [u8; 3]) -> Mark {
-  text(words, [x, y + LIFT], size, colour, Anchor::Baseline)
+/// The text of the help `words` in its size and its colour, alone, on its baseline at `at` lifted
+/// by [`LIFT`].
+fn lifted(
+  words: &str,
+  [x, y]: [f64; 2],
+  (size, colour): (f64, [u8; 3]),
+  width: &impl Fn(&str, Font, f64) -> f64,
+) -> Part {
+  alone(said(words.to_owned(), [x, y + LIFT], size, colour), width)
 }
 
-/// The white text of the help `words` of 10 units, on its baseline at `at` lifted by [`LIFT`].
-fn white(words: &str, at: [f64; 2]) -> Mark {
-  lifted(words, at, 10.0, WHITE)
+/// The white text of the help `words` of 10 units, alone, on its baseline at `at` lifted by
+/// [`LIFT`].
+fn white(words: &str, at: [f64; 2], width: &impl Fn(&str, Font, f64) -> f64) -> Part {
+  lifted(words, at, (10.0, WHITE), width)
 }
 
 /// The line of 1 unit in `colour` through `points` lifted by [`LIFT`], back to the first when
-/// `closed`.
-fn line(points: &[[f64; 2]], colour: [u8; 3], closed: bool) -> Mark {
+/// `closed`, in a part that holds its round ends.
+fn line(points: &[[f64; 2]], colour: [u8; 3], closed: bool) -> Part {
   let points: Vec<[f64; 2]> = points.iter().map(|&[x, y]| [x, y + LIFT]).collect();
   let mut segments: Vec<[[f64; 2]; 2]> = points.windows(2).map(|pair| [pair[0], pair[1]]).collect();
   if closed {
     segments.push([points[points.len() - 1], points[0]]);
   }
-  Mark::Stroke { segments, width: 1.0, colour }
+  let low = [0, 1].map(|axis| points.iter().map(|at| at[axis]).fold(f64::INFINITY, f64::min));
+  let high = [0, 1].map(|axis| points.iter().map(|at| at[axis]).fold(f64::NEG_INFINITY, f64::max));
+  let rect = [low[0] - 0.5, low[1] - 0.5, high[0] - low[0] + 1.0, high[1] - low[1] + 1.0];
+  Part { rect, marks: vec![Mark::Stroke { segments, width: 1.0, colour }] }
 }
 
-/// The white frame of a key of the help on `rect` lifted by [`LIFT`].
-fn key([x, y, w, h]: [f64; 4]) -> Mark {
-  Mark::Frame { rect: [x, y + LIFT, w, h], width: 1.0, colour: WHITE }
-}
-
-/// The key of the help on `rect` with `words` of `size` in Verdana at its middle.
-fn cap(rect @ [x, y, w, h]: [f64; 4], words: &str, size: f64) -> [Mark; 2] {
-  let at = [x + w / 2.0, y + LIFT + h / 2.0 + 0.5];
-  let (text, font, colour, anchor) =
-    (words.to_owned(), Family::Verdana.into(), WHITE, Anchor::Centre);
-  [key(rect), Mark::Text(Line { text, at, font, size, colour, anchor })]
+/// The white frame of a key of the help on `rect` lifted by [`LIFT`], with its `words` of their
+/// size in Verdana at its middle when it has any.
+fn key([x, y, w, h]: [f64; 4], words: Option<(&str, f64)>) -> Part {
+  let mut marks = vec![Mark::Frame { rect: [x, y + LIFT, w, h], width: 1.0, colour: WHITE }];
+  if let Some((words, size)) = words {
+    let at = [x + w / 2.0, y + LIFT + h / 2.0 + 0.5];
+    let (text, font, colour, anchor) =
+      (words.to_owned(), Family::Verdana.into(), WHITE, Anchor::Centre);
+    marks.push(Mark::Text(Line { text, at, font, size, colour, anchor }));
+  }
+  Part { rect: [x - 0.5, y + LIFT - 0.5, w + 1.0, h + 1.0], marks }
 }
 
 #[expect(

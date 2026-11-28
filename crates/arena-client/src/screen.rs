@@ -83,9 +83,9 @@ impl Pose {
   }
 }
 
-/// A part of the sign-in screen or of the lobby, with its texture and the pixel of its top left
-/// corner.
-type Staged = (Part, (Tile, [i32; 2]));
+/// A part of the sign-in screen or of the lobby, with its textures, each with the pixel of its top
+/// left corner.
+type Staged = (Part, Vec<(Tile, [i32; 2])>);
 
 /// The scale of the units of a screen in pixels, and the pixel at which its units start.
 type Placed = (f64, [f64; 2]);
@@ -296,9 +296,10 @@ impl<G: Glyphs + Writing> Screen<G> {
   }
 
   /// The textures of `parts` in their order, whose units of `scale` pixels start at the pixel
-  /// `corner`, each with the pixel of its top left corner. The screen keeps the texture of each
+  /// `corner`, each with the pixel of its top left corner. The screen keeps the textures of each
   /// part, and draws again only a part that changes, and each part for a new place. A part that is
-  /// one text alone keeps its texture at each place, as [`Screen::writ`] says.
+  /// one text alone keeps its texture at each place, as [`Screen::writ`] says, and a part that is
+  /// one plain rectangle draws in slices, as [`Screen::sliced`] says.
   fn parted(&mut self, parts: Vec<Part>, placed: Placed) -> Vec<(Tile, [i32; 2])> {
     let drawn = self.staged.take().filter(|(drawn, _)| *drawn == placed);
     let mut kept = drawn.map_or_else(Vec::new, |(_, kept)| kept);
@@ -310,10 +311,9 @@ impl<G: Glyphs + Writing> Screen<G> {
         continue;
       }
       let at = kept.iter().position(|(drawn, _)| *drawn == part);
-      let tile =
-        at.map_or_else(|| self.marked(&part.marks, placed, part.rect), |at| kept.swap_remove(at).1);
-      tiles.push(tile.clone());
-      staged.push((part, tile));
+      let drawn = at.map_or_else(|| self.drawn(&part, placed), |at| kept.swap_remove(at).1);
+      tiles.extend(drawn.iter().cloned());
+      staged.push((part, drawn));
     }
     self.writs = writs;
     self.staged = Some((placed, staged));
@@ -341,13 +341,68 @@ impl<G: Glyphs + Writing> Screen<G> {
     (tile.clone(), picture::corner(written, line.top(written, at, size)).map(pixel))
   }
 
+  /// The textures of `part`, whose units of `scale` pixels start at the pixel `corner`, each with
+  /// the pixel of its top left corner, in the order of its marks: the slices of each of its first
+  /// marks that is one plain rectangle or the closed edge of one, as [`Screen::sliced`] says, and
+  /// one texture of the marks after them, if any.
+  fn drawn(&self, part: &Part, placed: Placed) -> Vec<(Tile, [i32; 2])> {
+    let backs: Vec<_> = part.marks.iter().map_while(|mark| banded(mark, placed)).collect();
+    let mut tiles = Vec::new();
+    for (mark, banded) in part.marks.iter().zip(backs.iter().copied()) {
+      tiles.extend(self.sliced(std::slice::from_ref(mark), placed, banded));
+    }
+    if let Some(above @ [_, ..]) = part.marks.get(backs.len()..) {
+      tiles.push(self.marked(above, placed, part.rect));
+    }
+    tiles
+  }
+
   /// The texture of `marks` on the rectangle `[x, y, width, height]` of units, whose units of
   /// `scale` pixels start at the pixel `corner`, with the pixel of its top left corner.
   fn marked(&self, marks: &[Mark], placed: Placed, rect: [f64; 4]) -> (Tile, [i32; 2]) {
-    let ((scale, corner), (left, size)) = (placed, extent(placed, rect));
+    let (left, size) = extent(placed, rect);
+    (self.pictured(marks, placed, left, size), left.map(pixel))
+  }
+
+  /// The textures of `marks`, one plain rectangle or the closed edge of one on `rect`, whose
+  /// corners lie within `band` pixels of its sides, as [`banded`] says, in nine slices, each with
+  /// the pixel of its top left corner. The pixels of each column between the corners hold the same
+  /// colours, and so do the pixels of each row between them, so the processor draws each corner
+  /// whole, one column of the bands at the top and at the bottom, one row of the bands at the left
+  /// and at the right, and one pixel of the middle, and the graphics adapter stretches each slice
+  /// over its band.
+  fn sliced(
+    &self,
+    marks: &[Mark],
+    placed: Placed,
+    (rect, band): ([f64; 4], u32),
+  ) -> Vec<(Tile, [i32; 2])> {
+    let (left, size) = extent(placed, rect);
+    let bands =
+      |side: u32| [(0, band, band), (band, 1, side - 2 * band), (side - band, band, band)];
+    let mut slices = Vec::new();
+    for (y, high, tall) in bands(size[1]) {
+      for (x, drawn, wide) in bands(size[0]) {
+        let at = [left[0] + f64::from(x), left[1] + f64::from(y)];
+        let tile = self.pictured(marks, placed, at, [drawn, high]).stretched([wide, tall]);
+        slices.push((tile, at.map(pixel)));
+      }
+    }
+    slices
+  }
+
+  /// The texture of `marks` on `size` pixels from the pixel `left`, whose units of `scale` pixels
+  /// start at the pixel `corner`.
+  fn pictured(
+    &self,
+    marks: &[Mark],
+    (scale, corner): Placed,
+    left: [f64; 2],
+    size: [u32; 2],
+  ) -> Tile {
     let mut picture = Picture::new(size, scale, [corner[0] - left[0], corner[1] - left[1]]);
     picture.marks(marks, self.painter.font());
-    (self.painter.picture(&picture), left.map(pixel))
+    self.painter.picture(&picture)
   }
 
   /// The texture of the veil at full opacity on a view of `size` pixels, which the screen draws
@@ -495,6 +550,54 @@ fn texts(block: &Block, writing: &impl Writing) -> Option<(Picture, [i32; 2])> {
   Some((picture, low.map(pixel)))
 }
 
+/// The rectangle that `mark` inks and the band of pixels from its sides in which its corners lie,
+/// when it is one plain rectangle or the closed edge of one, as [`plain`] says, and its corners
+/// leave pixels between them at `placed`, so that its slices draw fewer pixels than it holds.
+fn banded(mark: &Mark, placed: Placed) -> Option<([f64; 4], u32)> {
+  let (rect, reach) = plain(mark)?;
+  let band = whole((reach * placed.0).ceil()) + 2;
+  extent(placed, rect).1.iter().all(|&side| side > 2 * band + 1).then_some((rect, band))
+}
+
+/// The rectangle that `mark` inks and the reach of its corners from its sides, in units, when it is
+/// one plain rectangle or the closed edge of one, of one colour, at an opacity or not: a fill, a
+/// rectangle with round corners, or a stroke along its edge, as [`edged`] says.
+fn plain(mark: &Mark) -> Option<([f64; 4], f64)> {
+  match mark {
+    Mark::Fill { rect, .. } => Some((*rect, 0.0)),
+    Mark::Round { rect, radius, .. } => Some((*rect, radius.min(rect[2] / 2.0).min(rect[3] / 2.0))),
+    Mark::Stroke { segments, width, .. } => edged(segments, *width),
+    Mark::Faded { marks, .. } => match marks.as_slice() {
+      [one] => plain(one),
+      _ => None,
+    },
+    _ => None,
+  }
+}
+
+/// The rectangle that a stroke of `width` units along `segments` inks and the reach of its corners
+/// from its sides, when the stroke is the closed edge of a rectangle: each end of a segment lies
+/// near a corner of the box of the ends, and each segment from one corner to another runs along
+/// an axis, so each column between the corners and each row between them hold the same ink. An
+/// end lies near a corner when it lies at most as far from the two sides of that corner as the
+/// farthest end lies from its own corner. A segment that runs along an axis within a billionth of
+/// a unit counts as one, since its ink changes by less than a level of a colour.
+fn edged(segments: &[[[f64; 2]; 2]], width: f64) -> Option<([f64; 4], f64)> {
+  let ends = segments.iter().flatten();
+  let low = [0, 1].map(|axis| ends.clone().map(|end| end[axis]).fold(f64::INFINITY, f64::min));
+  let high = [0, 1].map(|axis| ends.clone().map(|end| end[axis]).fold(f64::NEG_INFINITY, f64::max));
+  let near =
+    |end: &[f64; 2]| [0, 1].map(|axis| (end[axis] - low[axis]).min(high[axis] - end[axis]));
+  let reach = ends.flat_map(near).fold(0.0, f64::max);
+  let corner = |end: &[f64; 2]| [0, 1].map(|axis| end[axis] - low[axis] <= reach);
+  let along = |[from, to]: &[[f64; 2]; 2]| {
+    corner(from) == corner(to) || (0..2).any(|axis| (from[axis] - to[axis]).abs() < 1e-9)
+  };
+  let half = width / 2.0;
+  let rect = [low[0] - half, low[1] - half, high[0] - low[0] + width, high[1] - low[1] + width];
+  (!segments.is_empty() && segments.iter().all(along)).then_some((rect, reach + width))
+}
+
 /// The pixel of the top left corner and the size in pixels of the texture of the rectangle `rect`
 /// of units, whose units of `scale` pixels start at the pixel `corner`.
 fn extent((scale, corner): Placed, rect: [f64; 4]) -> ([f64; 2], [u32; 2]) {
@@ -535,7 +638,7 @@ mod tests {
   use arena_sim::moves::{Id, Line};
   use winit::keyboard::Key;
 
-  use super::{Map, Pen, Placed, Pose, Screen, extent, units};
+  use super::{Map, Pen, Placed, Pose, Screen, units};
   use crate::cells::{Glyph, Look, Patch};
   use crate::creation::Creation;
   use crate::feed::Feed;
@@ -696,8 +799,8 @@ mod tests {
     ]
   }
 
-  /// The parts and the texts alone that `draw` draws again on `screen` at `placed`, as the screen
-  /// keeps them, with the pixels of their textures.
+  /// The parts, the texts alone and the figures that `draw` draws again on `screen` at `placed`, as
+  /// the screen keeps them, with the pixels of their textures.
   fn redrawn(
     screen: &mut Screen<Halves>,
     placed: Placed,
@@ -714,19 +817,21 @@ mod tests {
       at.map(|at| parts.swap_remove(at)).is_none()
     };
     let staged = screen.staged.iter().flat_map(|(_, staged)| staged);
-    let mut drawn: Vec<[u32; 2]> =
-      staged.filter(|(part, _)| new(part)).map(|(part, _)| extent(placed, part.rect).1).collect();
+    let fresh = staged.filter(|(part, _)| new(part));
+    let mut drawn: Vec<u32> =
+      fresh.map(|(_, tiles)| tiles.iter().map(|(tile, _)| tile.pixels()).sum()).collect();
     let writs = screen.writs.iter().filter(|(pen, _)| !pens.contains(pen));
-    drawn.extend(writs.map(|(_, (_, written))| written.size));
+    drawn.extend(writs.map(|(_, (tile, _))| tile.pixels()));
     let figures = screen.figures.iter().filter(|(pose, _)| !poses.contains(pose));
-    drawn.extend(figures.map(|(pose, _)| extent(pose.placed, pose.card).1));
-    (drawn.len(), drawn.iter().map(|[width, height]| width * height).sum())
+    drawn.extend(figures.map(|(_, (tile, _))| tile.pixels()));
+    (drawn.len(), drawn.iter().sum())
   }
 
   /// Each event of the screen that creates a room, at the scale 3.42 of a window of 1440 by 900
   /// points at a density of 2, draws again only the parts that it changes, as the parts and the
-  /// texts alone that the screen keeps count them, each with the pixels of its texture: 27 parts
-  /// and 6 texts at first, two rows sharing their mode, then none for a frame with no change; the
+  /// texts alone that the screen keeps count them, each with the pixels of its textures, which the
+  /// slices of its plain rectangles and of their edges keep small: 27 parts and 6 texts at first,
+  /// two rows sharing their mode, then none for a frame with no change; the
   /// text of the field, its caret and the name in the row of the room of the player for a key;
   /// none when the caret blinks off and the caret when it blinks on; START when the pointer comes
   /// over it, START and Cancel when it moves to Cancel, then the edge of a list and the part that
@@ -754,8 +859,8 @@ mod tests {
     assert_eq!(
       pixels,
       [
-        6_009_056, 0, 234_314, 0, 260, 49_500, 90_312, 81_060, 80_496, 80_496, 40_248, 0, 40_248,
-        40_248, 529_392, 70_932, 73_166, 81, 110_049, 6_008_622, 0
+        5_441_697, 0, 234_314, 0, 260, 49_500, 90_312, 42_181, 2_458, 2_458, 1_089, 0, 1_369,
+        1_369, 282_722, 70_982, 34_007, 81, 110_049, 5_441_263, 0
       ]
     );
   }
@@ -777,8 +882,8 @@ mod tests {
     Roster { me: Player(room.me), players: &room.players, role: room.role }
   }
 
-  /// The events that the test of the parts that the menu draws again plays, in their order.
-  fn felt() -> [Felt; 24] {
+  /// The events that the test of the parts that the menu draws again plays first, in their order.
+  fn felt() -> [Felt; 22] {
     [
       |_, _| {},
       |menu, room| menu.point([400.0, 25.0], roster(room)),
@@ -830,6 +935,32 @@ mod tests {
       |menu, room| menu.point([52.0, 112.0], roster(room)),
       |menu, room| menu.point([5.0, 5.0], roster(room)),
       |menu, room| menu.step(room.role, 0.025),
+    ]
+  }
+
+  /// The events that the test of the parts that the menu draws again plays after [`felt`], in
+  /// their order.
+  fn then() -> [Felt; 17] {
+    [
+      |menu, room| menu.point([106.0, 112.0], roster(room)),
+      |menu, room| menu.point([214.0, 112.0], roster(room)),
+      |menu, room| menu.point([200.0, 260.0], roster(room)),
+      |menu, room| menu.press([200.0, 260.0], roster(room)),
+      |menu, room| menu.point([230.0, 260.0], roster(room)),
+      |menu, room| {
+        let mut options = room.options;
+        menu.release([230.0, 260.0], roster(room), &mut options);
+        room.options = options;
+      },
+      |_, room| room.me = 0,
+      |menu, room| menu.point([300.0, 125.0], roster(room)),
+      |menu, room| menu.point([300.0, 175.0], roster(room)),
+      |menu, room| menu.point([400.0, 207.0], roster(room)),
+      |menu, room| menu.point([600.0, 207.0], roster(room)),
+      |menu, room| menu.point([400.0, 241.0], roster(room)),
+      |menu, room| menu.point([600.0, 241.0], roster(room)),
+      |menu, room| menu.press([600.0, 241.0], roster(room)),
+      |menu, _| *menu = Menu::default(),
       |_, room| room.size = [2878, 1800],
       |_, _| {},
     ]
@@ -844,33 +975,42 @@ mod tests {
     Seat { players: players.collect(), me: 0, role: 1, options, size }
   }
 
-  /// Each event of the menu, at the scale 3.42 of a window of 1440 by 900 points at a density of
-  /// 2, draws again only the parts that it changes, as the parts, the texts alone and the figures
-  /// of the cards that the screen keeps count them, each with the pixels of its texture: each part
-  /// and each figure at first, then none for a frame with no change; CONTINUE over and down;
-  /// CONTINUE and Exit when the pointer moves to Exit, and none when it lets go out of the press;
-  /// Exit and the button of the sound when the
-  /// pointer comes over it; the button of the sound and the thumb of the volume for a mute; the
-  /// button of the sound and the thumb when the pointer comes over the slider, the thumb for the
-  /// press and for each step of the drag, and the button of the sound when the drag lets go, since
-  /// its speaker loses its cross; the thumb and the row under the pointer; the two rows whose
-  /// choice changes and Kick, which turns live; Kick over; each part of the room when the player
-  /// is no more its creator, at 45 percent; the note; the note as it fades; the card of the
-  /// warrior under the pointer, with its number, its figure in full light, and the mark and the
-  /// texts of the box, which shows its powers; the cards of the ninja and of the warrior, with
-  /// their numbers and their names, the figure of the ninja at 40 percent, and the mark of the box
-  /// when the warrior is chosen; the two cards, the number and the eye of the spectator, the mark
-  /// and the texts of the box when the pointer moves to the spectator, and these parts again when
-  /// it leaves the cards; the figure of the warrior alone, in its card, for a step of the world;
-  /// each part and each figure but the texts for a new size of the window; and none for a frame
-  /// with no change.
+  /// Each event of the menu, at the scale 3.42 of a window of 1440 by 900 points at a density of 2,
+  /// draws again only the parts that it changes, as the parts, the texts alone and the figures of
+  /// the cards that the screen keeps count them, each with the pixels of its textures, which a part
+  /// draws in slices for each of its first marks that is a plain rectangle or the edge of one, as
+  /// the veil, the bar, the panels, the cards, the rows, their edges and the box of the help do:
+  /// each part and each figure at first, then none for a frame with no change; CONTINUE over and
+  /// down; CONTINUE and Exit when the pointer moves to Exit, and none when it lets go out of the
+  /// press; Exit and the button of the sound when the pointer comes over it; the button of the
+  /// sound and the thumb of the volume for a mute; the button of the sound and the thumb when the
+  /// pointer comes over the slider, the thumb for the press and for each step of the drag, and the
+  /// button of the sound when the drag lets go, since its speaker loses its cross; the thumb and
+  /// the row under the pointer; the two rows whose choice changes and Kick, which turns live; Kick
+  /// over; each part of the room when the player is no more its creator, at 45 percent; the note;
+  /// the note as it fades; the card of the warrior under the pointer, with its number, its figure
+  /// in full light, and the mark and the texts of the box, which shows its powers; the cards of the
+  /// ninja and of the warrior, with their numbers and their names, the figure of the ninja at 40
+  /// percent, and the mark of the box when the warrior is chosen; the two cards, the number and the
+  /// eye of the spectator, the mark and the texts of the box when the pointer moves to the
+  /// spectator, and these parts again when it leaves the cards; the figure of the warrior alone, in
+  /// its card, for a step of the world; the card, the number, the figure and the box of the ninja,
+  /// then of the mage, as the pointer comes over each, and the parts of the mage again, with the
+  /// thumb of the quality, as it moves to that slider; the thumb for the press and for the drag,
+  /// and none when the drag lets go at the value that it sets; each part of the room when the
+  /// player is its creator again; the back of each row that the pointer comes over or leaves, and
+  /// none for a list; Change map and Change mode as the pointer comes over each and leaves it, and
+  /// Change mode down; the figure of the warrior, Change mode, Kick and the backs of the two rows
+  /// whose choice goes back to the first row when Escape closes the menu and opens it again; each
+  /// part and each figure but the texts for a new size of the window; and none for a frame with no
+  /// change.
   #[test]
   fn each_event_of_the_menu_draws_again_only_the_parts_that_it_changes() {
     let gpu = Gpu::held();
     let mut screen = Screen::new(gpu.painter(), Map { blocks: &[], ramps: &[], ..FIRST });
     let (mut menu, mut room) = (Menu::default(), four());
     let mut counts = Vec::new();
-    for event in [(|_, _| {}) as Felt].into_iter().chain(felt()) {
+    for event in [(|_, _| {}) as Felt].into_iter().chain(felt()).chain(then()) {
       event(&mut menu, &mut room);
       let (size, shown) = (room.size, Shown::default());
       let view = View::new(&FIRST, size);
@@ -883,14 +1023,18 @@ mod tests {
     let (parts, pixels): (Vec<usize>, Vec<u32>) = counts.into_iter().unzip();
     assert_eq!(
       parts,
-      [52, 0, 1, 1, 2, 0, 2, 2, 2, 1, 1, 1, 2, 3, 1, 20, 1, 1, 10, 7, 9, 12, 1, 34, 0]
+      [
+        115, 0, 1, 1, 2, 0, 2, 2, 2, 1, 1, 1, 2, 3, 1, 20, 1, 1, 10, 7, 9, 12, 1, 10, 12, 12, 1, 1,
+        0, 20, 2, 2, 1, 1, 1, 1, 1, 5, 69, 0
+      ]
     );
     assert_eq!(
       pixels,
       [
-        5_400_445, 0, 49_500, 49_500, 90_312, 0, 45_068, 5_481, 5_481, 1_225, 1_225, 4_256, 80_585,
-        188_880, 30_160, 808_627, 103_298, 103_298, 100_992, 111_409, 75_352, 64_935, 36_300,
-        5_562_039, 0
+        756_215, 0, 49_500, 49_500, 90_312, 0, 45_068, 5_481, 5_481, 1_225, 1_225, 4_256, 1_954,
+        32_707, 30_160, 445_432, 103_298, 103_298, 66_533, 44_932, 45_175, 66_776, 36_300, 40_974,
+        81_412, 67_839, 1_225, 1_225, 0, 333_614, 1_954, 1_458, 729, 28_652, 28_652, 28_652,
+        28_652, 97_659, 778_048, 0
       ]
     );
   }
@@ -921,7 +1065,7 @@ mod tests {
 
   /// Each event of the room panel of the menu, at the scale 3.42 of a window of 1440 by 900 points
   /// at a density of 2, draws again only the parts that it changes, as the parts and the texts
-  /// alone that the screen keeps count them, each with the pixels of its texture: each part at
+  /// alone that the screen keeps count them, each with the pixels of its textures: each part at
   /// first; the row that the choice leaves, the row that it takes and Kick, which turns live; Kick
   /// over; Kick down; Kick over when the kick goes to the server; the back of the first row, which
   /// the choice takes again, the back of the row that the kicked player left to the next one, and
@@ -944,8 +1088,8 @@ mod tests {
       }));
     }
     let (parts, pixels): (Vec<usize>, Vec<u32>) = counts.into_iter().unzip();
-    assert_eq!(parts, [52, 3, 1, 1, 1, 3, 1, 0, 0]);
-    assert_eq!(pixels, [5_400_445, 188_880, 30_160, 30_160, 30_160, 188_880, 103_298, 0, 0]);
+    assert_eq!(parts, [115, 3, 1, 1, 1, 3, 1, 0, 0]);
+    assert_eq!(pixels, [756_215, 32_707, 30_160, 30_160, 30_160, 32_707, 103_298, 0, 0]);
   }
 
   /// The parts of the menu of a guest with the note, the button of the sound under the pointer and

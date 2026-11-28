@@ -18,14 +18,17 @@ use crate::play::{Play, Shown};
 /// that creates a room, in units.
 pub const STAGE: [f64; 2] = [700.0, 500.0];
 
-/// A part of the sign-in screen, of the lobby or of the screen that creates a room that changes
-/// apart from the others: the marks that draw it in their order, in the units of its screen. The
-/// ground, the first part, lies under each other part, and the ink of the other parts lies apart,
-/// but for a part over the back of its own row or list, the caret over its field and the values of
-/// an open list over the parts under them, so a screen that keeps the picture of each part draws
-/// again only the parts that change, and shows the pixels of all the marks in their order. A part
-/// that is one text alone keeps its picture when it moves, so that a line of the chat or a name
-/// of a player that moves draws nothing.
+/// A part of the sign-in screen, of the lobby, of the screen that creates a room or of the menu
+/// that changes apart from the others: the marks that draw it in their order, in the units of its
+/// screen. The ground, the first parts, which no state changes, lies under each other part, and
+/// the ink of the other parts lies apart, but for a part over the back of its own row or list, the
+/// caret over its field and the values of an open list over the parts under them, so a screen that
+/// keeps the picture of each part draws again only the parts that change, and shows the pixels of
+/// all the marks in their order. A part that is one text alone keeps its picture when it moves, so
+/// that a line of the chat or a name of a player that moves draws nothing. Each of the first marks
+/// of a part that is one plain rectangle or the closed edge of one, as a veil, a panel, the back of
+/// a card or its edge, draws on the processor only its corners and one line of pixels across each
+/// of its sides and its middle, which the graphics adapter stretches.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Part {
   /// The rectangle `[x, y, width, height]` that holds each mark of the part.

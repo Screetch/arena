@@ -3,7 +3,7 @@
 
 use std::f64::consts::PI;
 
-use arena_sim::map::Map;
+use arena_sim::map::{Block, Map, Ramp};
 use libm::{pow, sin};
 
 use crate::sample::Matrix;
@@ -304,13 +304,31 @@ impl Grid {
   pub fn tile(&self, map: &Map, column: u16, row: u16) -> Vec<Glyph> {
     let step = f64::from(self.cell) / self.scale / 4.0;
     let (left, top) = (f64::from(column) * self.span(), f64::from(row) * self.span());
+    let near = |[x, y]: [i32; 2], [right, bottom]: [i32; 2]| {
+      f64::from(x) < left + self.span()
+        && left < f64::from(right)
+        && f64::from(y) < top + self.span()
+        && top < f64::from(bottom)
+    };
+    let blocks: Vec<Block> = (map.blocks.iter())
+      .filter(|block| near([block.x, block.y], [block.x + block.width, block.y + block.height]))
+      .copied()
+      .collect();
+    let ramps: Vec<Ramp> = (map.ramps.iter())
+      .filter(|ramp| {
+        let ends = [ramp.from.y.min(ramp.to.y), ramp.from.y.max(ramp.to.y)];
+        near([ramp.from.x, ends[0]], [ramp.to.x, ends[1]])
+      })
+      .copied()
+      .collect();
     let mut cells = Vec::with_capacity(usize::from(TILE) * usize::from(TILE));
     for y in 0..TILE {
       for x in 0..TILE {
         let mut sum = [0.0_f32; 4];
         for point in 0..16 {
           let (i, j) = (f64::from(x * 4 + point % 4), f64::from(y * 4 + point / 4));
-          let Some(colour) = paint(map, left + (i + 0.5) * step, top + (j + 0.5) * step) else {
+          let at = [left + (i + 0.5) * step, top + (j + 0.5) * step];
+          let Some(colour) = paint(&blocks, &ramps, at) else {
             continue;
           };
           for (sum, channel) in sum.iter_mut().zip(colour) {
@@ -326,16 +344,17 @@ impl Grid {
   }
 }
 
-/// The colour of the point (x, y) of the map: the band of a block covers the body of each solid.
-fn paint(map: &Map, x: f64, y: f64) -> Option<[u8; 3]> {
+/// The colour of the point (x, y) of a map whose solids near it are `blocks` and `ramps`: the band
+/// of a block covers the body of each solid.
+fn paint(blocks: &[Block], ramps: &[Ramp], [x, y]: [f64; 2]) -> Option<[u8; 3]> {
   let mut body = false;
-  for block in map.blocks.iter().filter(|block| block.contains(x, y)) {
+  for block in blocks.iter().filter(|block| block.contains(x, y)) {
     if y < f64::from(block.y) + BAND {
       return Some(TOP);
     }
     body = true;
   }
-  (body || map.ramps.iter().any(|ramp| ramp.contains(x, y))).then_some(BODY)
+  (body || ramps.iter().any(|ramp| ramp.contains(x, y))).then_some(BODY)
 }
 
 #[expect(

@@ -185,16 +185,18 @@ impl Picture {
   pub fn stroke(&mut self, segments: &[[[f64; 2]; 2]], width: f64, colour: [u8; 3]) {
     let half = width / 2.0;
     let paint = premultiplied(colour);
-    for Reached { pixel, points: [column, row], near } in self.reached(segments, half) {
-      self.dab(pixel, [&column, &row], &Area::Stroke { segments: &near, half }, paint);
+    let (reached, near) = self.reached(segments, half);
+    for Reached { pixel, points: [column, row], near: at } in reached {
+      self.dab(pixel, [&column, &row], &Area::Stroke { segments: &near[at], half }, paint);
     }
   }
 
   /// The pixels of the box of a stroke of `half` units on each side of `segments` whose middle lies
   /// in the box of a segment grown by the half width and the reach of the points of a pixel. A
   /// pixel out of each such box lies too far from each segment to hold a point of the line, so it
-  /// takes no cover, as a pixel that a fill does not touch.
-  fn reached(&self, segments: &[[[f64; 2]; 2]], half: f64) -> Vec<Reached> {
+  /// takes no cover, as a pixel that a fill does not touch. The segments near the pixels follow
+  /// each other in one list, so that a pixel holds only where its own start and end.
+  fn reached(&self, segments: &[[[f64; 2]; 2]], half: f64) -> (Vec<Reached>, Vec<[[f64; 2]; 2]>) {
     let ends = segments.iter().flatten();
     let low = [0, 1].map(|axis| ends.clone().map(|end| end[axis]).fold(f64::INFINITY, f64::min));
     let high = [0, 1].map(|axis| ends.clone().map(|end| end[axis]).fold(-f64::INFINITY, f64::max));
@@ -214,7 +216,7 @@ impl Picture {
     let columns: Vec<(u32, Points)> = span(first[0], last[0], self.size[0])
       .map(|x| (x, self.points(f64::from(x), 0, rect, &area)))
       .collect();
-    let mut reached = Vec::new();
+    let (mut reached, mut near) = (Vec::new(), Vec::new());
     for y in span(first[1], last[1], self.size[1]) {
       let row = self.points(f64::from(y), 1, rect, &area);
       let crossing: Vec<usize> =
@@ -231,14 +233,15 @@ impl Picture {
       let mut next = 0;
       for range in ranges {
         for &(x, column) in &columns[range.start.max(next)..range.end.max(next)] {
-          let near = crossing.iter().filter(|&&at| holds(boxes[at][0], column.middle));
-          let near = near.map(|&at| segments[at]).collect();
-          reached.push(Reached { pixel: [x, y], points: [column, row], near });
+          let start = near.len();
+          let held = crossing.iter().filter(|&&at| holds(boxes[at][0], column.middle));
+          near.extend(held.map(|&at| segments[at]));
+          reached.push(Reached { pixel: [x, y], points: [column, row], near: start..near.len() });
         }
         next = next.max(range.end);
       }
     }
-    reached
+    (reached, near)
   }
 
   /// Fills the rectangle `[x, y, width, height]` with `colour`.
@@ -462,9 +465,10 @@ struct Reached {
   pixel: [u32; 2],
   /// The points of its column and of its row.
   points: [Points; 2],
-  /// The segments that can reach a point of the pixel: each other segment lies farther from its
-  /// middle than the half width of the stroke and the reach of its points.
-  near: Vec<[[f64; 2]; 2]>,
+  /// Where the segments that can reach a point of the pixel stand in the list of the segments near
+  /// the pixels: each other segment lies farther from its middle than the half width of the stroke
+  /// and the reach of its points.
+  near: Range<usize>,
 }
 
 /// The distance, in units, from the middle of a pixel to its farthest point at the scale `scale`,
@@ -956,7 +960,7 @@ mod tests {
   fn a_stroke_measures_only_the_pixels_near_its_line() {
     let work = |[width, height]: [f64; 2]| {
       let picture = Picture::new([2400, 260], 3.42, [0.3, 0.7]);
-      let reached = picture.reached(&outline([0.5, 0.5, width, height], 3.0), 0.5);
+      let (reached, _) = picture.reached(&outline([0.5, 0.5, width, height], 3.0), 0.5);
       [reached.len(), reached.iter().map(|pixel| pixel.near.len()).sum()]
     };
     let works = [[646.95, 22.0], [646.95, 72.0], [149.0, 21.0]].map(work);

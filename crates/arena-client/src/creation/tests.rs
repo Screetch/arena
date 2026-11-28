@@ -75,10 +75,8 @@ fn ground() -> Part {
   let marks = vec![
     Mark::Fill { rect: [0.0, 0.0, 700.0, 500.0], colour: [0; 3] },
     Mark::Round { rect: [9.95, 9.0, 679.0, 38.45], radius: 5.0, colour: [0x22; 3] },
-    Mark::Faded {
-      opacity: 0.749,
-      marks: vec![panel([10.5, 53.45, 678.95, 237.0]), panel([10.5, 296.9, 678.95, 193.0])],
-    },
+    Mark::Faded { opacity: 0.749, marks: vec![panel([10.5, 53.45, 678.95, 237.0])] },
+    Mark::Faded { opacity: 0.749, marks: vec![panel([10.5, 296.9, 678.95, 193.0])] },
     text("Set up your room, then click START !", [26.0, 32.4], 15.5, WHITE, Anchor::Baseline),
     Mark::Stroke { segments: arrow, width: 2.0, colour: WHITE },
     head("Room name:", [28.25, 79.2], 16.0),
