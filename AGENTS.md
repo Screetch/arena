@@ -28,18 +28,21 @@ death count for nobody. The step of that kill logs `<name> won the round`, with 
 each fighter then comes back at once at a point of the map with its full life and no kill, the shots, the effects and
 the drops in flight end, and the packs place again. The next round starts at the next step, with no pause. The room
 sends the state of its world, which gives the kills of each fighter in the round, to its own players alone, goes to the
-player who entered it first after its creator when the creator leaves, and ends with its last player. The server keeps
-the link of a client for as long as its connection lives: it sends the client a ping of WebSocket each second, counts
-each frame of the client as a sign of life, a pong too, and ends the link of a connection that sends nothing for 5
-seconds, so a player who sends no intents stays on the server; and `crates/arena-client`, the client, which shows the
-lobby of that server after its sign-in screen: the rooms, each with its name, its mode, its count of players and its
-map, the buttons Quick Join and "Create a new room", the players of the lobby and its chat, whose field sends a line
-with Enter, a line that shows when the server sends it back. A click on Quick Join or on the row of a room asks the
-server. "Create a new room" opens the screen that creates a room and asks the server nothing: there the player gives the
-name of his room, of at most 50 characters, its limit of players, its limit of kills and its packs, sees the row of his
-room before the first room of the server, and START, or Enter, asks the server for the room, while Cancel, or Escape,
-shows the lobby again. A refusal of the server shows on that screen until he changes a setting. The client plays a
-fighter in the room where the server puts the player, under the name with which he signs in, with the keys and the
+player who entered it first after its creator when the creator leaves, and ends with its last player. It tells each of
+its players who plays in it, each player with his id and his name, in the order in which they entered it, its creator
+first, when he enters it and each time a player enters it or leaves it, and a player finds himself there by the id of
+his sign-in. The client keeps the last of these lists until its player goes back to the lobby, and no screen shows it
+yet. The server keeps the link of a client for as long as its connection lives: it sends the client a ping of WebSocket
+each second, counts each frame of the client as a sign of life, a pong too, and ends the link of a connection that sends
+nothing for 5 seconds, so a player who sends no intents stays on the server; and `crates/arena-client`, the client,
+which shows the lobby of that server after its sign-in screen: the rooms, each with its name, its mode, its count of
+players and its map, the buttons Quick Join and "Create a new room", the players of the lobby and its chat, whose field
+sends a line with Enter, a line that shows when the server sends it back. A click on Quick Join or on the row of a room
+asks the server. "Create a new room" opens the screen that creates a room and asks the server nothing: there the player
+gives the name of his room, of at most 50 characters, its limit of players, its limit of kills and its packs, sees the
+row of his room before the first room of the server, and START, or Enter, asks the server for the room, while Cancel, or
+Escape, shows the lobby again. A refusal of the server shows on that screen until he changes a setting. The client plays
+a fighter in the room where the server puts the player, under the name with which he signs in, with the keys and the
 mouse, until Escape takes him back to the lobby. The keys of a move count by their place on the keyboard: the places of
 W, A, S and D of a QWERTY keyboard, which are Z, Q, S and D on an AZERTY keyboard, move the fighter, as the arrows do.
 Space, Shift and 0 of the numpad play the special. 1, 2 and 3 of the row and of the numpad take a weapon, by their place

@@ -247,8 +247,10 @@ fn a_change_of_the_lobby_goes_once_to_each_player_in_the_lobby_and_to_no_other()
   let done = hall.hear(playing[1], &Client::Leave.encode());
   let mut arrived = waiting[1..].to_vec();
   arrived.push(playing[1]);
-  assert_eq!((sent(&done, lobby), done.len()), (arrived, 6));
-  assert_eq!(done[5], Do::Send(playing[1], Server::Chat(vec![line]).encode()));
+  let roster = |message: &Server| matches!(message, Server::Roster(_));
+  assert_eq!((sent(&done, lobby), sent(&done, roster)), (arrived, vec![playing[0], playing[2]]));
+  assert_eq!(done.len(), 8);
+  assert_eq!(done[7], Do::Send(playing[1], Server::Chat(vec![line]).encode()));
 }
 
 #[test]

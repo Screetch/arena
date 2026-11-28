@@ -5,7 +5,9 @@
 use std::collections::VecDeque;
 use std::mem;
 
-use arena_protocol::{self as protocol, RoomId, STATE_EVERY, Settings, Shared, Steps};
+use arena_protocol::{
+  self as protocol, Member, RoomId, STATE_EVERY, Server, Settings, Shared, Steps,
+};
 use arena_sim::moves::{Id, Intents, Placing, Seeded, Start, World};
 
 use crate::hall::Do;
@@ -98,6 +100,14 @@ impl Room {
   pub(crate) fn leave(&mut self, id: Id) {
     self.world.remove(id);
     self.players.retain(|player| player.id != id);
+  }
+
+  /// Sends each player of the room its players, in the order in which they entered it.
+  pub(crate) fn roster(&self, done: &mut Vec<Do>) {
+    let members =
+      self.players.iter().map(|player| Member { id: player.id, name: player.name.clone() });
+    let bytes = Server::Roster(members.collect()).encode();
+    done.extend(self.players.iter().map(|player| Do::Send(player.id, bytes.clone())));
   }
 
   /// Queues the steps of intents of the player `id`, who plays in the room.

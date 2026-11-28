@@ -136,7 +136,7 @@ impl Hall {
           return done;
         }
         (Place::Room(room), Ok(Client::Leave)) => {
-          self.exit(id, room);
+          self.exit(id, room, &mut done);
           self.arrive(id, &mut done);
         }
         (Place::Lobby(_), Ok(Client::Create(settings))) => self.create(id, settings, &mut done),
@@ -156,10 +156,10 @@ impl Hall {
       return vec![Do::End(id)];
     }
     let Some(player) = self.players.remove(&id) else { return Vec::new() };
-    if let Place::Room(room) = player.place {
-      self.exit(id, room);
-    }
     let mut done = vec![Do::End(id), Do::Say(format!("player {} {} leaves", id.0, player.name))];
+    if let Place::Room(room) = player.place {
+      self.exit(id, room, &mut done);
+    }
     self.refresh(&mut done);
     done
   }
@@ -300,15 +300,19 @@ impl Hall {
     held.enter(id, &player.name, player.role);
     player.place = Place::Room(room);
     done.push(Do::Send(id, Server::Entered(held.listed(room)).encode()));
+    held.roster(done);
     done.push(Do::Say(format!("player {} {} enters the room {}", id.0, player.name, held.name())));
   }
 
-  /// Takes the player `id` out of the room `room`, which ends when he was its last player.
-  fn exit(&mut self, id: Id, room: RoomId) {
+  /// Takes the player `id` out of the room `room`, which tells its players who stays, or ends when
+  /// he was its last player.
+  fn exit(&mut self, id: Id, room: RoomId, done: &mut Vec<Do>) {
     let held = self.rooms.get_mut(&room).expect("a room of a player");
     held.leave(id);
     if held.is_empty() {
       self.rooms.remove(&room);
+    } else {
+      held.roster(done);
     }
   }
 
