@@ -6,9 +6,9 @@ use arena_sim::moves::{
 };
 
 use super::{
-  Answer, Client, Declined, Error, Hello, Lobby, MapId, Misnamed, Mode, Refusal, Room, RoomId,
-  STATE_EVERY, Said, Server, Settings, Shared, State, Steps, VERSION, Welcome, named, settled,
-  spoken,
+  Answer, Client, Declined, Error, Hello, Lobby, MapId, Member, Misnamed, Mode, Refusal, Room,
+  RoomId, STATE_EVERY, Said, Server, Settings, Shared, State, Steps, VERSION, Welcome, named,
+  settled, spoken,
 };
 
 /// The fighters of a brawl.
@@ -122,6 +122,10 @@ fn messages() -> (Vec<Client>, Vec<Server>) {
     Server::Declined(Declined::Full),
     Server::Declined(Declined::LongLine),
     Server::Declined(Declined::Map),
+    Server::Roster(vec![
+      Member { id: Id(3), name: "Hello_1".to_owned() },
+      Member { id: Id(u32::MAX), name: "Other".to_owned() },
+    ]),
   ];
   (clients, servers)
 }

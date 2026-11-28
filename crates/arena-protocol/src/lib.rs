@@ -27,7 +27,7 @@ use serde::{Deserialize, Serialize};
 
 /// The version of the protocol. It comes first in a hello and in a welcome, and a side that
 /// decodes one of another version gives [`Error::Version`].
-pub const VERSION: u16 = 11;
+pub const VERSION: u16 = 12;
 
 /// The most characters of a name.
 pub const NAME_MOST: usize = 12;
@@ -121,6 +121,10 @@ pub enum Server {
   Entered(Room),
   /// The server refuses a request of the player in the lobby, who stays there.
   Declined(Declined),
+  /// The players of the room of the player, in the order in which they entered it, so that the
+  /// first is its creator: when he enters the room, then each time a player enters it or leaves it.
+  /// The player finds himself by the id that his welcome gave.
+  Roster(Vec<Member>),
 }
 
 /// The answer of the server to a hello: the version of its protocol, then its answer.
@@ -280,6 +284,15 @@ pub struct Room {
   pub creator: String,
   /// The players in the room.
   pub players: u8,
+}
+
+/// A player of a room, as its roster lists him.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Member {
+  /// The player, whose fighter takes this id.
+  pub id: Id,
+  /// The name of the player.
+  pub name: String,
 }
 
 /// What a player in the lobby sees of the server.
