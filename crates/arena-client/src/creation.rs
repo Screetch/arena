@@ -553,11 +553,14 @@ pub(crate) fn said(words: String, at: [f64; 2], size: f64, colour: [u8; 3]) -> L
   Line { text: words, at, font: Family::Arial.into(), size, colour, anchor: Anchor::Baseline }
 }
 
-/// The part of `line` alone: its box holds its advance, which `width` gives, from a size above its
-/// baseline to a quarter of a size under it, which hold the ascent and the descent of its font.
+/// The part of `line` alone, on its baseline at its left edge or at its middle: its box holds its
+/// advance, which `width` gives, from a size above its baseline to a quarter of a size under it,
+/// which hold the ascent and the descent of its font.
 pub(crate) fn alone(line: Line, width: impl Fn(&str, Font, f64) -> f64) -> Part {
   let [x, y] = line.at;
-  let rect = [x, y - line.size, width(&line.text, line.font, line.size), 1.25 * line.size];
+  let advance = width(&line.text, line.font, line.size);
+  let left = if line.anchor == Anchor::Foot { x - advance / 2.0 } else { x };
+  let rect = [left, y - line.size, advance, 1.25 * line.size];
   Part { rect, marks: vec![Mark::Text(line)] }
 }
 

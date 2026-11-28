@@ -177,7 +177,10 @@ The bar of the Rust lives in the lints of `Cargo.toml` and in `rustfmt.toml`, an
 its reason at its top, and never an `allow`.
 
 A screen of the client draws on the processor only the part that changes. It keeps the texture of each of its parts and
-draws again only a part whose marks change, so a frame with no change draws nothing on the processor.
+draws again only a part whose marks change, so a frame with no change draws nothing on the processor. A plain rectangle,
+or the closed edge of one, that starts a part, as the veil of the menu, a panel, the back of a card or its edge, costs
+the processor only its corners and one line of pixels across each side and its middle, which the graphics adapter
+stretches.
 
 Words of a person in a session are private. Never quote them, translate them or attribute them in code, docs, skills,
 commits, PRs or issues: state the rule they carry, in plain English.

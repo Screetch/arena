@@ -364,26 +364,30 @@ fn ground() -> Part {
 /// after it, and its two panels.
 pub(crate) fn backdrop(hint: &str) -> Vec<Mark> {
   let mut marks = vec![Mark::Fill { rect: [0.0, 0.0, STAGE[0], STAGE[1]], colour: BLACK }];
-  marks.extend(bars(hint));
+  marks.extend(bars(hint).into_iter().flat_map(|part| part.marks));
   marks
 }
 
-/// The marks of the bar with `hint` and the arrow after it, and of the two panels, which each
-/// screen of the stage draws over its back.
-pub(crate) fn bars(hint: &str) -> Vec<Mark> {
+/// The parts of the bar with `hint` and the arrow after it, and of the two panels, which each
+/// screen of the stage draws over its back. The bar and each panel are a plain rectangle alone,
+/// which a screen draws in slices.
+pub(crate) fn bars(hint: &str) -> Vec<Part> {
   let [left, right, y] = ARROW;
   let arrow = vec![
     [[left, y], [right, y]],
     [[right - 7.0, y - 5.5], [right, y]],
     [[right, y], [right - 7.0, y + 5.5]],
   ];
-  let panels = PANELS.map(|rect| Mark::Round { rect, radius: RADIUS, colour: PANEL });
-  vec![
-    Mark::Round { rect: BAR, radius: RADIUS, colour: BAR_BACK },
-    Mark::Faded { opacity: PANEL_OPACITY, marks: panels.to_vec() },
-    text(hint, HINT, 15.5, WHITE, Anchor::Baseline),
-    Mark::Stroke { segments: arrow, width: 2.0, colour: WHITE },
-  ]
+  let bar = Mark::Round { rect: BAR, radius: RADIUS, colour: BAR_BACK };
+  let mut parts = vec![Part { rect: BAR, marks: vec![bar] }];
+  parts.extend(PANELS.map(|rect| {
+    let panel = Mark::Round { rect, radius: RADIUS, colour: PANEL };
+    Part { rect, marks: vec![Mark::Faded { opacity: PANEL_OPACITY, marks: vec![panel] }] }
+  }));
+  parts.push(Part { rect: BAR, marks: vec![text(hint, HINT, 15.5, WHITE, Anchor::Baseline)] });
+  let stroke = Mark::Stroke { segments: arrow, width: 2.0, colour: WHITE };
+  parts.push(Part { rect: [left - 1.0, y - 6.5, right - left + 2.0, 13.0], marks: vec![stroke] });
+  parts
 }
 
 /// The green button with `words` at the left end of the bar, with the gradient from the top to the

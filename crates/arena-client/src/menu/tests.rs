@@ -270,7 +270,7 @@ impl Shape {
 /// The parts that the menu draws but its ground, with the speaker without its waves.
 fn drawn(menu: &Menu, roster: Roster<'_>, options: Options) -> Vec<Part> {
   let mut parts = parts(menu, roster, options);
-  parts.remove(0);
+  parts.drain(..GROUND);
   parts[2] = unstroked(&parts[2]);
   parts
 }
@@ -303,52 +303,93 @@ fn the_rows_follow_the_players_of_the_room_and_the_kick_is_dead_for_the_player_a
   }
 }
 
+/// The count of the parts of the ground, which no state changes.
+const GROUND: usize = 66;
+
+#[test]
+fn the_ground_draws_the_veil_the_bar_the_panels_and_the_heads_each_as_a_part() {
+  let four = players(4);
+  let parts = parts(&Menu::default(), roster(&four, 0), Options::default());
+  let stage = [0.0, 0.0, 700.0, 500.0];
+  let veil = Mark::Fill { rect: stage, colour: [0; 3] };
+  let bar = [9.95, 9.0, 679.0, 38.45];
+  let panel = |rect| {
+    let round = Mark::Round { rect, radius: 5.0, colour: [0x33; 3] };
+    faded(Part { rect, marks: vec![round] }, 0.749)
+  };
+  let arrow = vec![
+    [[313.0, 28.0], [343.0, 28.0]],
+    [[336.0, 22.5], [343.0, 28.0]],
+    [[343.0, 28.0], [336.0, 33.5]],
+  ];
+  let split = vec![[[250.5, 62.0], [250.5, 282.0]]];
+  let soft = [0x99; 3];
+  let footed = |words: &str, [x, y]: [f64; 2]| {
+    let advance = width(words, Family::Arial.into(), 9.0);
+    let marks = vec![text(words, [x, y], 9.0, soft, Anchor::Foot)];
+    Part { rect: [x - advance / 2.0, y - 9.0, advance, 11.25], marks }
+  };
+  assert_eq!(
+    parts[..12],
+    [
+      faded(Part { rect: stage, marks: vec![veil] }, 0.8118),
+      Part { rect: bar, marks: vec![Mark::Round { rect: bar, radius: 5.0, colour: [0x22; 3] }] },
+      panel([10.5, 53.45, 678.95, 237.0]),
+      panel([10.5, 296.9, 678.95, 193.0]),
+      Part {
+        rect: bar,
+        marks: vec![text(
+          "Escape, or click CONTINUE !",
+          [26.0, 32.4],
+          15.5,
+          WHITE,
+          Anchor::Baseline
+        )],
+      },
+      Part {
+        rect: [312.0, 21.5, 32.0, 13.0],
+        marks: vec![Mark::Stroke { segments: arrow, width: 2.0, colour: WHITE }],
+      },
+      Part {
+        rect: [250.0, 61.5, 1.0, 221.0],
+        marks: vec![Mark::Stroke { segments: split, width: 1.0, colour: [0x66; 3] }],
+      },
+      alone("Class:", [28.25, 72.0], 16.0, HEAD),
+      alone("Sound", [64.0, 252.0], 9.0, soft),
+      alone("Graphics", [162.0, 252.0], 9.0, soft),
+      footed("Low", [234.0, 284.0]),
+      footed("High", [170.0, 284.0]),
+    ]
+  );
+}
+
 #[test]
 #[expect(
   clippy::float_cmp,
-  reason = "the edges of the stage are whole units, which an f64 holds exactly"
+  reason = "the ticks of the quality stand at whole units and halves, which an f64 holds exactly"
 )]
-fn the_ground_draws_the_veil_the_bar_the_panels_the_heads_the_rails_and_the_help() {
+fn the_ground_draws_the_rails_and_the_help_in_parts_that_hold_their_marks_closely() {
   let four = players(4);
-  let ground = &parts(&Menu::default(), roster(&four, 0), Options::default())[0];
-  assert_eq!(ground.rect, [0.0, 0.0, 700.0, 500.0]);
-  let veil = Mark::Fill { rect: [0.0, 0.0, 700.0, 500.0], colour: [0; 3] };
-  assert_eq!(ground.marks[0], Mark::Faded { opacity: 0.8118, marks: vec![veil] });
-  assert_eq!(
-    ground.marks[1],
-    Mark::Round { rect: [9.95, 9.0, 679.0, 38.45], radius: 5.0, colour: [0x22; 3] }
-  );
-  let hint = text("Escape, or click CONTINUE !", [26.0, 32.4], 15.5, WHITE, Anchor::Baseline);
-  assert_eq!(ground.marks[3], hint);
-  let split = vec![[[250.5, 62.0], [250.5, 282.0]]];
-  assert_eq!(ground.marks[5], Mark::Stroke { segments: split, width: 1.0, colour: [0x66; 3] });
-  let soft = [0x99; 3];
-  assert_eq!(
-    ground.marks[6..11],
-    [
-      text("Class:", [28.25, 72.0], 16.0, HEAD, Anchor::Baseline),
-      text("Sound", [64.0, 252.0], 9.0, soft, Anchor::Baseline),
-      text("Graphics", [162.0, 252.0], 9.0, soft, Anchor::Baseline),
-      text("Low", [234.0, 284.0], 9.0, soft, Anchor::Foot),
-      text("High", [170.0, 284.0], 9.0, soft, Anchor::Foot),
-    ]
-  );
+  let parts = parts(&Menu::default(), roster(&four, 0), Options::default());
   let fill = |rect, colour| Mark::Fill { rect, colour };
-  let ticks: Vec<f64> = [-0.5, 5.9, 12.3, 18.7, 25.1, 31.5, 37.9, 44.3, 50.7, 57.1, 63.5].to_vec();
-  let mut rails =
-    vec![fill([72.0, 259.0, 64.0, 2.0], [0x55; 3]), fill([73.0, 259.5, 62.0, 1.0], [0x1b; 3])];
-  for tick in ticks {
-    let [x, rect] = [72.0 + tick, 0.0];
-    let at = ground.marks[11 + rails.len()].clone();
-    let Mark::Fill { rect: [got, ..], .. } = at else { panic!("{at:?}") };
-    assert!((got - x).abs() < 1e-9 + rect, "{got} is not {x}");
-    rails.push(at);
+  let [volume, quality] = [&parts[12], &parts[13]];
+  assert_eq!((volume.rect, quality.rect), ([71.5, 256.0, 65.0, 5.0], [169.5, 256.0, 65.0, 5.0]));
+  assert_eq!(
+    volume.marks[..2],
+    [fill([72.0, 259.0, 64.0, 2.0], [0x55; 3]), fill([73.0, 259.5, 62.0, 1.0], [0x1b; 3])]
+  );
+  let ticks = [-0.5, 5.9, 12.3, 18.7, 25.1, 31.5, 37.9, 44.3, 50.7, 57.1, 63.5];
+  for (tick, at) in ticks.into_iter().zip(&volume.marks[2..]) {
+    let Mark::Fill { rect: [got, ..], .. } = *at else { panic!("{at:?}") };
+    assert!((got - 72.0 - tick).abs() < 1e-9, "{got} is not {}", 72.0 + tick);
   }
-  for (tick, at) in [63.5, 31.5, -0.5].into_iter().zip(26..) {
-    assert_eq!(ground.marks[at], fill([170.0 + tick, 256.0, 1.0, 2.0], [0x77; 3]));
+  for (tick, at) in [63.5, 31.5, -0.5].into_iter().zip(&quality.marks[2..]) {
+    assert_eq!(*at, fill([170.0 + tick, 256.0, 1.0, 2.0], [0x77; 3]));
   }
-  let texts: Vec<(String, [f64; 2], f64, Family)> = ground.marks[29..]
+  let help = &parts[14..GROUND];
+  let texts: Vec<(String, [f64; 2], f64, Family)> = help
     .iter()
+    .flat_map(|part| &part.marks)
     .filter_map(|mark| match mark {
       Mark::Text(line) => Some((line.text.clone(), line.at, line.size, line.font.family)),
       _ => None,
@@ -367,6 +408,18 @@ fn the_ground_draws_the_veil_the_bar_the_panels_the_heads_the_rails_and_the_help
       Family::Arial
     )
   );
+  assert_eq!(
+    help[1],
+    Part {
+      rect: [133.25, 323.7 - 11.23, 21.0, 21.0],
+      marks: vec![Mark::Frame {
+        rect: [133.75, 324.2 - 11.23, 20.0, 20.0],
+        width: 1.0,
+        colour: WHITE
+      }],
+    }
+  );
+  assert_eq!(help[5].rect, [138.5, 327.95 - 11.23, 10.75, 5.5]);
 }
 
 #[test]
@@ -511,7 +564,7 @@ fn a_guest_who_clicks_a_part_of_the_room_sees_the_note_which_fades_in_its_last_2
   for _ in 0..10 {
     menu.tick();
   }
-  assert_eq!(parts(&menu, roster(&four, 1), options).len(), 50);
+  assert_eq!(parts(&menu, roster(&four, 1), options).len(), GROUND + 49);
   menu.tick();
   assert_eq!(menu.note, None);
 }
@@ -760,8 +813,8 @@ fn the_cards_and_the_box_show_the_chosen_class_and_the_class_under_the_pointer()
       menu.point(at, seat);
       let drawn = parts(&menu, seat, Options::default());
       let want = classes(role, over);
-      assert_eq!(drawn.len(), 20 + want.len(), "role {role}, over {over:?}");
-      for (index, (got, want)) in drawn[6..].iter().zip(want).enumerate() {
+      assert_eq!(drawn.len(), GROUND + 19 + want.len(), "role {role}, over {over:?}");
+      for (index, (got, want)) in drawn[GROUND + 5..].iter().zip(want).enumerate() {
         assert_eq!(got, &want, "role {role}, over {over:?}, part {index}");
       }
     }

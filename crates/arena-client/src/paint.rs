@@ -40,14 +40,15 @@ pub struct Painter<G> {
   screen_group: wgpu::BindGroup,
 }
 
-/// A patch of cells, drawn into a texture, with its colours premultiplied, and the opacity at which
-/// a paint places it.
+/// A patch of cells, drawn into a texture, with its colours premultiplied, and the opacity and the
+/// size in pixels at which a paint places it.
 #[derive(Clone)]
 pub struct Tile {
   view: wgpu::TextureView,
   size: [u32; 2],
   group: wgpu::BindGroup,
   opacity: f32,
+  shown: [u32; 2],
 }
 
 /// The place of a tile on a target, as the shader of the places reads it.
@@ -56,6 +57,7 @@ pub struct Tile {
 struct Spot {
   origin: [i32; 2],
   opacity: f32,
+  shown: [u32; 2],
 }
 
 /// A patch of cells to draw: its cells in a row and its rows, the size of a cell in pixels, a
@@ -192,8 +194,8 @@ impl<G: Glyphs> Painter<G> {
     &self.glyphs
   }
 
-  /// Fills the target of `size` pixels with `back`, and places each tile at its opacity with its
-  /// top left corner at its origin, in pixels of the target.
+  /// Fills the target of `size` pixels with `back`, and places each tile at its opacity and its
+  /// size with its top left corner at its origin, in pixels of the target.
   pub fn paint(
     &self,
     target: &wgpu::TextureView,
@@ -214,8 +216,10 @@ impl<G: Glyphs> Painter<G> {
         ..wgpu::RenderPassDescriptor::default()
       });
       if !tiles.is_empty() {
-        let spots: Vec<Spot> =
-          tiles.iter().map(|&(tile, origin)| Spot { origin, opacity: tile.opacity }).collect();
+        let spots: Vec<Spot> = tiles
+          .iter()
+          .map(|&(tile, origin)| Spot { origin, opacity: tile.opacity, shown: tile.shown })
+          .collect();
         let spots = self.device.create_buffer_init(&BufferInitDescriptor {
           label: Some("spots"),
           contents: bytemuck::cast_slice(&spots),
@@ -256,7 +260,7 @@ impl<G: Glyphs> Painter<G> {
         resource: wgpu::BindingResource::TextureView(&view),
       }],
     });
-    Tile { view, size, group, opacity: 1.0 }
+    Tile { view, size, group, opacity: 1.0, shown: size }
   }
 
   /// Draws on `target` the cover of `source` blurred along `step` by a Gaussian of `sigma`
@@ -307,6 +311,21 @@ impl Tile {
   pub fn faded(&self, opacity: f64) -> Self {
     Self { opacity: single(opacity), ..self.clone() }
   }
+
+  /// The same tile shown on `size` pixels: each of its pixels stretches over its part of them, so a
+  /// tile of one pixel fills them all with its colour.
+  #[must_use]
+  pub fn stretched(&self, size: [u32; 2]) -> Self {
+    Self { shown: size, ..self.clone() }
+  }
+}
+
+#[cfg(test)]
+impl Tile {
+  /// The pixels of its texture, which the processor or the graphics adapter drew.
+  pub(crate) fn pixels(&self) -> u32 {
+    self.size[0] * self.size[1]
+  }
 }
 
 impl Mark {
@@ -335,7 +354,7 @@ const MARKS: wgpu::VertexBufferLayout<'static> = wgpu::VertexBufferLayout {
 const SPOTS: wgpu::VertexBufferLayout<'static> = wgpu::VertexBufferLayout {
   array_stride: size_of::<Spot>() as u64,
   step_mode: wgpu::VertexStepMode::Instance,
-  attributes: &wgpu::vertex_attr_array![0 => Sint32x2, 1 => Float32],
+  attributes: &wgpu::vertex_attr_array![0 => Sint32x2, 1 => Float32, 2 => Uint32x2],
 };
 
 fn pipeline(
@@ -493,6 +512,19 @@ mod tests {
     let pixels =
       gpu.painted([3, 1], |target| painter.paint(target, [3, 1], [0, 0, 0], &[(&tile, [1, 0])]));
     assert_eq!(pixels, [[0, 0, 0, 255], [255, 255, 255, 255], [128, 128, 128, 255]]);
+  }
+
+  #[test]
+  fn a_stretched_picture_shows_each_of_its_pixels_over_its_part_of_the_size() {
+    let gpu = Gpu::held();
+    let painter = gpu.painter();
+    let mut picture = Picture::new([2, 1], 1.0, [0.0, 0.0]);
+    picture.fill([0.0, 0.0, 1.0, 1.0], [255, 255, 255]);
+    let tile = painter.picture(&picture).stretched([4, 2]);
+    let pixels =
+      gpu.painted([5, 2], |target| painter.paint(target, [5, 2], [0, 0, 0], &[(&tile, [1, 0])]));
+    let (black, white) = ([0, 0, 0, 255], [255, 255, 255, 255]);
+    assert_eq!(pixels, [[black, white, white, black, black]; 2].concat());
   }
 
   #[test]
