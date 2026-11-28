@@ -847,8 +847,9 @@ mod tests {
   /// Each event of the menu, at the scale 3.42 of a window of 1440 by 900 points at a density of
   /// 2, draws again only the parts that it changes, as the parts, the texts alone and the figures
   /// of the cards that the screen keeps count them, each with the pixels of its texture: each part
-  /// and each figure at first, then none for a frame with no change; CONTINUE over and down; CONTINUE and Exit when the pointer moves
-  /// to Exit, and none when it lets go out of the press; Exit and the button of the sound when the
+  /// and each figure at first, then none for a frame with no change; CONTINUE over and down;
+  /// CONTINUE and Exit when the pointer moves to Exit, and none when it lets go out of the press;
+  /// Exit and the button of the sound when the
   /// pointer comes over it; the button of the sound and the thumb of the volume for a mute; the
   /// button of the sound and the thumb when the pointer comes over the slider, the thumb for the
   /// press and for each step of the drag, and the button of the sound when the drag lets go, since
