@@ -105,6 +105,8 @@ pub struct Play<T> {
   /// while it is down, so the player asks the weapon that it holds once it rises, and a key then
   /// takes its weapon again.
   down: bool,
+  /// The steps that the last frame played.
+  stepped: u32,
 }
 
 impl<T: Transport> Play<T> {
@@ -123,6 +125,7 @@ impl<T: Transport> Play<T> {
       owed: 0.0,
       last: None,
       down: false,
+      stepped: 0,
     }
   }
 
@@ -347,6 +350,7 @@ impl<T: Transport> Play<T> {
     if self.owed > f64::from(STEPS) {
       self.owed = 0.0;
     }
+    self.stepped = steps;
     self.last = Some(now);
     self.view.follow(self.camera);
     let screen = self.view.size().map(f64::from);
@@ -364,6 +368,11 @@ impl<T: Transport> Play<T> {
     let hit = scene.as_ref().and_then(|scene| self.hit(scene));
     let feed = scene.map(|scene| scene.feed.clone()).unwrap_or_default();
     Shown { sprites, names, veil, down, hit, feed, pointer }
+  }
+
+  /// The steps of the world that the last frame played.
+  pub fn stepped(&self) -> u32 {
+    self.stepped
   }
 
   /// The counter of the hits of the shots of the fighter of the player in `scene`, while it shows,

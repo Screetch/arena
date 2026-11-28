@@ -239,6 +239,7 @@ impl<T: Transport> Stage<T> {
 
   /// Plays the frame at `now` seconds, and gives what the play shows. A play that ends shows the
   /// sign-in screen with its reason, and a name that the server changed shows there as a fault.
+  /// The figures of the lit cards of the menu move at each step that the frame plays.
   pub fn frame(&mut self, now: f64) -> Shown {
     let shown = self.play.frame(now);
     if let Some(why) = self.play.ended() {
@@ -261,8 +262,11 @@ impl<T: Transport> Stage<T> {
     if self.play.roster().is_none() {
       self.menu = None;
     }
-    if let Some(menu) = &mut self.menu {
+    if let (Some(menu), Some(roster)) = (&mut self.menu, self.play.roster()) {
       menu.tick();
+      for _ in 0..self.play.stepped() {
+        menu.step(roster.role, now % 1000.0);
+      }
     }
     // A refusal that comes once the player cancelled the screen or closed the menu shows nowhere,
     // since he no longer looks at what he asked.

@@ -188,7 +188,7 @@ pub(crate) mod tests {
 
   /// `value` to thousandths, as a browser writes it: a half rounds up.
   #[expect(clippy::float_cmp, reason = "a half lies exactly between two thousandths")]
-  fn thousandths(value: f64) -> f64 {
+  pub(crate) fn thousandths(value: f64) -> f64 {
     let doubled = value * 2000.0;
     if doubled.fract() == 0.0 && doubled.rem_euclid(2.0) == 1.0 {
       return (doubled + 1.0) / 2000.0;
