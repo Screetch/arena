@@ -561,7 +561,8 @@ fn class<T: Transport>(stage: &Stage<T>) -> u8 {
 
 /// On the menu, a click on the card of a role, or its key of the row or of the numpad, sends that
 /// role with the first weapon at the next step, and the menu stays open on that card. The card of
-/// the spectator and the key 0 send no other role. The menu opens on the role that C took.
+/// the spectator and the key 0 send no other role. The menu opens on the role that C took. The
+/// figure of each card moves at each step while its card is chosen or under the pointer.
 #[test]
 fn a_card_or_its_key_on_the_menu_sends_its_role_and_the_spectator_sends_none() {
   let script = Script::new();
@@ -598,4 +599,6 @@ fn a_card_or_its_key_on_the_menu_sends_its_role_and_the_spectator_sends_none() {
   click(&mut stage, [52.0, 112.0]);
   press(&mut stage, &letter(KeyCode::Digit0, "0"));
   assert_eq!((step(&mut stage), class(&stage)), (Some((3, 1)), 3));
+  let Showing::Menu(menu, roster, _) = stage.showing() else { panic!("the menu shows") };
+  assert_eq!(menu.figures(roster.role).map(|figure| figure.steps), [3, 1, 2]);
 }

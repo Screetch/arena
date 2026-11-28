@@ -7,6 +7,8 @@ use crate::creation::combo;
 use crate::font::{Family, Font};
 use crate::lobby::Cursor;
 use crate::picture::{Anchor, Line, Mark, curve, outline};
+use crate::sprites::figure;
+use crate::sprites::tests::{cases, field, number, thousandths};
 use crate::stage::Part;
 
 /// The advance of a text, as the drawing that the expected values come from measures it: 7 units
@@ -789,5 +791,54 @@ fn a_card_or_its_key_picks_its_role_and_the_spectator_picks_nothing() {
   ];
   for (place, text, picked) in keys {
     assert_eq!(menu.key(PhysicalKey::Code(place), &Key::Character(text.into())), picked, "{text}");
+  }
+}
+
+/// The figure of the chosen card, after each count of steps of the world, shows the characters of
+/// the drawing that the expected values come from, at the scale 1 of a stage at the top left
+/// corner of the screen: each cell with its place, its character, its ink and its fill. The
+/// figures of the other cards stay still, at 40 percent.
+#[test]
+fn the_figure_of_the_chosen_card_moves_at_each_step_and_the_others_stay_still() {
+  for (head, lines) in cases(include_str!("figures.txt"), "figure") {
+    let words: Vec<&str> = head.split(' ').collect();
+    let (role, steps): (u8, u32) = (field(&words, 1), field(&words, 2));
+    let mut menu = Menu::default();
+    for _ in 0..steps {
+      menu.step(role, 0.0);
+    }
+    let figures = menu.figures(role);
+    let shown = figures.map(|one| (one.steps, one.opacity));
+    let mut still = [(0, 0.4); 3];
+    still[usize::from(role - 1)] = (steps, 1.0);
+    assert_eq!(shown, still, "{head}");
+    let one = figures[usize::from(role - 1)];
+    let drawn = figure(one.clip, one.matrix, [700.0, 500.0], one.time).expect("it shows");
+    let patch = drawn.patch;
+    let got: Vec<Vec<f64>> = drawn
+      .glyphs
+      .iter()
+      .map(|glyph| {
+        let x = patch.x0 + f64::from(glyph.column) * f64::from(patch.width);
+        let y = patch.y0 + f64::from(glyph.row) * f64::from(patch.height);
+        let [ink, fill] = [glyph.ink, glyph.fill].map(|colour| colour.map(f64::from));
+        vec![
+          x,
+          y,
+          f64::from(glyph.level),
+          ink[0],
+          ink[1],
+          ink[2],
+          thousandths(glyph.opacity),
+          fill[0],
+          fill[1],
+          fill[2],
+          thousandths(glyph.fill_opacity),
+        ]
+      })
+      .collect();
+    let want: Vec<Vec<f64>> =
+      lines.iter().map(|line| line.split(' ').map(number).collect()).collect();
+    assert_eq!(got, want, "{head}");
   }
 }
