@@ -410,10 +410,16 @@ mod tests {
     assert!(ann.playing() && ann.refusal().is_none());
   }
 
-  /// Says whether fewer than 3 steps of intents of `session` wait for the server, as of its last
-  /// state.
-  fn ready(session: &Session<Socket>) -> bool {
-    session.room().is_some_and(|(_, playing)| playing.pending.len() < 3)
+  /// Gives `session` to `step` while fewer than 3 steps of its intents wait for the server, as of
+  /// its last state, as the frames of a window do, and gives what `step` gives then. The load of
+  /// the machine decides whether a poll steps, so that choice stands in `bool::then` and in no
+  /// branch of a test: the coverage of each run measures the same regions, whatever its timing.
+  fn paced<T>(
+    session: &mut Session<Socket>,
+    step: impl FnOnce(&mut Session<Socket>) -> T,
+  ) -> Option<T> {
+    let ready = session.room().is_some_and(|(_, playing)| playing.pending.len() < 3);
+    ready.then(|| step(session))
   }
 
   /// A line of the log as a player sees it: its names, its verb and its colour.
@@ -469,10 +475,10 @@ mod tests {
       assert!(Instant::now() < end, "each player sees a line of the log in time");
       for (at, session) in sessions.iter_mut().enumerate() {
         session.hear(1);
-        if ready(session) {
+        paced(session, |session| {
           let wanted = intents(at, session);
           session.step(wanted);
-        }
+        });
       }
       thread::sleep(Duration::from_millis(5));
     }
@@ -685,26 +691,22 @@ mod tests {
         [!heard, shown == Some(1), came].contains(&true),
         "HIT! starts between two steps only with a state of the server"
       );
-      if ready(&sessions[0]) {
-        let before = lives(&sessions[0]);
-        sessions[0].step(if first.is_none() {
-          firing
-        } else {
-          Intents { button: false, ..firing }
-        });
-        let fell = lives(&sessions[0]).iter().zip(&before).any(|(after, before)| after < before);
-        let played = counter(&sessions[0]) == Some(2);
+      paced(&mut sessions[0], |shooter| {
+        let before = lives(shooter);
+        shooter.step(if first.is_none() { firing } else { Intents { button: false, ..firing } });
+        let fell = lives(shooter).iter().zip(&before).any(|(after, before)| after < before);
+        let played = counter(shooter) == Some(2);
         assert!(
           [!played, fell, heard].contains(&true),
           "the shooter sees HIT! at a step only when his prediction strikes or a state brings a hit"
         );
         plays += u32::from(played);
         after += u32::from(first.is_some());
-      }
-      if ready(&sessions[1]) {
-        sessions[1].step(still);
-        first = first.or(Some(veil(&sessions[1])).filter(|&opacity| opacity > 0.0));
-      }
+      });
+      paced(&mut sessions[1], |target| {
+        target.step(still);
+        first = first.or(Some(veil(target)).filter(|&opacity| opacity > 0.0));
+      });
       assert_eq!(veil(&sessions[0]), 0.0, "the shooter sees no veil");
       assert!(!struck(&sessions[1]), "the target sees no hit");
       thread::sleep(Duration::from_millis(5));
