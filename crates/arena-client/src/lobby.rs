@@ -9,7 +9,7 @@ use std::mem;
 use arena_protocol::{Declined, LINE_MOST, Lobby as Listed, Mode, RoomId, Said, Settings};
 use winit::keyboard::{Key, NamedKey};
 
-use crate::font::Family;
+use crate::font::{Family, Font};
 use crate::login::{GREY, Looks, look};
 use crate::picture::{Anchor, Line, Mark};
 use crate::stage::{Choice, Part, STAGE, sentence};
@@ -275,7 +275,7 @@ impl Lobby {
   /// buttons, the rows of the rooms, the lines of the chat, the names of the players, the field,
   /// and its caret while it blinks on. `width` gives the advance in units of a text in a font of a
   /// family and a size in units.
-  pub fn parts(&self, hall: &Hall, width: impl Fn(&str, Family, f64) -> f64) -> Vec<Part> {
+  pub fn parts(&self, hall: &Hall, width: impl Fn(&str, Font, f64) -> f64) -> Vec<Part> {
     let mut parts = vec![ground()];
     parts.extend(self.buttons());
     parts.extend(self.rows(hall));
@@ -316,9 +316,9 @@ impl Lobby {
 
   /// The text of the field of the chat, pushed left as far as it passes the field, and its caret
   /// while it blinks on, a part of its own, since it blinks.
-  fn field(&self, width: impl Fn(&str, Family, f64) -> f64) -> Vec<Part> {
+  fn field(&self, width: impl Fn(&str, Font, f64) -> f64) -> Vec<Part> {
     let [x, y, w, h] = FIELD;
-    let typed = width(&self.value, Family::Arial, 13.0);
+    let typed = width(&self.value, Family::Arial.into(), 13.0);
     let shift = (typed - (w - 8.0)).max(0.0);
     let inside = [x + 1.0, y + 1.0, w - 2.0, h - 2.0];
     let typed_text =
@@ -441,9 +441,9 @@ pub(crate) fn row(top: f64, settings: &Settings, players: u8, colour: [u8; 3]) -
 /// part of its own, so that a new line draws only itself. A line holds its row and the 4 units
 /// under it, which hold the descent of its font. Only the last lines of the chat that fill it
 /// wrap, since each frame gives the parts.
-fn chat(hall: &Hall, width: impl Fn(&str, Family, f64) -> f64) -> Vec<Part> {
+fn chat(hall: &Hall, width: impl Fn(&str, Font, f64) -> f64) -> Vec<Part> {
   let [x, y, w, _] = CHAT;
-  let fits = |line: &str| width(line, Family::Arial, 11.0) <= w - 4.0;
+  let fits = |line: &str| width(line, Family::Arial.into(), 11.0) <= w - 4.0;
   let mut lines: Vec<(String, [u8; 3])> = Vec::new();
   for (said, colour) in hall.lines().rev() {
     if lines.len() >= CHAT_LINES {
@@ -465,7 +465,7 @@ fn chat(hall: &Hall, width: impl Fn(&str, Family, f64) -> f64) -> Vec<Part> {
 
 /// The names of the players of the lobby in their list, each in its row while the row fits, each a
 /// part of its own, as the lines of the chat are.
-fn players(hall: &Hall, width: impl Fn(&str, Family, f64) -> f64) -> Vec<Part> {
+fn players(hall: &Hall, width: impl Fn(&str, Font, f64) -> f64) -> Vec<Part> {
   let [x, y, w, h] = PLAYERS;
   let inside = [x + 1.0, y + 1.0, w - 2.0, h - 2.0];
   let mut parts = Vec::new();
@@ -475,9 +475,9 @@ fn players(hall: &Hall, width: impl Fn(&str, Family, f64) -> f64) -> Vec<Part> {
       break;
     }
     let at = [x + 5.0, top + PLAYER_ROW / 2.0];
-    let (family, colour, anchor) = (Family::Verdana, LIST_INK, Anchor::Middle);
-    let named = Mark::Text(Line { text: name.clone(), at, family, size: 11.0, colour, anchor });
-    let fits = 5.0 + width(name, family, 11.0) <= w - 1.0;
+    let (font, colour, anchor) = (Family::Verdana.into(), LIST_INK, Anchor::Middle);
+    let named = Mark::Text(Line { text: name.clone(), at, font, size: 11.0, colour, anchor });
+    let fits = 5.0 + width(name, font, 11.0) <= w - 1.0;
     parts
       .push(Part { rect: [x + 1.0, top, w - 2.0, PLAYER_ROW], marks: kept(inside, fits, named) });
   }
@@ -540,7 +540,7 @@ pub(crate) fn label(label: &str, [x, y, w, h]: [f64; 4], size: f64) -> Mark {
 }
 
 pub(crate) fn text(text: &str, at: [f64; 2], size: f64, colour: [u8; 3], anchor: Anchor) -> Mark {
-  Mark::Text(Line { text: text.to_owned(), at, family: Family::Arial, size, colour, anchor })
+  Mark::Text(Line { text: text.to_owned(), at, font: Family::Arial.into(), size, colour, anchor })
 }
 
 #[cfg(test)]

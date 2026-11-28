@@ -2,17 +2,17 @@
 //! buttons that close it and that take the player back to the lobby, the sound and the graphics,
 //! the players of the room with the settings that its creator rules, and the help of the keys. The
 //! menu holds no font and no device: it gives the parts that draw it on the stage, from its top
-//! left corner, in its units, as the lobby does. The cards of the classes and the box of their
-//! powers take the rectangles [`CARDS`] and [`POWERS`] of the top panel.
+//! left corner, in its units, as the lobby does. Under "Class:", the cards of the classes, which
+//! change the role of the fighter of the player, stand over the box of the powers of a class.
 
 use std::f64::consts::TAU;
 
 use arena_protocol::{Change, Declined, Member};
 use arena_sim::moves::Id;
-use winit::keyboard::{Key, NamedKey};
+use winit::keyboard::{Key, KeyCode, NamedKey, PhysicalKey};
 
 use crate::creation::{LIST_EDGE, MODES, alone, combo, maps, named, said};
-use crate::font::Family;
+use crate::font::{Family, Font};
 use crate::lobby::{Cursor, GREEN, bars, dim, glowing, label, text};
 use crate::login::{GREY, Looks, look};
 use crate::picture::{Anchor, Line, Mark, curve, outline};
@@ -20,9 +20,52 @@ use crate::stage::{Part, STAGE, sentence};
 
 /// The left edge, the top, the width and the height of the first card of a class, and the step
 /// from a card to the next.
-pub const CARDS: [f64; 5] = [28.0, 80.0, 48.0, 64.0, 54.0];
+const CARDS: [f64; 5] = [28.0, 80.0, 48.0, 64.0, 54.0];
 /// The box of the powers of a class.
-pub const POWERS: [f64; 4] = [28.0, 161.0, 210.0, 72.0];
+const POWERS: [f64; 4] = [28.0, 161.0, 210.0, 72.0];
+/// The radius of the corners of a card and of the box of the powers.
+const CARD_RADIUS: f64 = 5.0;
+/// The names of the classes on their cards, from the role 0, the spectator, which arena does not
+/// have yet, to the role 3.
+const CLASSES: [&str; 4] = ["SPECTATOR", "NINJA", "WARRIOR", "MAGE"];
+/// The life of each class, and the line of each of its keys: its special, then its three weapons.
+const SPELLS: [(&str, &[&str]); 4] = [
+  (
+    "No life, no weapon",
+    &[
+      "Watch the round from anywhere.",
+      "The arrows move the view.",
+      "Choose a class to fight again.",
+    ],
+  ),
+  (
+    "100 HP \u{b7} runs faster",
+    &[
+      "Space: teleport to where you aim.",
+      "1 Shurikens: thrown stars, hold to charge.",
+      "2 Dagger: quick cut, double-click: special.",
+      "3 Smoke bomb: stuns the ones it hits.",
+    ],
+  ),
+  (
+    "150 HP",
+    &[
+      "Space in the air: double jump.",
+      "1 Sword: fast cuts, double-click: special.",
+      "2 Spears: thrown, stick in walls, hold to charge.",
+      "3 Shield: blocks blows and bashes.",
+    ],
+  ),
+  (
+    "100 HP",
+    &[
+      "Space held: thrust flight.",
+      "1 Fireball: hold to charge it.",
+      "2 Lightning: a quick strike.",
+      "3 Shockwave: pushes the others away.",
+    ],
+  ),
+];
 
 const HINT: &str = "Escape, or click CONTINUE !";
 /// The opacity of the black veil of the stage over the view of the world.
@@ -85,6 +128,13 @@ const HELP_SOFT: [u8; 3] = [0xcc, 0xcc, 0xcc];
 const HELP_EDGE: [u8; 3] = [0x55, 0x55, 0x55];
 const STAMINA: [u8; 3] = [0xee, 0x8e, 0x00];
 const STAMINA_EDGE: [u8; 3] = [0xe2, 0x87, 0x00];
+const CARD: [u8; 3] = [0x2b, 0x2b, 0x2b];
+const CARD_OVER: [u8; 3] = [0x3c, 0x3c, 0x3c];
+/// The edge of a card that is not chosen and of the box of the powers, at 50 percent.
+const CARD_EDGE: [u8; 3] = [0x03, 0x03, 0x03];
+const CARD_NAME: [u8; 3] = [0xbb, 0xbb, 0xbb];
+const EYE: [u8; 3] = [0x9a, 0x9a, 0x9a];
+const BOX: [u8; 3] = [0x1f, 0x1f, 0x1f];
 const DARK_RED: Looks = [
   [[0x87, 0x34, 0x34], [0x77, 0x23, 0x23]],
   [[0x94, 0x40, 0x40], [0x77, 0x23, 0x23]],
@@ -118,13 +168,17 @@ impl Default for Options {
   }
 }
 
-/// The players of the room of the player, its creator first, with the player.
+/// The players of the room of the player, its creator first, with the player and the role that he
+/// asks for his fighter.
 #[derive(Clone, Copy, Debug)]
 pub struct Roster<'a> {
   /// The player himself.
   pub me: Id,
   /// The players of the room, its creator first.
   pub players: &'a [Member],
+  /// The role that the player asks for his fighter, from 1 to 3, which the fighter takes at its
+  /// next step.
+  pub role: u8,
 }
 
 impl Roster<'_> {
@@ -146,6 +200,8 @@ pub enum Picked {
   Kick(Id),
   /// The creator changes the map or the mode of the room, and the menu closes.
   Change(Change),
+  /// The fighter of the player takes the role, from 1 to 3, and the menu stays open.
+  Role(u8),
 }
 
 /// The menu: the row that the player chose, the parts of it under the pointer, the slider that he
@@ -167,6 +223,8 @@ pub struct Menu {
 enum Target {
   Continue,
   Exit,
+  /// The card of the class of the role, from 0, the spectator, to 3.
+  Card(u8),
   Mute,
   Slider(Slider),
   /// The row of the player of the index in the roster.
@@ -188,9 +246,19 @@ enum Slider {
 }
 
 impl Menu {
-  /// Takes `key`: Escape closes the menu, and the menu keeps each other key from the play.
-  pub fn key(&mut self, key: &Key) -> Option<Picked> {
-    (*key == Key::Named(NamedKey::Escape)).then_some(Picked::Continue)
+  /// Takes a key that the window gives at `place` on the keyboard as `key`: Escape closes the
+  /// menu, and 1, 2 and 3 of the row or of the numpad take the role of their card, by their place,
+  /// as they take a weapon in the play. The menu keeps each key from the play.
+  pub fn key(&self, place: PhysicalKey, key: &Key) -> Option<Picked> {
+    if *key == Key::Named(NamedKey::Escape) {
+      return Some(Picked::Continue);
+    }
+    match place {
+      PhysicalKey::Code(KeyCode::Digit1 | KeyCode::Numpad1) => Some(Picked::Role(1)),
+      PhysicalKey::Code(KeyCode::Digit2 | KeyCode::Numpad2) => Some(Picked::Role(2)),
+      PhysicalKey::Code(KeyCode::Digit3 | KeyCode::Numpad3) => Some(Picked::Role(3)),
+      _ => None,
+    }
   }
 
   /// Moves the pointer to `at`, in the units of the stage: a slider that the player drags takes
@@ -215,6 +283,7 @@ impl Menu {
   /// `options`, and a press and a release on the same part do what it does. A part that only the
   /// creator rules shows the note to a player who is not the creator, and sends nothing. Kick picks
   /// the player of the chosen row, and Change map and Change mode the value that their list holds.
+  /// The card of the spectator takes nothing, since arena has no spectator yet.
   pub fn release(
     &mut self,
     at: [f64; 2],
@@ -241,9 +310,10 @@ impl Menu {
       Target::Kick => return roster.players.get(self.row(roster)).map(|row| Picked::Kick(row.id)),
       Target::ChangeMap => return Some(Picked::Change(Change::Map(maps()[0].0))),
       Target::ChangeMode => return Some(Picked::Change(Change::Mode(MODES[0]))),
+      Target::Card(role @ 1..) => return Some(Picked::Role(role)),
       Target::Mute => options.volume = if options.volume == 0 { 100 } else { 0 },
       Target::Player(row) => self.chosen = roster.players.get(row).map(|player| player.id),
-      Target::Slider(_) | Target::MapList | Target::ModeList => {}
+      Target::Card(_) | Target::Slider(_) | Target::MapList | Target::ModeList => {}
     }
     None
   }
@@ -266,16 +336,16 @@ impl Menu {
 
   /// The parts that draw the menu for `roster` and `options`, in their order: the ground, the
   /// buttons of the bar, the button of the sound with its speaker, the thumbs of the sliders, the
-  /// title of the room and the heads of its lists, the rows of the players, the button Kick, the
-  /// lists of the map and of the mode with their buttons, and the note while it shows. `scale`
-  /// gives the pixels of a unit, and `width` the advance in units of a text in a font of a family
-  /// and a size in units.
+  /// cards of the classes, the box of the powers, the title of the room and the heads of its
+  /// lists, the rows of the players, the button Kick, the lists of the map and of the mode with
+  /// their buttons, and the note while it shows. `scale` gives the pixels of a unit, and `width`
+  /// the advance in units of a text in a font and a size in units.
   pub fn parts(
     &self,
     roster: Roster<'_>,
     options: Options,
     scale: f64,
-    width: impl Fn(&str, Family, f64) -> f64,
+    width: impl Fn(&str, Font, f64) -> f64,
   ) -> Vec<Part> {
     let host = roster.host();
     let mut parts = vec![ground()];
@@ -283,6 +353,10 @@ impl Menu {
     parts.push(dim("Exit to the lobby", 15.0, self.look(Target::Exit, GREY)));
     parts.push(self.mute(options.volume));
     parts.extend([Slider::Volume, Slider::Quality].map(|slider| self.thumb(slider, options)));
+    for role in 0..4 {
+      parts.extend(self.card(role, roster.role, &width));
+    }
+    parts.extend(self.powers(roster.role, &width));
     let (title, head) =
       if host { ("Room settings:", HEAD) } else { ("Room settings: for its creator alone", DIM) };
     parts.push(alone(said(title.to_owned(), TITLE, 16.0, HEAD), &width));
@@ -319,7 +393,7 @@ impl Menu {
   /// bar for a player who is not its creator, and Kick on the row of the player himself.
   fn dead(&self, target: Target, roster: Roster<'_>) -> bool {
     match target {
-      Target::Continue | Target::Exit | Target::Mute | Target::Slider(_) => false,
+      Target::Continue | Target::Exit | Target::Card(_) | Target::Mute | Target::Slider(_) => false,
       Target::Kick => {
         let row = roster.players.get(self.row(roster));
         !roster.host() || row.is_none_or(|player| player.id == roster.me)
@@ -364,9 +438,93 @@ impl Menu {
     Part { rect: [x - 6.5 * THUMB, y, 13.0 * THUMB, 13.0 * THUMB], marks }
   }
 
+  /// The parts of the card of `role` when the player asks `chosen`: its back with its edge, and the
+  /// eye of the spectator, its number and its name. The chosen card has the red edge and the white
+  /// name, and the card under the pointer the lighter back. Only these two show in full light: the
+  /// eye and the number of each other card show at 40 percent and in grey.
+  fn card(&self, role: u8, chosen: u8, width: impl Fn(&str, Font, f64) -> f64) -> [Part; 3] {
+    let [left, y, w, h, step] = CARDS;
+    let x = left + step * f64::from(role);
+    let rect = [x, y, w, h];
+    let (on, over) = (role == chosen, self.hover == Some(Target::Card(role)));
+    let back = if over { CARD_OVER } else { CARD };
+    let mut marks = vec![Mark::Round { rect, radius: CARD_RADIUS, colour: back }];
+    marks.push(if on { edge(rect, 1.5, ROW_EDGE) } else { edge(rect, 1.2, CARD_EDGE) });
+    if role == 0 {
+      let opacity = if on || over { 1.0 } else { 0.4 };
+      marks.push(Mark::Faded { opacity, marks: eye([x + w / 2.0, y + h * 0.45]) });
+    }
+    let number =
+      bold(role.to_string(), [x + 5.0, y + 11.0], 9.0, if on || over { WHITE } else { DIM });
+    let named = bold(
+      CLASSES[usize::from(role)].to_owned(),
+      [x + w / 2.0, y + h + 11.0],
+      9.0,
+      if on { WHITE } else { CARD_NAME },
+    );
+    let named = Line { anchor: Anchor::Foot, ..named };
+    let advance = width(&named.text, named.font, named.size);
+    let name = Part {
+      rect: [named.at[0] - advance / 2.0, named.at[1] - named.size, advance, 1.25 * named.size],
+      marks: vec![Mark::Text(named)],
+    };
+    [Part { rect, marks }, alone(number, &width), name]
+  }
+
+  /// The parts of the box of the powers of the class of the card under the pointer, else of the
+  /// `chosen` class: its back with its edge, the mark at its left edge, lighter while it shows a
+  /// class that is not the chosen one, its name, its life, and the line of each key, the name of
+  /// the key in bold, each line cut at the right edge of the box. Each text is a part of its own,
+  /// so that a look at another card draws only the texts of the box.
+  fn powers(&self, chosen: u8, width: impl Fn(&str, Font, f64) -> f64) -> Vec<Part> {
+    let hovered = match self.hover {
+      Some(Target::Card(role)) => Some(role),
+      _ => None,
+    };
+    let shown = hovered.unwrap_or(chosen);
+    let (name, (life, lines)) = (CLASSES[usize::from(shown)], SPELLS[usize::from(shown)]);
+    let [x, y, w, h] = POWERS;
+    let back = [
+      Mark::Round { rect: POWERS, radius: CARD_RADIUS, colour: BOX },
+      edge(POWERS, 1.2, CARD_EDGE),
+    ];
+    let mark = [x + 1.0, y + 6.0, 3.0, h - 12.0];
+    let colour = if hovered.is_some_and(|role| role != chosen) { ROW_ON } else { ROW };
+    let head = bold(name.to_owned(), [x + 10.0, y + 13.0], 10.5, WHITE);
+    let info = [x + 16.0 + width(name, head.font, head.size), y + 13.0];
+    let mut parts = vec![
+      Part { rect: POWERS, marks: back.to_vec() },
+      Part { rect: mark, marks: vec![Mark::Fill { rect: mark, colour }] },
+      alone(head, &width),
+      alone(said(life.to_owned(), info, 9.0, HEAD), &width),
+    ];
+    let right = x + w - 4.0;
+    for (line, at) in lines.iter().zip(0_u32..) {
+      let top = y + 26.0 + 12.0 * f64::from(at);
+      let key = keyed(line);
+      let mut left = x + 10.0;
+      if !key.is_empty() {
+        let key = bold(key.to_owned(), [left, top], 9.0, WHITE);
+        left += width(&format!("{} ", key.text), key.font, key.size);
+        parts.push(alone(key, &width));
+      }
+      let rest = said(line[key.len()..].trim().to_owned(), [left, top], 9.0, CARD_NAME);
+      let mut part = alone(rest, &width);
+      if part.rect[0] + part.rect[2] > right {
+        let clip = [x + 6.0, y, w - 10.0, h];
+        part = Part {
+          rect: [left, part.rect[1], right - left, part.rect[3]],
+          marks: vec![Mark::Clipped { rect: clip, marks: part.marks }],
+        };
+      }
+      parts.push(part);
+    }
+    parts
+  }
+
   /// The parts of the rows of the players that fit, each its back, with the edge of the chosen row,
   /// and its name, with "(you)" after the name of the player himself.
-  fn rows(&self, roster: Roster<'_>, width: impl Fn(&str, Family, f64) -> f64) -> Vec<Part> {
+  fn rows(&self, roster: Roster<'_>, width: impl Fn(&str, Font, f64) -> f64) -> Vec<Part> {
     let (host, chosen) = (roster.host(), self.row(roster));
     let players = roster.players.iter().take(ROWS_MOST).enumerate().zip(0_u32..);
     let mut parts = Vec::new();
@@ -500,9 +658,12 @@ fn target(at: [f64; 2], roster: Roster<'_>) -> Option<Target> {
   let rows = (0..roster.players.len().min(ROWS_MOST)).zip(0_u32..);
   let row =
     rows.map(|(index, at)| (Target::Player(index), [x, top + ROW_STEP * f64::from(at), w, h]));
+  let [left, top_card, card_w, card_h, step] = CARDS;
+  let cards = (0..4)
+    .map(|role| (Target::Card(role), [left + step * f64::from(role), top_card, card_w, card_h]));
+  let bar =
+    [(Target::Continue, crate::lobby::BUTTONS[0]), (Target::Exit, crate::lobby::BUTTONS[1])];
   let fixed = [
-    (Target::Continue, crate::lobby::BUTTONS[0]),
-    (Target::Exit, crate::lobby::BUTTONS[1]),
     (Target::Mute, MUTE),
     (Target::Slider(Slider::Volume), Slider::Volume.rect()),
     (Target::Slider(Slider::Quality), Slider::Quality.rect()),
@@ -514,7 +675,8 @@ fn target(at: [f64; 2], roster: Roster<'_>) -> Option<Target> {
     (Target::ModeList, MODE),
     (Target::ChangeMode, CHANGE_MODE),
   ];
-  fixed.into_iter().chain(row).chain(room).find(|&(_, rect)| inside(rect)).map(|(target, _)| target)
+  let mut all = bar.into_iter().chain(cards).chain(fixed).chain(row).chain(room);
+  all.find(|&(_, rect)| inside(rect)).map(|(target, _)| target)
 }
 
 /// `part`, at the opacity of the part of the room for a player who is not its creator, unless the
@@ -540,6 +702,53 @@ fn ground() -> Part {
   marks.extend([Slider::Volume, Slider::Quality].into_iter().flat_map(Slider::rail));
   marks.extend(help());
   Part { rect: [0.0, 0.0, STAGE[0], STAGE[1]], marks }
+}
+
+/// The edge of a card or of the box of the powers on `rect`, of `width` units in `colour`, inside
+/// its round corners. The edge of a card that is not chosen and of the box shows at 50 percent.
+fn edge([x, y, w, h]: [f64; 4], width: f64, colour: [u8; 3]) -> Mark {
+  let segments = outline([x + 0.6, y + 0.6, w - 1.2, h - 1.2], CARD_RADIUS);
+  let stroke = Mark::Stroke { segments, width, colour };
+  if colour == CARD_EDGE { Mark::Faded { opacity: 0.5, marks: vec![stroke] } } else { stroke }
+}
+
+/// The eye of the card of the spectator, centred on `at`: its lids and its pupil.
+fn eye([x, y]: [f64; 2]) -> Vec<Mark> {
+  let scale = 0.55;
+  let at = |[across, down]: [f64; 2]| [x + across * scale, y + down * scale];
+  let lids = [[[-14.0, 0.0], [0.0, -13.0], [14.0, 0.0]], [[14.0, 0.0], [0.0, 13.0], [-14.0, 0.0]]];
+  let segments = lids
+    .iter()
+    .flat_map(|&[from, control, to]| {
+      let points = curve(at(from), at(control), at(to));
+      (0..8).map(move |step| [points[step], points[step + 1]])
+    })
+    .collect();
+  let pupil = (0..32)
+    .map(|step| {
+      let angle = TAU * f64::from(step) / 32.0;
+      at([4.5 * angle.cos(), 4.5 * angle.sin()])
+    })
+    .collect();
+  vec![
+    Mark::Stroke { segments, width: 2.0 * scale, colour: EYE },
+    Mark::Polygon { points: pupil, colour: EYE },
+  ]
+}
+
+/// The name of the key at the start of a line of the powers: "Space" and the words up to its
+/// colon, or the digit of a weapon, or nothing.
+fn keyed(line: &str) -> &str {
+  if line.starts_with("Space") {
+    return line.find(':').map_or("", |colon| &line[..=colon]);
+  }
+  line.get(..1).filter(|first| first.chars().all(|digit| digit.is_ascii_digit())).unwrap_or("")
+}
+
+/// The line of `words` of `size` in bold Arial in `colour`, on its baseline at `at`.
+fn bold(words: String, at: [f64; 2], size: f64, colour: [u8; 3]) -> Line {
+  let font = Font { family: Family::Arial, bold: true };
+  Line { text: words, at, font, size, colour, anchor: Anchor::Baseline }
 }
 
 /// The speaker of the button of the sound, crossed when `muted`.
@@ -717,8 +926,9 @@ fn key([x, y, w, h]: [f64; 4]) -> Mark {
 /// The key of the help on `rect` with `words` of `size` in Verdana at its middle.
 fn cap(rect @ [x, y, w, h]: [f64; 4], words: &str, size: f64) -> [Mark; 2] {
   let at = [x + w / 2.0, y + LIFT + h / 2.0 + 0.5];
-  let (text, family, colour, anchor) = (words.to_owned(), Family::Verdana, WHITE, Anchor::Centre);
-  [key(rect), Mark::Text(Line { text, at, family, size, colour, anchor })]
+  let (text, font, colour, anchor) =
+    (words.to_owned(), Family::Verdana.into(), WHITE, Anchor::Centre);
+  [key(rect), Mark::Text(Line { text, at, font, size, colour, anchor })]
 }
 
 #[expect(

@@ -42,7 +42,7 @@ pub enum Family {
 }
 
 /// The font of a text: its family, in bold or not.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Font {
   /// The family.
   pub family: Family,

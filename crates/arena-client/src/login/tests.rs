@@ -1,17 +1,17 @@
 use winit::keyboard::{Key, NamedKey};
 
 use super::{Fault, Login, Sent, placed, wrap};
-use crate::font::Family;
+use crate::font::{Family, Font};
 use crate::picture::{Anchor, Line, Mark};
 
 /// The advance of a text, as the drawing that the expected values come from measures it: 7 pixels
 /// for each character.
-fn width(text: &str, _: Family, _: f64) -> f64 {
+fn width(text: &str, _: Font, _: f64) -> f64 {
   7.0 * f64::from(u8::try_from(text.chars().count()).expect("a text of a field is short"))
 }
 
 fn line(text: &str, at: [f64; 2], size: f64, colour: [u8; 3], anchor: Anchor) -> Mark {
-  Mark::Text(Line { text: text.to_owned(), at, family: Family::Arial, size, colour, anchor })
+  Mark::Text(Line { text: text.to_owned(), at, font: Family::Arial.into(), size, colour, anchor })
 }
 
 /// The marks of a box that holds `value`, with its caret at `caret` when it shows, the button in

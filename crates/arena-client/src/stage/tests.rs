@@ -10,7 +10,7 @@ use arena_sim::moves::{Id, Intents, Key as Move};
 use winit::keyboard::{Key, KeyCode, NamedKey, PhysicalKey};
 
 use super::{Showing, Stage};
-use crate::font::Family;
+use crate::font::Font;
 use crate::lobby::Cursor;
 use crate::login::Fault;
 use crate::online::fake::{Faults, Net, Script};
@@ -308,7 +308,7 @@ fn holds(mark: &Mark, words: &str) -> bool {
 
 /// Says whether the screen that creates a room shows a text of `words`.
 fn creation_shows<T: Transport>(stage: &Stage<T>, words: &str) -> bool {
-  let width = |text: &str, _: Family, _: f64| f64::from(u16::try_from(text.len()).unwrap_or(0));
+  let width = |text: &str, _: Font, _: f64| f64::from(u16::try_from(text.len()).unwrap_or(0));
   let Showing::Creation(creation, hall) = stage.showing() else { return false };
   let mut marks = creation.parts(hall, 1.0, width).into_iter().flat_map(|part| part.marks);
   marks.any(|mark| holds(&mark, words))
@@ -415,7 +415,7 @@ fn the_screen_that_creates_a_room_sends_only_its_create_and_the_room_starts_the_
 
 /// Says whether the menu shows a text of `words`.
 fn menu_shows<T: Transport>(stage: &Stage<T>, words: &str) -> bool {
-  let width = |text: &str, _: Family, _: f64| f64::from(u16::try_from(text.len()).unwrap_or(0));
+  let width = |text: &str, _: Font, _: f64| f64::from(u16::try_from(text.len()).unwrap_or(0));
   let Showing::Menu(menu, roster, options) = stage.showing() else { return false };
   let mut marks = menu.parts(roster, options, 1.0, width).into_iter().flat_map(|part| part.marks);
   marks.any(|mark| holds(&mark, words))
@@ -549,4 +549,53 @@ fn escape_opens_the_menu_which_keeps_the_keys_from_the_play_until_escape_continu
   assert_eq!(script.borrow().sent[sent..], [Client::Leave]);
   assert!(matches!(stage.showing(), Showing::Play));
   assert_eq!(stage.options().volume, 0);
+}
+
+/// The role that the menu shows as chosen, or 0 while the menu does not show.
+fn class<T: Transport>(stage: &Stage<T>) -> u8 {
+  match stage.showing() {
+    Showing::Menu(_, roster, _) => roster.role,
+    _ => 0,
+  }
+}
+
+/// On the menu, a click on the card of a role, or its key of the row or of the numpad, sends that
+/// role with the first weapon at the next step, and the menu stays open on that card. The card of
+/// the spectator and the key 0 send no other role. The menu opens on the role that C took.
+#[test]
+fn a_card_or_its_key_on_the_menu_sends_its_role_and_the_spectator_sends_none() {
+  let script = Script::new();
+  let mut stage = Stage::new([700, 500], Rc::clone(&script), None);
+  for key in [letter(KeyCode::KeyH, "H"), letter(KeyCode::KeyI, "i"), enter()] {
+    press(&mut stage, &key);
+  }
+  let me = Member { id: Id(1), name: "Hi".to_owned() };
+  script.borrow_mut().heard.push_back(vec![Heard::Opened, joined("Hi")]);
+  stage.frame(0.0);
+  click(&mut stage, [428.95, 28.0]);
+  script
+    .borrow_mut()
+    .heard
+    .push_back(vec![entered(), Heard::Message(Server::Roster(vec![me]).encode())]);
+  stage.frame(0.0);
+  press(&mut stage, &letter(KeyCode::KeyC, "c"));
+  press(&mut stage, &letter(KeyCode::Digit3, "3"));
+  press(&mut stage, &named(KeyCode::Escape, NamedKey::Escape));
+  assert_eq!(class(&stage), 2);
+  let mut now = 0.0;
+  let mut step = |stage: &mut Stage<_>| {
+    now += 0.025;
+    stage.frame(now);
+    intents(&script.borrow()).map(|(_, intents)| (intents.role, intents.slot))
+  };
+  assert_eq!(step(&mut stage), Some((2, 3)));
+  click(&mut stage, [106.0, 112.0]);
+  assert_eq!((step(&mut stage), class(&stage)), (Some((1, 1)), 1));
+  press(&mut stage, &letter(KeyCode::Digit2, "\u{e9}"));
+  assert_eq!((step(&mut stage), class(&stage)), (Some((2, 1)), 2));
+  press(&mut stage, &letter(KeyCode::Numpad3, "3"));
+  assert_eq!((step(&mut stage), class(&stage)), (Some((3, 1)), 3));
+  click(&mut stage, [52.0, 112.0]);
+  press(&mut stage, &letter(KeyCode::Digit0, "0"));
+  assert_eq!((step(&mut stage), class(&stage)), (Some((3, 1)), 3));
 }

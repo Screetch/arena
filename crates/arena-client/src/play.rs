@@ -182,7 +182,8 @@ impl<T: Transport> Play<T> {
   /// The players of the room of the player, its creator first, with the player, while he is in a
   /// room.
   pub fn roster(&self) -> Option<Roster<'_>> {
-    self.session.roster().map(|(me, players)| Roster { me, players })
+    let role = self.intents.role;
+    self.session.roster().map(|(me, players)| Roster { me, players, role })
   }
 
   /// Ends the connection to the server.
@@ -269,8 +270,7 @@ impl<T: Transport> Play<T> {
       Key::Named(NamedKey::Space | NamedKey::Shift) => Move::Special,
       Key::Character(text) if text.eq_ignore_ascii_case("c") => {
         if pressed {
-          self.intents.role = self.intents.role % 3 + 1;
-          self.intents.slot = 1;
+          self.choose(self.intents.role % 3 + 1);
         }
         return true;
       }
@@ -278,6 +278,13 @@ impl<T: Transport> Play<T> {
     };
     self.intents.keys[moved as usize] = pressed;
     true
+  }
+
+  /// Asks `role`, from 1 to 3, with its first weapon. The fighter takes it at its next step, or
+  /// once it rises when it is down.
+  pub fn choose(&mut self, role: u8) {
+    self.intents.role = role;
+    self.intents.slot = 1;
   }
 
   /// Moves the pointer to the pixel `at` of the window: at each step, the fighter aims at the point

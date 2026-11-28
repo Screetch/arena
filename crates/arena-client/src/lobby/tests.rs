@@ -2,13 +2,13 @@ use arena_protocol::{Declined, LINE_MOST, Lobby as Listed, Room, RoomId, Said, S
 use winit::keyboard::{Key, NamedKey};
 
 use super::{Asked, CHAT_KEEP, Cursor, Hall, Lobby, Part, wrapped};
-use crate::font::Family;
+use crate::font::{Family, Font};
 use crate::picture::{Anchor, Line, Mark};
 use crate::stage::Choice;
 
 /// The advance of a text, as the drawing that the expected values come from measures it: 7 units
 /// for each character.
-fn width(text: &str, _: Family, _: f64) -> f64 {
+fn width(text: &str, _: Font, _: f64) -> f64 {
   7.0 * f64::from(u16::try_from(text.chars().count()).expect("a line is short"))
 }
 
@@ -19,7 +19,7 @@ const OVER: [[u8; 3]; 2] = [[0xc4; 3], [0x6a; 3]];
 const DOWN: [[u8; 3]; 2] = [[0x6a; 3], [0xbb; 3]];
 
 fn text(text: &str, at: [f64; 2], size: f64, colour: [u8; 3], anchor: Anchor) -> Mark {
-  Mark::Text(Line { text: text.to_owned(), at, family: Family::Arial, size, colour, anchor })
+  Mark::Text(Line { text: text.to_owned(), at, font: Family::Arial.into(), size, colour, anchor })
 }
 
 fn white(words: &str, at: [f64; 2], size: f64) -> Mark {
@@ -148,7 +148,7 @@ fn lower() -> Vec<Part> {
   let name = Line {
     text: "Name".to_owned(),
     at: [538.5, 327.8],
-    family: Family::Verdana,
+    font: Family::Verdana.into(),
     size: 11.0,
     colour: [0xe6; 3],
     anchor: Anchor::Middle,
@@ -306,9 +306,9 @@ fn the_list_shows_the_players_in_their_order_while_their_rows_fit() {
   let parts = Lobby::default().parts(&hall(Vec::new(), &players), width);
   let row = |(name, row): (&str, u32)| {
     let top = 317.8 + f64::from(row) * 20.0;
-    let (family, size, colour, anchor) = (Family::Verdana, 11.0, [0xe6; 3], Anchor::Middle);
+    let (font, size, colour, anchor) = (Family::Verdana.into(), 11.0, [0xe6; 3], Anchor::Middle);
     let at = [538.5, top + 10.0];
-    let named = Mark::Text(Line { text: name.to_owned(), at, family, size, colour, anchor });
+    let named = Mark::Text(Line { text: name.to_owned(), at, font, size, colour, anchor });
     let inside = [534.5, 318.8, 144.0, 163.45];
     let marks =
       if row == 1 { vec![Mark::Clipped { rect: inside, marks: vec![named] }] } else { vec![named] };
