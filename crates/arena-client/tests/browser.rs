@@ -218,7 +218,8 @@ async fn the_webgl2_of_the_page_blurs_the_glow_of_a_patch_about_its_cells() {
     opacity: 0.0,
     fill_opacity: 1.0,
   };
-  let tile = painter.bake(Plan { cells: [1, 1], cell: [16, 16], margin: 12 }, &[filled]);
+  let tile =
+    painter.bake(Plan { cells: [1, 1], cell: [16, 16], margin: 12, trim: [0; 4] }, &[filled]);
   let glow = painter.glow(&tile, 4.0, [1.0, 0.0, 0.0, 1.0]);
   let tiles = [(&glow, [0, 0]), (&tile, [0, 0])];
   let pixels =
