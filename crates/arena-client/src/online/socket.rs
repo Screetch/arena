@@ -376,7 +376,8 @@ mod tests {
 
   /// The creator of a room chooses the row of the second player on the menu and kicks him, who
   /// stands in the lobby again with the line of the kick, then changes the map on the menu, and
-  /// the room plays a new round, whose line of the change his log shows.
+  /// the room plays a new round, whose line of the change his log shows, with each fighter back
+  /// at its full life and with no kill.
   #[test]
   fn the_creator_kicks_a_player_and_changes_the_map_through_the_menu() {
     let (_server, url) = server(Placing::Spots);
@@ -414,6 +415,11 @@ mod tests {
       ann.step(intents(1, 1, &[], false, [0.0; 2]));
     }
     assert!(ann.playing() && ann.refusal().is_none());
+    let scene = ann.scene().expect("the room shows its world");
+    let fighters: Vec<_> =
+      scene.fighters.values().map(|fighter| (fighter.life, fighter.kills)).collect();
+    let fresh: Vec<_> = scene.fighters.values().map(|fighter| (fighter.most(), 0)).collect();
+    assert_eq!((fighters.is_empty(), fighters), (false, fresh));
   }
 
   /// Gives `session` to `step` while fewer than 3 steps of its intents wait for the server, as of

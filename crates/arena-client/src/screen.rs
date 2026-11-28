@@ -645,7 +645,7 @@ mod tests {
   use crate::font::SystemFont;
   use crate::gpu::{Gpu, Halves};
   use crate::hit::Counter;
-  use arena_protocol::Member;
+  use arena_protocol::{Change, MapId, Member, Mode};
   use arena_sim::moves::Id as Player;
 
   use crate::cells::BACK;
@@ -1040,7 +1040,7 @@ mod tests {
   }
 
   /// The events of the room panel of the menu of its creator, in their order.
-  fn ruled() -> [Felt; 8] {
+  fn ruled() -> [Felt; 14] {
     fn click(menu: &mut Menu, room: &Seat, at: [f64; 2]) {
       let mut options = room.options;
       menu.press(at, roster(room));
@@ -1059,6 +1059,20 @@ mod tests {
       },
       |menu, _| menu.refuse(Declined::Absent),
       |menu, _| (0..120).for_each(|_| menu.tick()),
+      |menu, room| menu.point([600.0, 205.0], roster(room)),
+      |menu, room| menu.press([600.0, 205.0], roster(room)),
+      |menu, room| {
+        let mut options = room.options;
+        let picked = menu.release([600.0, 205.0], roster(room), &mut options);
+        assert_eq!(picked, Some(Picked::Change(Change::Map(MapId(0)))));
+      },
+      |menu, room| menu.point([600.0, 240.0], roster(room)),
+      |menu, room| menu.press([600.0, 240.0], roster(room)),
+      |menu, room| {
+        let mut options = room.options;
+        let picked = menu.release([600.0, 240.0], roster(room), &mut options);
+        assert_eq!(picked, Some(Picked::Change(Change::Mode(Mode::DeathMatch))));
+      },
       |_, _| {},
     ]
   }
@@ -1070,7 +1084,10 @@ mod tests {
   /// over; Kick down; Kick over when the kick goes to the server; the back of the first row, which
   /// the choice takes again, the back of the row that the kicked player left to the next one, and
   /// Kick, which turns dead on the row of the player, when the roster drops the kicked player; the
-  /// note of the refusal; none when the note ends; and none for a frame with no change.
+  /// note of the refusal; none when the note ends; Change map when the pointer comes over it, when
+  /// it presses it and when its click goes to the server; Change map and Change mode when the
+  /// pointer moves to Change mode; Change mode for its press and for its click; and none for a
+  /// frame with no change.
   #[test]
   fn each_event_of_the_room_panel_of_the_menu_draws_again_only_the_parts_that_it_changes() {
     let gpu = Gpu::held();
@@ -1088,8 +1105,14 @@ mod tests {
       }));
     }
     let (parts, pixels): (Vec<usize>, Vec<u32>) = counts.into_iter().unzip();
-    assert_eq!(parts, [115, 3, 1, 1, 1, 3, 1, 0, 0]);
-    assert_eq!(pixels, [756_215, 32_707, 30_160, 30_160, 30_160, 32_707, 103_298, 0, 0]);
+    assert_eq!(parts, [115, 3, 1, 1, 1, 3, 1, 0, 1, 1, 1, 2, 1, 1, 0]);
+    assert_eq!(
+      pixels,
+      [
+        756_215, 32_707, 30_160, 30_160, 30_160, 32_707, 103_298, 0, 28_652, 28_652, 28_652,
+        57_304, 28_652, 28_652, 0
+      ]
+    );
   }
 
   /// The parts of the menu of a guest with the note, the button of the sound under the pointer and
@@ -1097,7 +1120,7 @@ mod tests {
   /// channel of one picture of all their marks in their order over the back of the world: a part
   /// over the translucent veil of the ground rounds its channels once more than one picture does.
   #[test]
-  fn the_parts_of_the_menu_show_within_1_of_one_picture_of_their_marks() {
+  fn the_parts_of_the_menu_show_within_2_of_one_picture_of_their_marks() {
     let gpu = Gpu::held();
     let font = SystemFont::find().expect("the system holds its fonts");
     let mut screen = Screen::new(gpu.painter_of(font), Map { blocks: &[], ramps: &[], ..FIRST });
