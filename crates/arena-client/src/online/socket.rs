@@ -276,6 +276,17 @@ mod tests {
     }
   }
 
+  /// Lets `session` hear the next thing that its connection gives, when it comes, or at `end`. A
+  /// loop that steps a session waits so for the server, one message at a time, and not for a pause
+  /// of a fixed time: a loaded machine makes a pause much longer than a step of the server, and the
+  /// session then steps more slowly than the server and shows several of its steps at once.
+  fn wait(session: &mut Session<Socket>, end: Instant) {
+    let left = end.saturating_duration_since(Instant::now());
+    let heard = session.transport.heard.recv_timeout(left);
+    // A timeout, or a connection that ended, gives nothing, and the loop then fails at its bound.
+    heard.map(|heard| session.heed(heard, 1)).unwrap_or_default();
+  }
+
   fn names(session: &Session<Socket>) -> BTreeMap<Id, String> {
     session.scene().map(|scene| scene.names.clone()).unwrap_or_default()
   }
@@ -367,10 +378,6 @@ mod tests {
   /// stands in the lobby again with the line of the kick, then changes the map on the menu, and
   /// the room plays a new round, whose line of the change his log shows.
   #[test]
-  #[expect(
-    clippy::disallowed_methods,
-    reason = "the test polls the sessions as the frames of a window do, with a pause between two"
-  )]
   fn the_creator_kicks_a_player_and_changes_the_map_through_the_menu() {
     let (_server, url) = server(Placing::Spots);
     let mut sessions = [Session::new(Socket::new(&url)), Session::new(Socket::new(&url))];
@@ -403,23 +410,20 @@ mod tests {
     let ann = &mut sessions[0];
     while !changed(ann) {
       assert!(Instant::now() < end, "the log shows the change of the map in time");
-      ann.hear(1);
+      wait(ann, end);
       ann.step(intents(1, 1, &[], false, [0.0; 2]));
-      thread::sleep(Duration::from_millis(5));
     }
     assert!(ann.playing() && ann.refusal().is_none());
   }
 
   /// Gives `session` to `step` while fewer than 3 steps of its intents wait for the server, as of
-  /// its last state, as the frames of a window do, and gives what `step` gives then. The load of
-  /// the machine decides whether a poll steps, so that choice stands in `bool::then` and in no
-  /// branch of a test: the coverage of each run measures the same regions, whatever its timing.
-  fn paced<T>(
-    session: &mut Session<Socket>,
-    step: impl FnOnce(&mut Session<Socket>) -> T,
-  ) -> Option<T> {
-    let ready = session.room().is_some_and(|(_, playing)| playing.pending.len() < 3);
-    ready.then(|| step(session))
+  /// its last state, as the frames of a window do. The load of the machine decides how many steps
+  /// a poll plays, so that choice stands in the condition of the loop and in no branch of a test:
+  /// the coverage of each run measures the same regions, whatever its timing.
+  fn paced(session: &mut Session<Socket>, mut step: impl FnMut(&mut Session<Socket>)) {
+    while session.room().is_some_and(|(_, playing)| playing.pending.len() < 3) {
+      step(session);
+    }
   }
 
   /// A line of the log as a player sees it: its names, its verb and its colour.
@@ -453,13 +457,9 @@ mod tests {
     Intents { keys: held, aim, button, slot, role }
   }
 
-  /// Two players join under the names of `players`, and each session sends the step of intents
-  /// that `intents` gives for it while fewer than 3 steps wait for the server, as the frames of a
-  /// window do, until each player sees a line in his log.
-  #[expect(
-    clippy::disallowed_methods,
-    reason = "the test polls the sessions as the frames of a window do, with a pause between two"
-  )]
+  /// Two players join under the names of `players`, and each session hears the next message of the
+  /// server, then sends the steps of intents that `intents` gives for it while fewer than 3 steps
+  /// wait for the server, as the frames of a window do, until each player sees a line in his log.
   fn play_until_logged(
     placing: Placing,
     players: [&str; 2],
@@ -474,13 +474,12 @@ mod tests {
     while sessions.iter().any(|session| log(session).0.is_empty()) {
       assert!(Instant::now() < end, "each player sees a line of the log in time");
       for (at, session) in sessions.iter_mut().enumerate() {
-        session.hear(1);
+        wait(session, end);
         paced(session, |session| {
           let wanted = intents(at, session);
           session.step(wanted);
         });
       }
-      thread::sleep(Duration::from_millis(5));
     }
     sessions.each_ref().map(log)
   }
@@ -657,14 +656,11 @@ mod tests {
   /// shooter sees no veil. "HIT!" starts from its first frame for the shooter only at a step at
   /// which the world that his client predicts strikes the target, or with a state of the server,
   /// which brings each hit that a late step of intents kept out of the steps that the client
-  /// predicted, and the target never sees it. Each session sends a step of intents while fewer than
-  /// 3 wait for the server, as the frames of a window do, so the load of the machine decides which
-  /// steps the server plays before their intents come, and the steps of the hits.
+  /// predicted, and the target never sees it. Each session hears the next message of the server,
+  /// then sends steps of intents while fewer than 3 wait for the server, as the frames of a window
+  /// do, so the load of the machine decides which steps the server plays before their intents
+  /// come, and the steps of the hits.
   #[test]
-  #[expect(
-    clippy::disallowed_methods,
-    reason = "the test polls the sessions as the frames of a window do, with a pause between two"
-  )]
   #[expect(clippy::float_cmp, reason = "an opacity of the veil is a whole number of 256ths")]
   fn a_hit_shows_the_veil_to_the_player_that_it_wounds_and_hit_to_its_shooter_alone() {
     let (_server, url) = server(Placing::Spots);
@@ -681,7 +677,7 @@ mod tests {
       assert!(Instant::now() < end, "the hit comes in time");
       let (shown, taken) = (counter(&sessions[0]), latest(&sessions[0]));
       for session in &mut sessions {
-        session.hear(1);
+        wait(session, end);
       }
       let heard = counter(&sessions[0]) == Some(1);
       let came = latest(&sessions[0]) > taken;
@@ -709,7 +705,6 @@ mod tests {
       });
       assert_eq!(veil(&sessions[0]), 0.0, "the shooter sees no veil");
       assert!(!struck(&sessions[1]), "the target sees no hit");
-      thread::sleep(Duration::from_millis(5));
     }
     assert!(plays > 0, "the shooter sees HIT!");
     assert_eq!(first, Some(230.0 / 256.0));

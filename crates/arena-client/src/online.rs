@@ -284,15 +284,20 @@ impl<T: Transport> Session<T> {
   /// Hears what the transport gave. The hello asks the role `role`.
   pub(crate) fn hear(&mut self, role: u8) {
     for heard in self.transport.heard() {
-      match heard {
-        Heard::Opened => {
-          let hello = Hello { version: VERSION, role, name: self.name.clone() };
-          self.transport.send(Client::Hello(hello).encode());
-          self.link = Link::Greeting;
-        }
-        Heard::Message(bytes) => self.read(&bytes),
-        Heard::Closed(why) => self.closed(why),
+      self.heed(heard, role);
+    }
+  }
+
+  /// Takes one thing that the transport gave. The hello asks the role `role`.
+  fn heed(&mut self, heard: Heard, role: u8) {
+    match heard {
+      Heard::Opened => {
+        let hello = Hello { version: VERSION, role, name: self.name.clone() };
+        self.transport.send(Client::Hello(hello).encode());
+        self.link = Link::Greeting;
       }
+      Heard::Message(bytes) => self.read(&bytes),
+      Heard::Closed(why) => self.closed(why),
     }
   }
 
