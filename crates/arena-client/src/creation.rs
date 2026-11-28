@@ -74,7 +74,7 @@ const LIT: [u8; 3] = [0x76, 0x34, 0x34];
 const CHOSEN: [u8; 3] = [0x2c, 0x2c, 0x2c];
 
 /// The modes that a room can play.
-const MODES: [Mode; 1] = [Mode::DeathMatch];
+pub(crate) const MODES: [Mode; 1] = [Mode::DeathMatch];
 
 /// The screen that creates a room: the name and the settings that the player chose, and the
 /// parts of it under the pointer.

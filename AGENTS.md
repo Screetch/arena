@@ -62,13 +62,15 @@ the pointer of the system, a hand over each part that a click uses. CONTINUE or 
 lobby" takes the player back to the lobby. The menu sets the volume of the sound, with its button and its slider, and
 the quality of the graphics, High, Medium or Low, which the client keeps for the whole session: no sound plays yet. It
 shows the players of the room, its creator first, with "(you)" after the name of the player, and the map and the mode of
-the room. Its creator chooses a row, and the buttons Kick, Change map and Change mode show their looks but do nothing
-yet. For another player, that part shows faded, and a click on it shows the note "You're not the host". The menu also
-shows the help of the keys. The client sends no kick and no change yet. The keys of a move count by their place on the
-keyboard: the places of W, A, S and D of a QWERTY keyboard, which are Z, Q, S and D on an AZERTY keyboard, move the
-fighter, as the arrows do. Space, Shift and 0 of the numpad play the special. 1, 2 and 3 of the row and of the numpad
-take a weapon, by their place too, and the wheel takes the next or the last weapon. C takes the next role, and + and -
-zoom, by their character. The web client takes the same keys. It draws the world of the server as characters, with the
+the room. Its creator chooses a row. Kick sends the kick of the player of that row and keeps the menu open, whose rows
+follow the players that the server sends next. Change map and Change mode send the map and the mode that their lists
+hold, and close the menu. For another player, that part shows faded, and a click on it sends nothing and shows the note
+"You're not the host". A refusal of the server shows its reason in that note. The menu also shows the help of the keys.
+The keys of a move count by their place on the keyboard: the places of W, A, S and D of a QWERTY keyboard, which are Z,
+Q, S and D on an AZERTY keyboard, move the fighter, as the arrows do. Space, Shift and 0 of the numpad play the
+special. 1, 2 and 3 of the row and of the numpad take a weapon, by their place too, and the wheel takes the next or the
+last weapon. C takes the next role, and + and - zoom, by their character. The web client takes the same keys. It draws
+the world of the server as characters, with the
 name of each fighter over its figure, the bar of the life of the player over his own fighter, a red veil over the whole
 view that fades in a quarter of a second each time a shot wounds his own fighter, the word "HIT!" over his own fighter,
 a short white streak and the word with a yellow glow, which shrinks and fades in less than a second, each time a shot of

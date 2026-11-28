@@ -3,8 +3,8 @@ use std::rc::Rc;
 use std::cell::RefCell;
 
 use arena_protocol::{
-  Answer, Client, Declined, Hello, Lobby, Member, Refusal, Room, RoomId, Said, Server, Settings,
-  VERSION, Welcome,
+  Answer, Change, Client, Declined, Hello, Lobby, MapId, Member, Mode, Refusal, Room, RoomId, Said,
+  Server, Settings, VERSION, Welcome,
 };
 use arena_sim::moves::{Id, Intents, Key as Move};
 use winit::keyboard::{Key, KeyCode, NamedKey, PhysicalKey};
@@ -419,6 +419,67 @@ fn menu_shows<T: Transport>(stage: &Stage<T>, words: &str) -> bool {
   let Showing::Menu(menu, roster, options) = stage.showing() else { return false };
   let mut marks = menu.parts(roster, options, 1.0, width).into_iter().flat_map(|part| part.marks);
   marks.any(|mark| holds(&mark, words))
+}
+
+/// The messages that the client sent but its intents, from the `from`th.
+fn ruled(script: &Shared<Script>, from: usize) -> Vec<Client> {
+  let sent = script.borrow().sent[from..].to_vec();
+  sent.into_iter().filter(|sent| !matches!(sent, Client::Intents(_))).collect()
+}
+
+/// The creator kicks the player of the chosen row from the menu, which stays open, and its rows
+/// follow the roster that the server sends next. A refusal shows its reason in the note, and one
+/// that comes while the menu is closed shows nowhere. Change map and Change mode each send their
+/// change and close the menu. A guest sends nothing from the room panel.
+#[test]
+fn the_room_panel_of_the_menu_sends_the_kick_and_the_changes_of_the_creator_alone() {
+  let script = Script::new();
+  let mut stage = Stage::new([700, 500], Rc::clone(&script), None);
+  for key in [letter(KeyCode::KeyH, "H"), letter(KeyCode::KeyI, "i"), enter()] {
+    press(&mut stage, &key);
+  }
+  let member = |id: u32, name: &str| Member { id: Id(id), name: name.to_owned() };
+  let roster = |members| Heard::Message(Server::Roster(members).encode());
+  let declined = |why| Heard::Message(Server::Declined(why).encode());
+  let host = roster(vec![member(1, "Hi"), member(2, "Bob")]);
+  script.borrow_mut().heard.push_back(vec![Heard::Opened, joined("Hi")]);
+  stage.frame(0.0);
+  click(&mut stage, [428.95, 28.0]);
+  script.borrow_mut().heard.push_back(vec![entered(), host]);
+  stage.frame(0.0);
+  let escape = named(KeyCode::Escape, NamedKey::Escape);
+  press(&mut stage, &escape);
+  let from = script.borrow().sent.len();
+  click(&mut stage, [300.0, 120.0]);
+  click(&mut stage, [600.0, 95.0]);
+  assert_eq!(ruled(&script, from), [Client::Kick(Id(2))]);
+  assert!(menu_shows(&stage, "Bob"));
+  script.borrow_mut().heard.push_back(vec![roster(vec![member(1, "Hi")])]);
+  stage.frame(0.025);
+  assert!(matches!(stage.showing(), Showing::Menu(..)) && !menu_shows(&stage, "Bob"));
+  script.borrow_mut().heard.push_back(vec![declined(Declined::Absent)]);
+  stage.frame(0.05);
+  assert!(menu_shows(&stage, "The player is not in the room."));
+  let from = script.borrow().sent.len();
+  click(&mut stage, [600.0, 205.0]);
+  assert!(matches!(stage.showing(), Showing::Play));
+  script.borrow_mut().heard.push_back(vec![declined(Declined::Map)]);
+  stage.frame(0.075);
+  press(&mut stage, &escape);
+  assert!(!menu_shows(&stage, "The game holds no such map."));
+  click(&mut stage, [600.0, 240.0]);
+  assert!(matches!(stage.showing(), Showing::Play));
+  let changes = [Change::Map(MapId(0)), Change::Mode(Mode::DeathMatch)].map(Client::Change);
+  assert_eq!(ruled(&script, from), changes);
+  script.borrow_mut().heard.push_back(vec![roster(vec![member(2, "Bob"), member(1, "Hi")])]);
+  stage.frame(0.1);
+  press(&mut stage, &escape);
+  let from = script.borrow().sent.len();
+  for at in [[300.0, 120.0], [600.0, 95.0], [600.0, 205.0], [600.0, 240.0]] {
+    click(&mut stage, at);
+  }
+  assert_eq!(ruled(&script, from), []);
+  assert!(menu_shows(&stage, "You're not the host"));
 }
 
 /// Escape in a room opens the menu and sends at once the intents with each key and the button let
