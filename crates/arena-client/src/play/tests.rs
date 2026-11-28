@@ -8,13 +8,18 @@ use arena_sim::map::FIRST;
 use arena_sim::moves::{Burst, Fighter, Id, Intents, Key as Move, PackKind, Placing, START, Spray};
 use winit::keyboard::{Key, KeyCode, NamedKey, PhysicalKey};
 
-use super::Play;
+use super::{Play, Shown};
+use crate::cells::Patch;
 use crate::hit::corner;
 use crate::hud::{HEALTH_LOOK, health};
+use crate::menu::Quality;
 use crate::online::fake::{End, Faults, Net, Script};
 use crate::online::{Heard, Transport};
 use crate::sample::mul;
-use crate::sprites::{FIGURE, PACK};
+use crate::sprites::{FIGURE, Frame, PACK};
+
+/// A frame of a window of 1600 by 1000 pixels at the best quality, as the bar of life draws it.
+const HIGH: Frame = Frame { screen: [1600.0, 1000.0], time: 0.0, quality: Quality::High };
 
 type Shared<T> = Rc<RefCell<T>>;
 
@@ -61,11 +66,11 @@ fn play_steps<T: Transport>(play: &mut Play<T>, net: &Shared<Net>, steps: u32) {
   let start = if let Some(last) = play.last {
     last
   } else {
-    play.frame(-0.5 / 40.0);
+    play.frame(-0.5 / 40.0, Quality::High);
     0.0
   };
   for step in 1..=steps {
-    play.frame(start + f64::from(step) / 40.0);
+    play.frame(start + f64::from(step) / 40.0, Quality::High);
     net.borrow_mut().step();
   }
 }
@@ -100,7 +105,7 @@ impl Transport for Tape {
 fn a_play_shows_the_map_alone_until_the_server_gives_its_fighter() {
   let (mut play, net) = online([1600, 1000]);
   play_steps(&mut play, &net, 2);
-  assert_eq!((play.sprites(0.0), play.names()), (vec![], vec![]));
+  assert_eq!((play.sprites(HIGH), play.names()), (vec![], vec![]));
   assert_eq!((play.connected(), play.title().as_str()), (true, "arena: connected"));
   play_steps(&mut play, &net, 1);
   let (mine, theirs) = (fighter(&play), net.borrow_mut().world().fighters()[&Id(1)].clone());
@@ -126,7 +131,7 @@ fn the_time_of_the_window_plays_40_steps_a_second_and_at_most_5_in_a_frame() {
   };
   for (now, played) in [(1.0, 0), (1.0625, 2), (1.125, 5), (11.125, 10), (11.1375, 10), (11.15, 11)]
   {
-    play.frame(now);
+    play.frame(now, Quality::High);
     assert_eq!(steps(&script), played, "{now}");
   }
 }
@@ -288,7 +293,7 @@ fn a_frame_measures_the_stuck_shots_the_stains_the_figure_the_shots_the_effects_
   play_steps(&mut play, &net, 40);
   give(&mut play, &named(KeyCode::Space, NamedKey::Space), true);
   play_steps(&mut play, &net, 6);
-  let drawn = play.frame(play.last.unwrap_or(0.0) + 0.025).sprites;
+  let drawn = play.frame(play.last.unwrap_or(0.0) + 0.025, Quality::High).sprites;
   let figure = drawn.iter().position(|drawn| drawn.look == FIGURE).expect("the figure shows");
   let scene = play.session.scene().expect("the scene");
   let counts = [scene.stuck.len(), scene.drops.stamps().len(), scene.effects.len()];
@@ -306,7 +311,7 @@ fn a_frame_shows_the_packs_near_the_camera_and_the_take_of_a_heal() {
   net.borrow_mut().world().place(Placing::Spots);
   play_steps(&mut play, &net, 3);
   let shown = |play: &mut Play<End>| {
-    let drawn = play.frame(play.last.unwrap_or(0.0) + 0.025).sprites;
+    let drawn = play.frame(play.last.unwrap_or(0.0) + 0.025, Quality::High).sprites;
     let scene = play.session.scene().expect("the scene");
     let packs = drawn.iter().filter(|drawn| drawn.look == PACK).count();
     (scene.packs.len(), scene.takes.len(), packs)
@@ -334,7 +339,7 @@ fn each_fighter_shows_the_life_that_the_server_gives_it_and_the_player_his_own_b
   let firing = Intents { keys: [false; 5], aim, button: true, slot: 2, role: 3 };
   assert!(net.borrow_mut().world().intend(OTHER, firing));
   play_steps(&mut play, &net, 40);
-  let shown = play.frame(play.last.unwrap_or(0.0) + 0.025);
+  let shown = play.frame(play.last.unwrap_or(0.0) + 0.025, Quality::High);
   let scene = play.session.scene().expect("the scene");
   let lives = |fighters: &BTreeMap<Id, Fighter>| {
     fighters.iter().map(|(&id, fighter)| (id, fighter.life)).collect::<Vec<_>>()
@@ -342,8 +347,7 @@ fn each_fighter_shows_the_life_that_the_server_gives_it_and_the_player_his_own_b
   assert_eq!(lives(&scene.fighters), [(Id(1), 20), (OTHER, 100)]);
   assert_eq!(fighter(&play).life, 10, "the prediction runs ahead of the shown step");
   let mine = &scene.fighters[&Id(1)];
-  let bar =
-    health(mine.life, mine.most(), [mine.x, mine.y], play.view().matrix(), [1600.0, 1000.0]);
+  let bar = health(mine.life, mine.most(), [mine.x, mine.y], play.view().matrix(), HIGH);
   let bars: Vec<_> = shown.sprites.iter().filter(|drawn| drawn.look == HEALTH_LOOK).collect();
   assert_eq!(bars, [bar.as_ref().expect("the bar of the player shows")]);
   let names = &shown.names;
@@ -357,24 +361,41 @@ fn each_fighter_shows_the_life_that_the_server_gives_it_and_the_player_his_own_b
 fn the_pointer_of_the_game_follows_the_window_with_its_charge_and_its_wheel() {
   let (mut play, net) = joined([1600, 1000]);
   let now = |play: &Play<End>| play.last.unwrap_or(0.0);
-  assert_eq!(play.frame(now(&play)).pointer, None);
+  assert_eq!(play.frame(now(&play), Quality::High).pointer, None);
   play.point([800.0, 500.0]);
   play_steps(&mut play, &net, 30);
-  let rest = play.frame(now(&play)).pointer.expect("the pointer shows over the play");
+  let rest =
+    play.frame(now(&play), Quality::High).pointer.expect("the pointer shows over the play");
   assert_eq!((rest.patch.x0, rest.patch.y0), (723.0, 424.0));
   play.button(true);
   play_steps(&mut play, &net, 10);
-  assert_ne!(play.frame(now(&play)).pointer.as_ref(), Some(&rest), "the bow charges");
+  assert_ne!(
+    play.frame(now(&play), Quality::High).pointer.as_ref(),
+    Some(&rest),
+    "the bow charges"
+  );
   play.button(false);
-  assert_eq!(play.frame(now(&play)).pointer.as_ref(), Some(&rest), "a release ends the charge");
+  assert_eq!(
+    play.frame(now(&play), Quality::High).pointer.as_ref(),
+    Some(&rest),
+    "a release ends the charge"
+  );
   play_steps(&mut play, &net, 60);
   assert!(give(&mut play, &letter(KeyCode::Digit2, "2"), true));
   play_steps(&mut play, &net, 19);
-  assert_ne!(play.frame(now(&play)).pointer.as_ref(), Some(&rest), "the wheel shows");
+  assert_ne!(
+    play.frame(now(&play), Quality::High).pointer.as_ref(),
+    Some(&rest),
+    "the wheel shows"
+  );
   play_steps(&mut play, &net, 1);
-  assert_eq!(play.frame(now(&play)).pointer.as_ref(), Some(&rest), "the wheel hides");
+  assert_eq!(
+    play.frame(now(&play), Quality::High).pointer.as_ref(),
+    Some(&rest),
+    "the wheel hides"
+  );
   play.leave_window();
-  assert_eq!(play.frame(now(&play)).pointer, None);
+  assert_eq!(play.frame(now(&play), Quality::High).pointer, None);
 }
 
 #[test]
@@ -397,9 +418,9 @@ fn two_clients_that_get_the_same_messages_show_the_same_cells() {
     hold(&mut one, step);
     hold(&mut two, step);
     let now = f64::from(step) / 40.0;
-    let drawn = one.frame(now);
+    let drawn = one.frame(now, Quality::High);
     script.borrow_mut().heard.extend(heard.borrow_mut().drain(..));
-    assert_eq!(two.frame(now), drawn, "step {step}");
+    assert_eq!(two.frame(now, Quality::High), drawn, "step {step}");
     figures = figures.max(drawn.sprites.iter().filter(|drawn| drawn.look == FIGURE).count());
     effects += one.session.scene().map_or(0, |scene| scene.effects.len());
     net.borrow_mut().step();
@@ -423,7 +444,7 @@ fn killed(name: Option<&str>) -> (Play<End>, Shared<Net>, Intents) {
   let firing = Intents { keys: [false; 5], aim, button: true, slot: 2, role: 3 };
   assert!(net.borrow_mut().world().intend(OTHER, firing));
   let mut steps = 0;
-  while play.frame(play.last.unwrap_or(0.0)).down.is_none() {
+  while play.frame(play.last.unwrap_or(0.0), Quality::High).down.is_none() {
     play_steps(&mut play, &net, 1);
     steps += 1;
     assert!(steps < 100, "the fighter of the player dies");
@@ -437,7 +458,10 @@ fn killed(name: Option<&str>) -> (Play<End>, Shared<Net>, Intents) {
 fn a_killer_with_no_name_shows_the_death_as_one_with_no_killer() {
   let (mut play, net, _) = killed(None);
   play_steps(&mut play, &net, 40);
-  assert_eq!(play.frame(play.last.unwrap_or(0.0) + 0.025).down, Some(super::Down { killer: None }));
+  assert_eq!(
+    play.frame(play.last.unwrap_or(0.0) + 0.025, Quality::High).down,
+    Some(super::Down { killer: None })
+  );
   let (width, mine) = (play.view().shown()[0], fighter(&play).x);
   let followed = super::framed(mine - width / 2.0, width, f64::from(FIRST.width));
   assert!((play.camera[0] - followed).abs() < 1.0);
@@ -457,7 +481,7 @@ fn the_player_whose_fighter_is_killed_sees_his_killer_until_his_fighter_rises() 
   play_steps(&mut play, &net, 20);
   assert!(net.borrow_mut().world().intend(OTHER, Intents { keys: [false; 5], ..walk }));
   play_steps(&mut play, &net, 30);
-  let shown = play.frame(play.last.unwrap_or(0.0) + 0.025);
+  let shown = play.frame(play.last.unwrap_or(0.0) + 0.025, Quality::High);
   let killer = Some(super::Down { killer: Some("Killer".to_owned()) });
   assert_eq!(shown.down, killer);
   let scene = play.session.scene().expect("the scene");
@@ -466,7 +490,7 @@ fn the_player_whose_fighter_is_killed_sees_his_killer_until_his_fighter_rises() 
   let opacities: Vec<f64> = shown.names.iter().map(|named| named.opacity).collect();
   assert_eq!(opacities, [0.5, 1.0]);
   let matrix = play.view().matrix();
-  let bar = health(mine.life, mine.most(), [mine.x, mine.y], matrix, [1600.0, 1000.0]);
+  let bar = health(mine.life, mine.most(), [mine.x, mine.y], matrix, HIGH);
   let bars: Vec<_> = shown.sprites.iter().filter(|drawn| drawn.look == HEALTH_LOOK).collect();
   assert_eq!(bars, [&bar.expect("the bar shows").faded(0.5)]);
   let width = play.view().shown()[0];
@@ -474,12 +498,12 @@ fn the_player_whose_fighter_is_killed_sees_his_killer_until_his_fighter_rises() 
   assert!(other.x - mine.x > 200.0 && (play.camera[0] - watched).abs() < 1.0, "{other:?}");
   net.borrow_mut().leave(OTHER);
   play_steps(&mut play, &net, 25);
-  assert_eq!(play.frame(play.last.unwrap_or(0.0) + 0.025).down, killer);
+  assert_eq!(play.frame(play.last.unwrap_or(0.0) + 0.025, Quality::High).down, killer);
   let mine = fighter(&play).x;
   let followed = super::framed(mine - width / 2.0, width, f64::from(FIRST.width));
   assert!((play.camera[0] - followed).abs() < 1.0);
   play_steps(&mut play, &net, 40);
-  let shown = play.frame(play.last.unwrap_or(0.0) + 0.025);
+  let shown = play.frame(play.last.unwrap_or(0.0) + 0.025, Quality::High);
   let mine = &play.session.scene().expect("the scene").fighters[&Id(1)];
   assert_eq!((shown.down, mine.life, mine.opacity()), (None, 100, 1.0));
 }
@@ -503,7 +527,7 @@ fn a_hit_of_the_player_shows_the_counter_about_the_feet_of_his_fighter() {
     let aim = [START[0] + 100.0, START[1] - 60.0];
     play.point([0, 1].map(|axis| (aim[axis] - play.camera[axis]) * scale));
     play_steps(&mut play, &net, 1);
-    if let Some(hit) = play.frame(play.last.unwrap_or(0.0)).hit {
+    if let Some(hit) = play.frame(play.last.unwrap_or(0.0), Quality::High).hit {
       break hit;
     }
     steps += 1;
@@ -576,7 +600,7 @@ fn a_doom_that_the_player_takes_shows_its_line_in_the_log() {
   let (mut shown, mut least) = (Vec::new(), u32::MAX);
   for step in 0..400 {
     give(&mut play, &named(KeyCode::ArrowUp, NamedKey::ArrowUp), step % 60 < 3);
-    let feed = play.frame(play.last.unwrap_or(0.0) + 0.025).feed;
+    let feed = play.frame(play.last.unwrap_or(0.0) + 0.025, Quality::High).feed;
     net.borrow_mut().step();
     assert!(feed.said().is_none());
     let line = |line: &crate::feed::Logged| (line.subject.clone(), line.verb, line.colour);
@@ -587,4 +611,64 @@ fn a_doom_that_the_player_takes_shows_its_line_in_the_log() {
   let first = shown.iter().position(|lines| !lines.is_empty()).expect("the take logs its line");
   let line = vec![("Player".to_owned(), "may R.I.P", [0xff, 0x81, 0x81])];
   assert!(first > 0 && shown[first..].iter().all(|lines| *lines == line), "{shown:?}");
+}
+
+/// The points at which the sprites of `shown` measure their clips, as their patches give them.
+fn measured(shown: &Shown) -> u64 {
+  let points = |patch: Patch| {
+    let side = u64::from(patch.points);
+    u64::from(patch.columns) * u64::from(patch.rows) * side * side
+  };
+  shown.sprites.iter().map(|drawn| points(drawn.patch)).sum()
+}
+
+/// Seven fighters of the server fight about the fighter of the player, with their shots, their
+/// effects and their drops, on a small window that measures few cells, then on a window of 2880
+/// by 1800 pixels. A frame of that scene measures the same cells at each quality, at 16 points in
+/// each cell at High, 9 at Medium and 4 at Low.
+#[test]
+fn each_quality_measures_the_same_cells_of_a_busy_frame_at_fewer_points() {
+  let (mut play, net) = joined([160, 100]);
+  let others = [Id(2), Id(3), Id(4), Id(5), Id(6), Id(7), Id(8)];
+  for (role, id) in [1, 2, 3].into_iter().cycle().zip(others) {
+    assert!(net.borrow_mut().world().add(id, role));
+  }
+  for step in 0..320_u32 {
+    for (k, (role, id)) in (0_u32..).zip([1, 2, 3].into_iter().cycle().zip(others)) {
+      let mut keys = [false; 5];
+      keys[Move::Special as usize] = (step + k * 7) % 50 == 0;
+      let aim = [START[0] + 200.0 * f64::from(k) - 600.0, START[1] - 100.0];
+      let button = (step + k * 3) % 16 < 5;
+      let slot = if role == 1 { 3 } else { 1 + u8::from(step % 40 >= 20) };
+      assert!(net.borrow_mut().world().intend(id, Intents { keys, aim, button, slot, role }));
+    }
+    if step % 30 == 0 {
+      let (spray, at) = (Spray::Splash, [START[0] + f64::from(step) - 60.0, START[1] - 60.0]);
+      net.borrow_mut().world().burst(Burst { spray, count: 3, at, rotation: 0.0, by: None });
+    }
+    play.point([1440.0 + f64::from(step % 200), 800.0]);
+    play.button(step % 12 < 4);
+    play_steps(&mut play, &net, 1);
+  }
+  let mut more = 0;
+  while play.session.scene().is_none_or(|scene| scene.shots.is_empty() || scene.effects.is_empty())
+  {
+    play_steps(&mut play, &net, 1);
+    more += 1;
+    assert!(more < 200, "the fight shows a shot and an effect");
+  }
+  play.resize([2880, 1800]);
+  let now = play.last.unwrap_or(0.0);
+  let shown =
+    [Quality::High, Quality::Medium, Quality::Low].map(|quality| play.frame(now, quality));
+  let cells = |shown: &Shown| {
+    shown.sprites.iter().map(|drawn| Patch { points: 0, ..drawn.patch }).collect::<Vec<_>>()
+  };
+  assert_eq!(cells(&shown[1]), cells(&shown[0]));
+  assert_eq!(cells(&shown[2]), cells(&shown[0]));
+  let scene = play.session.scene().expect("the scene");
+  let counts =
+    [scene.fighters.len(), scene.shots.len(), scene.effects.len(), scene.drops.live().len()];
+  assert_eq!((counts, shown[0].sprites.len()), ([8, 3, 1, 8], 95));
+  assert_eq!(shown.each_ref().map(measured), [16, 9, 4].map(|points| points * 51_013));
 }

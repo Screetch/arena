@@ -240,11 +240,12 @@ impl<T: Transport> Stage<T> {
     }
   }
 
-  /// Plays the frame at `now` seconds, and gives what the play shows. A play that ends shows the
-  /// sign-in screen with its reason, and a name that the server changed shows there as a fault.
-  /// The figures of the lit cards of the menu move at each step that the frame plays.
+  /// Plays the frame at `now` seconds, and gives what the play shows at the quality of the graphics
+  /// that the player chose. A play that ends shows the sign-in screen with its reason, and a name
+  /// that the server changed shows there as a fault. The figures of the lit cards of the menu move
+  /// at each step that the frame plays.
   pub fn frame(&mut self, now: f64) -> Shown {
-    let shown = self.play.frame(now);
+    let shown = self.play.frame(now, self.options.quality);
     if let Some(why) = self.play.ended() {
       self.signing = true;
       self.login.show(Fault::Server(sentence(&why)));

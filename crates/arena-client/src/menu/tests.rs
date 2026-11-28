@@ -7,8 +7,8 @@ use crate::creation::combo;
 use crate::font::{Family, Font};
 use crate::lobby::Cursor;
 use crate::picture::{Anchor, Line, Mark, curve, outline};
-use crate::sprites::figure;
 use crate::sprites::tests::{cases, field, number, thousandths};
+use crate::sprites::{Frame, figure};
 use crate::stage::Part;
 
 /// The advance of a text, as the drawing that the expected values come from measures it: 7 units
@@ -893,7 +893,8 @@ fn the_figure_of_the_chosen_card_moves_at_each_step_and_the_others_stay_still() 
     still[usize::from(role - 1)] = (steps, 1.0);
     assert_eq!(shown, still, "{head}");
     let one = figures[usize::from(role - 1)];
-    let drawn = figure(one.clip, one.matrix, [700.0, 500.0], one.time).expect("it shows");
+    let frame = Frame { screen: [700.0, 500.0], time: one.time, quality: Quality::High };
+    let drawn = figure(one.clip, one.matrix, frame).expect("it shows");
     let patch = drawn.patch;
     let got: Vec<Vec<f64>> = drawn
       .glyphs

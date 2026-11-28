@@ -1,6 +1,7 @@
 //! The measure of a clip on the cells of a patch of the screen: its shapes, painted over each
-//! other in the order of its frames, with the shadows and the blurs of their filters, at 4 by 4
-//! points in each cell. Each point keeps its colour in f32, as the cells keep it.
+//! other in the order of its frames, with the shadows and the blurs of their filters, at the
+//! points in each cell that its patch gives. Each point keeps its colour in f32, as the cells keep
+//! it.
 
 use std::f64::consts::PI;
 use std::ops::Range;
@@ -79,6 +80,8 @@ struct Walk {
   tint: f64,
   blur: f64,
   ratio: f64,
+  /// Says whether a part casts the shadow of its filter.
+  shadows: bool,
 }
 
 /// The steps of the paint of `clip`, through `matrix`. A clip that stands `own` is already placed
@@ -108,7 +111,7 @@ fn walk(clip: &Clip, own: bool, at: Walk, items: &mut Vec<Item>) {
   for part in clip.parts().iter().filter(|part| part.clip.visible) {
     let place = part.place;
     let tint = at.tint * place.alpha;
-    let shadow = place.shadow.as_ref().map(|shadow| {
+    let shadow = place.shadow.as_ref().filter(|_| at.shadows).map(|shadow| {
       let [red, green, blue, opacity] = shadow.colour;
       let colour = [red / 255.0, green / 255.0, blue / 255.0, (opacity * shadow.strength).min(1.0)];
       Item::Open { colour, blur: f64::midpoint(shadow.blur[0], shadow.blur[1]) }
@@ -117,7 +120,7 @@ fn walk(clip: &Clip, own: bool, at: Walk, items: &mut Vec<Item>) {
     items.extend(shadow);
     let blur = place.blur.map_or(at.blur, |[x, y]| tenths((x + y) / 4.0));
     let matrix = if part.clip.free { matrix } else { mul(matrix, place.matrix) };
-    let child = Walk { matrix, alpha: alpha * tint, tint, blur, ratio: place.ratio };
+    let child = Walk { matrix, alpha: alpha * tint, tint, blur, ratio: place.ratio, ..at };
     walk(&part.clip, false, child, items);
     if has_shadow {
       items.push(Item::Close);
@@ -131,11 +134,19 @@ fn tenths(value: f64) -> f64 {
 }
 
 /// The means of the cells of `patch` that `clip` covers through `matrix`, row by row: the
-/// premultiplied red, green and blue, and the cover. A clip that stands `own` is already placed by
-/// `matrix`, else its own fields place it.
-pub(crate) fn sample(clip: &Clip, matrix: Matrix, own: bool, patch: &Patch) -> Vec<[f32; 4]> {
+/// premultiplied red, green and blue, and the cover, with the shadows of the filters of its parts
+/// when `shadows`. A clip that stands `own` is already placed by `matrix`, else its own fields
+/// place it.
+pub(crate) fn sample(
+  clip: &Clip,
+  matrix: Matrix,
+  own: bool,
+  patch: &Patch,
+  shadows: bool,
+) -> Vec<[f32; 4]> {
   let mut items = Vec::new();
-  walk(clip, own, Walk { matrix, alpha: 1.0, tint: 1.0, blur: 0.0, ratio: 0.0 }, &mut items);
+  let at = Walk { matrix, alpha: 1.0, tint: 1.0, blur: 0.0, ratio: 0.0, shadows };
+  walk(clip, own, at, &mut items);
   let mut paint = Paint::new(patch);
   let mut layers: Vec<(Vec<f32>, [f64; 4], f64)> = Vec::new();
   for item in &items {
@@ -157,8 +168,10 @@ pub(crate) fn sample(clip: &Clip, matrix: Matrix, own: bool, patch: &Patch) -> V
   paint.cells()
 }
 
-/// The points of a patch: 4 by 4 in each cell, each with its premultiplied colour and its cover.
+/// The points of a patch, `points` by `points` in each cell, each with its premultiplied colour
+/// and its cover.
 struct Paint {
+  points: usize,
   x0: f64,
   y0: f64,
   columns: usize,
@@ -174,14 +187,16 @@ type Bounds = Option<([f64; 4], Matrix)>;
 
 impl Paint {
   fn new(patch: &Patch) -> Self {
-    let (columns, rows) = (usize::from(patch.columns) * 4, usize::from(patch.rows) * 4);
+    let points = usize::from(patch.points);
+    let (columns, rows) = (usize::from(patch.columns) * points, usize::from(patch.rows) * points);
     Self {
+      points,
       x0: patch.x0,
       y0: patch.y0,
       columns,
       rows,
-      sx: f64::from(patch.width) / 4.0,
-      sy: f64::from(patch.height) / 4.0,
+      sx: f64::from(patch.width) / whole(points),
+      sy: f64::from(patch.height) / whole(points),
       buffer: vec![0.0; columns * rows * 4],
       cover: vec![0.0; columns * rows],
     }
@@ -588,22 +603,23 @@ impl Paint {
     }
   }
 
-  /// The mean of the 16 points of each cell, row by row.
+  /// The mean of the points of each cell, row by row.
   fn cells(&self) -> Vec<[f32; 4]> {
-    let (columns, rows) = (self.columns / 4, self.rows / 4);
+    let side = self.points;
+    let (columns, rows) = (self.columns / side, self.rows / side);
     let mut cells = vec![[0.0_f32; 4]; columns * rows];
     for (at, cell) in cells.iter_mut().enumerate() {
       let (column, row) = (at % columns, at / columns);
-      for j in 0..4 {
-        for i in 0..4 {
-          let point = ((row * 4 + j) * self.columns + column * 4 + i) * 4;
+      for j in 0..side {
+        for i in 0..side {
+          let point = ((row * side + j) * self.columns + column * side + i) * 4;
           for (c, value) in cell.iter_mut().enumerate() {
             *value = single(f64::from(*value) + f64::from(self.buffer[point + c]));
           }
         }
       }
       for value in cell.iter_mut() {
-        *value /= 16.0;
+        *value /= single(whole(side * side));
       }
     }
     cells

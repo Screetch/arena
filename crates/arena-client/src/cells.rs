@@ -187,7 +187,8 @@ fn hash(x: f64, y: f64) -> f64 {
 }
 
 /// A patch of the cells of the screen: `columns` by `rows` cells of `width` by `height` pixels,
-/// from the pixel (`x0`, `y0`), a corner of the grid of the cells of that size on the screen.
+/// from the pixel (`x0`, `y0`), a corner of the grid of the cells of that size on the screen, each
+/// measured at `points` by `points` points.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Patch {
   /// The x of the left edge, in pixels.
@@ -202,15 +203,23 @@ pub struct Patch {
   pub width: u32,
   /// The height of a cell, in pixels.
   pub height: u32,
+  /// The points on each side of a cell at which a clip is measured.
+  pub points: u16,
 }
 
 impl Look {
   /// The patch of the cells of a screen of `screen` pixels that covers `bounds`, `[left, top,
   /// right, bottom]` in the units that `matrix` takes to pixels, and 4 cells more on each side
   /// when the look casts a halo. A cell is `cell` units high and as wide, in whole pixels, at most
-  /// 64, and at least 4 high and 3 wide. A patch out of the screen, or of more than 40000 cells,
-  /// is none.
-  pub fn patch(&self, matrix: Matrix, bounds: [f64; 4], screen: [f64; 2]) -> Option<Patch> {
+  /// 64, and at least 4 high and 3 wide, measured at `points` by `points` points. A patch out of
+  /// the screen, or of more than 40000 cells, is none.
+  pub fn patch(
+    &self,
+    matrix: Matrix,
+    bounds: [f64; 4],
+    screen: [f64; 2],
+    points: u16,
+  ) -> Option<Patch> {
     let area = (matrix[0] * matrix[3] - matrix[1] * matrix[2]).abs().sqrt();
     let scale = if area > 0.0 { area } else { 1.0 };
     let side = (self.cell * scale + 0.5).floor().min(64.0);
@@ -240,6 +249,7 @@ impl Look {
       rows: count(rows),
       width: pixels(width),
       height: pixels(height),
+      points,
     })
   }
 }
@@ -429,18 +439,27 @@ mod tests {
 
   #[test]
   fn a_patch_covers_its_box_on_the_grid_of_the_screen_or_is_none_out_of_it_or_too_large() {
-    let point =
-      Look::PLAIN.patch([0.0, 0.0, 0.0, 0.0, 100.0, 100.0], [-8.0, -8.0, 8.0, 8.0], [800.0, 600.0]);
-    let at = Patch { x0: 96.0, y0: 96.0, columns: 1, rows: 1, width: 8, height: 8 };
+    let point = Look::PLAIN.patch(
+      [0.0, 0.0, 0.0, 0.0, 100.0, 100.0],
+      [-8.0, -8.0, 8.0, 8.0],
+      [800.0, 600.0],
+      4,
+    );
+    let at = Patch { x0: 96.0, y0: 96.0, columns: 1, rows: 1, width: 8, height: 8, points: 4 };
     assert_eq!(point, Some(at));
     let away = Look::PLAIN.patch(
       [1.0, 0.0, 0.0, 1.0, -100.0, -100.0],
       [0.0, 0.0, 10.0, 10.0],
       [800.0, 600.0],
+      4,
     );
     assert_eq!(away, None);
-    let large =
-      Look::PLAIN.patch([1.0, 0.0, 0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 2000.0, 2000.0], [800.0, 600.0]);
+    let large = Look::PLAIN.patch(
+      [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+      [0.0, 0.0, 2000.0, 2000.0],
+      [800.0, 600.0],
+      4,
+    );
     assert_eq!(large, None);
   }
 

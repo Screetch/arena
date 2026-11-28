@@ -6,7 +6,7 @@ use arena_sim::clip::{At, Book, Clip};
 
 use crate::cells::Look;
 use crate::sample::{Matrix, mul};
-use crate::sprites::{Drawn, drawn};
+use crate::sprites::{Drawn, Frame, drawn};
 
 /// The clip of the bar of life in the book of the interface.
 const HEALTH: u16 = 118;
@@ -36,21 +36,21 @@ const WHEEL_TIME: u32 = 20;
 const WHEEL_EASE: f64 = 0.35;
 
 /// The bar of the life of a fighter, `life` of `most`, over its feet at `feet` on the map, whose
-/// units `matrix` takes to the pixels of a screen of `screen` pixels: the child bar of its clip
-/// stretches to the part of the life that the fighter holds.
+/// units `matrix` takes to the pixels of `frame`: the child bar of its clip stretches to the part
+/// of the life that the fighter holds.
 #[expect(clippy::expect_used, reason = "the clip of the bar of life holds its bar")]
 pub(crate) fn health(
   life: u32,
   most: u32,
   feet: [f64; 2],
   matrix: Matrix,
-  screen: [f64; 2],
+  frame: Frame,
 ) -> Option<Drawn> {
   let mut clip = Clip::new(Book::Hud, HEALTH);
   clip.named_mut("bar").expect("the bar of life holds its bar").scale_x =
     f64::from(life) / f64::from(most);
   let at = [1.0, 0.0, 0.0, 1.0, feet[0] + HEALTH_AT[0], feet[1] + HEALTH_AT[1]];
-  drawn(&clip, mul(matrix, at), false, HEALTH_BOX, HEALTH_LOOK, screen, 0.0)
+  drawn(&clip, mul(matrix, at), false, HEALTH_BOX, HEALTH_LOOK, frame)
 }
 
 /// The pixels of a window of `window` pixels for each unit of the interface: 0.6 of the scale that
@@ -131,11 +131,11 @@ impl Pointer {
     self.clip.stop_at(At::Frame(1));
   }
 
-  /// The characters of the pointer at the pixel `at` of a screen of `screen` pixels, at `scale`
-  /// pixels for each unit of the interface.
-  pub(crate) fn drawn(&self, at: [f64; 2], scale: f64, screen: [f64; 2]) -> Option<Drawn> {
+  /// The characters of the pointer at the pixel `at` of `frame`, at `scale` pixels for each unit
+  /// of the interface.
+  pub(crate) fn drawn(&self, at: [f64; 2], scale: f64, frame: Frame) -> Option<Drawn> {
     let matrix = [scale, 0.0, 0.0, scale, at[0], at[1]];
-    drawn(&self.clip, matrix, true, POINTER_BOX, POINTER_LOOK, screen, 0.0)
+    drawn(&self.clip, matrix, true, POINTER_BOX, POINTER_LOOK, frame)
   }
 }
 
@@ -156,12 +156,14 @@ fn gauge_frame(energy: f64) -> u16 {
 
 #[cfg(test)]
 mod tests {
+  use crate::menu::Quality;
+  use crate::sprites::Frame;
   use arena_sim::clip::Clip;
 
   use super::{Pointer, health, scale};
   use crate::sprites::tests::{cases, check, field, number};
 
-  const SCREEN: [f64; 2] = [2000.0, 2000.0];
+  const FRAME: Frame = Frame { screen: [2000.0, 2000.0], time: 0.0, quality: Quality::High };
 
   fn matrix(k: f64) -> [f64; 6] {
     [k, 0.0, 0.0, k, 1000.0, 1000.0]
@@ -184,7 +186,7 @@ mod tests {
     for (case, lines) in cases(include_str!("hud/health.txt"), "health ") {
       let words: Vec<&str> = case.split(' ').collect();
       let (life, most, k) = (field(&words, 1), field(&words, 2), number(words[3]));
-      let drawn = health(life, most, [0.75, 101.6], matrix(k), SCREEN);
+      let drawn = health(life, most, [0.75, 101.6], matrix(k), FRAME);
       check(case, drawn.as_ref(), &lines);
     }
   }
@@ -211,7 +213,7 @@ mod tests {
       assert_eq!(state, want, "{case}");
       let icons: Vec<u16> = words[10..].iter().map(|word| word.parse().expect("a frame")).collect();
       assert_eq!(buttons(&pointer).concat(), icons, "{case}");
-      check(case, pointer.drawn([1000.0, 1000.0], number(words[5]), SCREEN).as_ref(), &lines);
+      check(case, pointer.drawn([1000.0, 1000.0], number(words[5]), FRAME).as_ref(), &lines);
     }
   }
 

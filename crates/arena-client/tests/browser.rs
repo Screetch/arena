@@ -18,12 +18,12 @@ use arena_client::cells::{BACK, Glyph, RAMP};
 use arena_client::creation::Creation;
 use arena_client::font::{CanvasFont, Family, Font, Glyphs, PAD, Writing};
 use arena_client::lobby::{Hall, Lobby};
-use arena_client::menu::{Menu, Options, Roster};
+use arena_client::menu::{Menu, Options, Quality, Roster};
 use arena_client::online::{Heard, Socket, Transport};
 use arena_client::paint::{Painter, Plan};
 use arena_client::play::Shown;
 use arena_client::screen::Screen;
-use arena_client::sprites::figure;
+use arena_client::sprites::{Frame, figure};
 use arena_client::view::View;
 use arena_protocol::{Answer, Client, Hello, Member, Server, VERSION, Welcome};
 use arena_sim::clip::Clip;
@@ -124,8 +124,8 @@ async fn the_webgl2_of_the_page_draws_the_figure_over_the_map_and_one_frame_the_
   let mut view = View::new(&FIRST, [320, 200]);
   let [width, height] = view.shown();
   view.follow([-width / 2.0, -height / 2.0]);
-  let sprites: Vec<_> =
-    figure(&Clip::figure(), view.matrix(), [320.0, 200.0], 0.0).into_iter().collect();
+  let frame = Frame { screen: [320.0, 200.0], time: 0.0, quality: Quality::High };
+  let sprites: Vec<_> = figure(&Clip::figure(), view.matrix(), frame).into_iter().collect();
   assert_eq!(sprites.len(), 1);
   let (map, shown) = (Shown::default(), Shown { sprites, ..Shown::default() });
   let map = painted(&device, &queue, [320, 200], |target| screen.draw(&view, &map, target)).await;

@@ -156,14 +156,40 @@ pub struct Options {
 }
 
 /// The quality of the graphics, from the one that costs least.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Quality {
   /// The quality that costs least.
   Low,
   /// The quality between the two others.
   Medium,
   /// The best quality.
+  #[default]
   High,
+}
+
+impl Quality {
+  /// What a frame draws at this quality. High draws each part, and measures each cell of a clip at
+  /// 4 by 4 points. Medium measures each cell at 3 by 3 points and drops the shadows of the filters
+  /// of the clips. Low measures each cell at 2 by 2 points, and drops these shadows and the glow of
+  /// the word of the counter of the hits.
+  pub(crate) const fn detail(self) -> Detail {
+    match self {
+      Self::High => Detail { points: 4, shadows: true, glow: true },
+      Self::Medium => Detail { points: 3, shadows: false, glow: true },
+      Self::Low => Detail { points: 2, shadows: false, glow: false },
+    }
+  }
+}
+
+/// The parts of a frame that a quality draws, and how finely it measures a clip.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Detail {
+  /// The points on each side of a cell at which a clip is measured.
+  pub(crate) points: u16,
+  /// Says whether a clip casts the shadows of its filters.
+  pub(crate) shadows: bool,
+  /// Says whether the word of the counter of the hits glows.
+  pub(crate) glow: bool,
 }
 
 impl Default for Options {
