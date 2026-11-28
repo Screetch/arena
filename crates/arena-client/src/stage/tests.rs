@@ -3,8 +3,8 @@ use std::rc::Rc;
 use std::cell::RefCell;
 
 use arena_protocol::{
-  Answer, Client, Declined, Hello, Lobby, Refusal, Room, RoomId, Said, Server, Settings, VERSION,
-  Welcome,
+  Answer, Client, Declined, Hello, Lobby, Member, Refusal, Room, RoomId, Said, Server, Settings,
+  VERSION, Welcome,
 };
 use arena_sim::moves::{Id, Intents, Key as Move};
 use winit::keyboard::{Key, KeyCode, NamedKey, PhysicalKey};
@@ -211,9 +211,7 @@ fn the_pointer_sends_the_box_with_its_button_and_moves_the_play_once_the_player_
   let Some(Client::Intents(steps)) = last else { panic!("{last:?}") };
   let intents = steps.intents[2];
   assert_eq!((intents.button, intents.slot, intents.keys[3]), (true, 2, true));
-  give(&mut stage, &named(KeyCode::Escape, NamedKey::Escape), true);
-  give(&mut stage, &named(KeyCode::Escape, NamedKey::Escape), false);
-  assert_eq!(script.borrow().sent.last(), Some(&Client::Leave));
+  left_by_the_menu(&mut stage, &script, [639.35, 39.1]);
   let lobby = Heard::Message(Server::Lobby(Lobby::default()).encode());
   script.borrow_mut().heard.push_back(vec![lobby]);
   stage.frame(0.075);
@@ -228,6 +226,22 @@ fn the_pointer_sends_the_box_with_its_button_and_moves_the_play_once_the_player_
   let last = script.borrow().sent.last().cloned();
   let Some(Client::Intents(steps)) = last else { panic!("{last:?}") };
   assert_eq!((steps.intents[2].button, steps.intents[2].keys[3]), (false, false));
+}
+
+/// Escape in the room opens the menu and sends at once the intents with each key and the button
+/// let go, and Exit on the menu, at the pixel `exit` of the window, sends the leave.
+fn left_by_the_menu<T: Transport>(stage: &mut Stage<T>, script: &Shared<Script>, exit: [f64; 2]) {
+  give(stage, &named(KeyCode::Escape, NamedKey::Escape), true);
+  give(stage, &named(KeyCode::Escape, NamedKey::Escape), false);
+  assert!(matches!(stage.showing(), Showing::Menu(..)));
+  let last = script.borrow().sent.last().cloned();
+  let Some(Client::Intents(steps)) = last else { panic!("{last:?}") };
+  assert_eq!((steps.intents[2].button, steps.intents[2].keys), (false, [false; 5]));
+  stage.point(exit);
+  assert_eq!(stage.cursor(), Some(Cursor::Hand));
+  stage.button(true);
+  stage.button(false);
+  assert_eq!(script.borrow().sent.last(), Some(&Client::Leave));
 }
 
 /// The intents of the last step that the client sent, with its sequence.
@@ -285,7 +299,9 @@ fn press<T: Transport>(stage: &mut Stage<T>, key: &Pressed) {
 fn holds(mark: &Mark, words: &str) -> bool {
   match mark {
     Mark::Text(line) => line.text == words,
-    Mark::Clipped { marks, .. } => marks.iter().any(|mark| holds(mark, words)),
+    Mark::Clipped { marks, .. } | Mark::Faded { marks, .. } => {
+      marks.iter().any(|mark| holds(mark, words))
+    }
     _ => false,
   }
 }
@@ -389,8 +405,87 @@ fn the_screen_that_creates_a_room_sends_only_its_create_and_the_room_starts_the_
   assert!(matches!(stage.showing(), Showing::Play));
   assert_eq!(stage.title(), "arena: connected");
   press(&mut stage, &named(KeyCode::Escape, NamedKey::Escape));
+  assert!(matches!(stage.showing(), Showing::Menu(..)));
+  click(&mut stage, [601.95, 28.0]);
   let back = Heard::Message(Server::Lobby(Lobby::default()).encode());
   script.borrow_mut().heard.push_back(vec![back]);
   stage.frame(0.125);
   assert!(matches!(stage.showing(), Showing::Lobby(..)));
+}
+
+/// Says whether the menu shows a text of `words`.
+fn menu_shows<T: Transport>(stage: &Stage<T>, words: &str) -> bool {
+  let width = |text: &str, _: Family, _: f64| f64::from(u16::try_from(text.len()).unwrap_or(0));
+  let Showing::Menu(menu, roster, options) = stage.showing() else { return false };
+  let mut marks = menu.parts(roster, options, 1.0, width).into_iter().flat_map(|part| part.marks);
+  marks.any(|mark| holds(&mark, words))
+}
+
+/// Escape in a room opens the menu and sends at once the intents with each key and the button let
+/// go. While it shows, a key of the game moves nothing and the wheel takes no weapon, a guest who
+/// clicks the part of the room sees the note, and the part turns live once the server makes him
+/// the creator. Escape and CONTINUE close the menu, the button of the sound sets the options of
+/// the session, and Exit sends the leave.
+#[test]
+fn escape_opens_the_menu_which_keeps_the_keys_from_the_play_until_escape_continue_or_exit() {
+  let script = Script::new();
+  let mut stage = Stage::new([700, 500], Rc::clone(&script), None);
+  for key in [letter(KeyCode::KeyH, "H"), letter(KeyCode::KeyI, "i"), enter()] {
+    press(&mut stage, &key);
+  }
+  let member = |id: u32, name: &str| Member { id: Id(id), name: name.to_owned() };
+  let roster = |members| Heard::Message(Server::Roster(members).encode());
+  let guest = roster(vec![member(2, "Bob"), member(1, "Hi")]);
+  script.borrow_mut().heard.push_back(vec![Heard::Opened, joined("Hi")]);
+  stage.frame(0.0);
+  click(&mut stage, [428.95, 28.0]);
+  script.borrow_mut().heard.push_back(vec![entered(), guest]);
+  stage.frame(0.0);
+  assert!(matches!(stage.showing(), Showing::Play));
+  let escape = named(KeyCode::Escape, NamedKey::Escape);
+  let right = named(KeyCode::ArrowRight, NamedKey::ArrowRight);
+  give(&mut stage, &right, true);
+  stage.point(on_stage([350.0, 400.0]));
+  stage.button(true);
+  stage.frame(0.025);
+  let held = intents(&script.borrow()).map(|(_, intents)| (intents.keys[3], intents.button));
+  assert_eq!(held, Some((true, true)));
+  give(&mut stage, &escape, true);
+  let (sequence, away) = intents(&script.borrow()).expect("the menu sends the intents at once");
+  assert_eq!((away.keys, away.button), ([false; 5], false));
+  give(&mut stage, &escape, false);
+  give(&mut stage, &right, false);
+  stage.button(false);
+  assert!(menu_shows(&stage, "Room settings: for its creator alone"));
+  assert_eq!(stage.cursor(), Some(Cursor::Default));
+  give(&mut stage, &letter(KeyCode::KeyD, "d"), true);
+  give(&mut stage, &named(KeyCode::Space, NamedKey::Space), true);
+  stage.wheel(true);
+  stage.frame(0.1);
+  let (later, still) = intents(&script.borrow()).expect("the play goes on under the menu");
+  assert!(later > sequence);
+  assert_eq!((still.keys, still.button, still.slot), ([false; 5], false, away.slot));
+  give(&mut stage, &letter(KeyCode::KeyD, "d"), false);
+  give(&mut stage, &named(KeyCode::Space, NamedKey::Space), false);
+  stage.point(on_stage([600.0, 205.0]));
+  assert_eq!(stage.cursor(), Some(Cursor::Hand));
+  click(&mut stage, [600.0, 205.0]);
+  assert!(menu_shows(&stage, "You're not the host"));
+  script.borrow_mut().heard.push_back(vec![roster(vec![member(1, "Hi")])]);
+  stage.frame(0.125);
+  assert!(menu_shows(&stage, "Room settings:") && menu_shows(&stage, "Hi  (you)"));
+  click(&mut stage, [35.0, 255.0]);
+  assert_eq!(stage.options().volume, 0);
+  press(&mut stage, &escape);
+  assert!(matches!(stage.showing(), Showing::Play));
+  assert_eq!(stage.cursor(), None);
+  press(&mut stage, &escape);
+  click(&mut stage, [400.0, 25.0]);
+  assert!(matches!(stage.showing(), Showing::Play));
+  press(&mut stage, &escape);
+  let sent = script.borrow().sent.len();
+  click(&mut stage, [600.0, 25.0]);
+  assert_eq!(script.borrow().sent[sent..], [Client::Leave]);
+  assert!(matches!(stage.showing(), Showing::Play));
+  assert_eq!(stage.options().volume, 0);
 }

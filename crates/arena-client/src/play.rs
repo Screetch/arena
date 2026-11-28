@@ -13,6 +13,7 @@ use crate::feed::Feed;
 use crate::hit;
 use crate::hud::{self, Pointer, health};
 use crate::lobby::{Asked, Hall};
+use crate::menu::Roster;
 use crate::online::{Scene, Session, Transport};
 use crate::sample::mul;
 use crate::sprites::{Drawn, effect, figure, pack};
@@ -162,6 +163,17 @@ impl<T: Transport> Play<T> {
     self.session.playing()
   }
 
+  /// Asks to take the player in a room back to the lobby.
+  pub fn back(&mut self) {
+    self.session.back();
+  }
+
+  /// The players of the room of the player, its creator first, with the player, while he is in a
+  /// room.
+  pub fn roster(&self) -> Option<Roster<'_>> {
+    self.session.roster().map(|(me, players)| Roster { me, players })
+  }
+
   /// Ends the connection to the server.
   pub fn leave(&mut self) {
     self.session.leave();
@@ -213,8 +225,7 @@ impl<T: Transport> Play<T> {
   /// keyboard has them: the places of W, A, S and D move, as the arrows do, 0 of the numpad plays
   /// the special of the role, as Space and Shift do, and 1, 2 and 3 of the row or of the numpad
   /// take a weapon. C takes the next role, and + and - zoom, by their character. The fighter heeds
-  /// each at its next step. Escape asks to go back to the lobby. Says whether the key is one of
-  /// these.
+  /// each at its next step. Says whether the key is one of these.
   pub fn key(&mut self, place: PhysicalKey, key: &Key, pressed: bool) -> bool {
     let moved = match place {
       PhysicalKey::Code(KeyCode::KeyW) => Move::Up,
@@ -240,12 +251,6 @@ impl<T: Transport> Play<T> {
 
   fn meant(&mut self, key: &Key, pressed: bool) -> bool {
     let moved = match key {
-      Key::Named(NamedKey::Escape) => {
-        if pressed {
-          self.session.back();
-        }
-        return true;
-      }
       Key::Named(NamedKey::ArrowUp) => Move::Up,
       Key::Named(NamedKey::ArrowDown) => Move::Down,
       Key::Named(NamedKey::ArrowLeft) => Move::Left,

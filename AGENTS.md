@@ -54,33 +54,41 @@ the server nothing: there the player gives the name of his room, of at most 50 c
 limit of kills and its packs, sees the row of his room before the first room of the server, and START, or Enter, asks
 the server for the room, while Cancel, or Escape, shows the lobby again. A refusal of the server shows on that screen
 until he changes a setting. The client plays a fighter in the room where the server puts the player, under the name with
-which he signs in, with the keys and the mouse, until Escape takes him back to the lobby, or until the creator of the
-room kicks him there, and the chat of the lobby then shows him alone, in grey, the line `You were kicked from <name of
-the room>`. The client sends no kick and no change yet. The keys of a move count by their place on the keyboard: the
-places of W, A, S and D of a QWERTY keyboard, which are Z, Q, S and D on an AZERTY keyboard, move the fighter, as the
-arrows do. Space, Shift and 0 of the numpad play the special. 1, 2 and 3 of the row and of the numpad take a weapon, by
-their place too, and the wheel takes the next or the last weapon. C takes the next role, and + and - zoom, by their
-character. The web client takes the same keys. It draws the world of the server as characters, with the name of each
-fighter over its figure, the bar of the life of the player over his own fighter, a red veil over the whole view that
-fades in a quarter of a second each time a shot wounds his own fighter, the word "HIT!" over his own fighter, a short
-white streak and the word with a yellow glow, which shrinks and fades in less than a second, each time a shot of his own
-fighter strikes another fighter, a parried shot too, each fighter that is down at half opacity, while his own fighter is
-down a screen with the name of his killer over the full veil, with the view on that killer, a log of the fights at the
-top right of the view, and a pointer of the game in place of the pointer of the system. The log shows the last 4 lines
-that the server sent, one for each kill, each fall out of the world, each flight out of its top, each take of a pack of
-death, each end of a round and each change of the map or of the mode, with the names that the fighters had then, the
-names in bold, in yellow when the fighter of the player killed, won the round or changed the map or the mode, in red
-when it died, and in grey else. When the fighter of the player kills another, `You killed` and the name of that fighter
-show at the top of the view, in its middle, for 3 seconds, then fade in 4 seconds. When its window or its tab loses the
-focus or stops to show, the client lets go each key and the button of its player and sends these intents at once, plays
-on each second with no drawing while it shows no frame, and shows the last state of the server at once when it shows
-again. The client predicts the fighter of its player: it shows at once the moves of that fighter and what it starts, its
-shots, its effects, the effects of its specials, the packs that it takes and its "HIT!" when one of its shots strikes
-another fighter, and it ends each of these starts that the server did not make, and each of these starts that an end of
-a round ends. It shows the rest about 100 ms in the past, as the server decided it: each other fighter, with a warp at
-the step of the warp and the return of each fighter at the step of the end of a round, by a win or by a change, what
-each other fighter starts, the hits of each shot, the lines of the log, the life of the player, his veil and his death.
-Claude Code reads this file through `CLAUDE.md`, which holds only `@AGENTS.md`.
+which he signs in, with the keys and the mouse, until he leaves, or until the creator of the room kicks him there, and
+the chat of the lobby then shows him alone, in grey, the line `You were kicked from <name of the room>`. In a room,
+Escape opens the menu over the view of the world, which goes on under it. The client then lets go each key and the
+button of its player and sends these intents at once. While the menu shows, it takes each key and the wheel, and shows
+the pointer of the system, a hand over each part that a click uses. CONTINUE or Escape closes the menu, and "Exit to the
+lobby" takes the player back to the lobby. The menu sets the volume of the sound, with its button and its slider, and
+the quality of the graphics, High, Medium or Low, which the client keeps for the whole session: no sound plays yet. It
+shows the players of the room, its creator first, with "(you)" after the name of the player, and the map and the mode of
+the room. Its creator chooses a row, and the buttons Kick, Change map and Change mode show their looks but do nothing
+yet. For another player, that part shows faded, and a click on it shows the note "You're not the host". The menu also
+shows the help of the keys. The client sends no kick and no change yet. The keys of a move count by their place on the
+keyboard: the places of W, A, S and D of a QWERTY keyboard, which are Z, Q, S and D on an AZERTY keyboard, move the
+fighter, as the arrows do. Space, Shift and 0 of the numpad play the special. 1, 2 and 3 of the row and of the numpad
+take a weapon, by their place too, and the wheel takes the next or the last weapon. C takes the next role, and + and -
+zoom, by their character. The web client takes the same keys. It draws the world of the server as characters, with the
+name of each fighter over its figure, the bar of the life of the player over his own fighter, a red veil over the whole
+view that fades in a quarter of a second each time a shot wounds his own fighter, the word "HIT!" over his own fighter,
+a short white streak and the word with a yellow glow, which shrinks and fades in less than a second, each time a shot of
+his own fighter strikes another fighter, a parried shot too, each fighter that is down at half opacity, while his own
+fighter is down a screen with the name of his killer over the full veil, with the view on that killer, a log of the
+fights at the top right of the view, and a pointer of the game in place of the pointer of the system. The log shows the
+last 4 lines that the server sent, one for each kill, each fall out of the world, each flight out of its top, each take
+of a pack of death, each end of a round and each change of the map or of the mode, with the names that the fighters had
+then, the names in bold, in yellow when the fighter of the player killed, won the round or changed the map or the mode,
+in red when it died, and in grey else. When the fighter of the player kills another, `You killed` and the name of that
+fighter show at the top of the view, in its middle, for 3 seconds, then fade in 4 seconds. When its window or its tab
+loses the focus or stops to show, the client lets go each key and the button of its player and sends these intents at
+once, plays on each second with no drawing while it shows no frame, and shows the last state of the server at once when
+it shows again. The client predicts the fighter of its player: it shows at once the moves of that fighter and what it
+starts, its shots, its effects, the effects of its specials, the packs that it takes and its "HIT!" when one of its
+shots strikes another fighter, and it ends each of these starts that the server did not make, and each of these starts
+that an end of a round ends. It shows the rest about 100 ms in the past, as the server decided it: each other fighter,
+with a warp at the step of the warp and the return of each fighter at the step of the end of a round, by a win or by a
+change, what each other fighter starts, the hits of each shot, the lines of the log, the life of the player, his veil
+and his death. Claude Code reads this file through `CLAUDE.md`, which holds only `@AGENTS.md`.
 
 The shape of the game is fixed, and each crate serves it:
 
@@ -316,16 +324,17 @@ fix what your change broke, and report what was broken before.
   `--server <url>` gives, under that name, or under that name with `_1`, `_2` and so on when a player of the server
   holds it, which the screen shows first, and shows the lobby. There, one player creates a room with "Create a new
   room", then START, and the others enter it with a click on its row, or with Quick Join, which enters a room with a
-  free place, else a new one. Escape in a room takes a player back to the lobby. `--name <name>` signs in at once under
-  that name and quick joins a room, as the gate `the window` does. A client on another machine needs a server that
-  listens on its network, as `--listen 0.0.0.0:7800`. The title of each window says whether the client signs in,
-  connects, stands in the lobby, creates a room or plays. A client that the server refuses, that finds no server, or
-  that loses it, shows the sign-in screen again with the reason, and the player sends his name again. A player in a
-  browser runs `sh script/web.sh serve` beside the server and opens `http://127.0.0.1:8000` in a tab for each player,
-  beside the native clients or in their place: the page plays on the server at `ws://<the host of the page>:7800`, or at
-  the URL that its parameter `server` gives, as `http://127.0.0.1:8000/?server=ws://10.0.0.2:7800`, and shows the same
-  sign-in screen and lobby. Its parameter `name` signs in at once and quick joins a room, as `?name=Hello`. The text at
-  the top of the page says whether it signs in, connects, stands in the lobby, creates a room or plays.
+  free place, else a new one. Escape in a room opens the menu, whose "Exit to the lobby" takes a player back to the
+  lobby. `--name <name>` signs in at once under that name and quick joins a room, as the gate `the window` does. A
+  client on another machine needs a server that listens on its network, as `--listen 0.0.0.0:7800`. The title of each
+  window says whether the client signs in, connects, stands in the lobby, creates a room or plays. A client that the
+  server refuses, that finds no server, or that loses it, shows the sign-in screen again with the reason, and the player
+  sends his name again. A player in a browser runs `sh script/web.sh serve` beside the server and opens
+  `http://127.0.0.1:8000` in a tab for each player, beside the native clients or in their place: the page plays on the
+  server at `ws://<the host of the page>:7800`, or at the URL that its parameter `server` gives, as
+  `http://127.0.0.1:8000/?server=ws://10.0.0.2:7800`, and shows the same sign-in screen and lobby. Its parameter `name`
+  signs in at once and quick joins a room, as `?name=Hello`. The text at the top of the page says whether it signs in,
+  connects, stands in the lobby, creates a room or plays.
 - `sh script/web.sh [serve | test]`: build the web client into `target/web`, with its page from
   `crates/arena-client/web/`, in a slot of `script/build-slot.sh`. With `serve`, the script then serves it on
   `http://127.0.0.1:8000`, or on the port that `PORT` gives, and opens no browser: the line above says how a person

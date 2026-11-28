@@ -88,7 +88,7 @@ fn ground() -> Part {
     head("Mode:", [372.0, 119.0], 13.5),
     head("Map:", [372.0, 155.0], 13.5),
     head("Commands:", [372.0, 191.0], 13.5),
-    text("Escape: back to the lobby", [475.0, 191.0], 13.0, WHITE, Anchor::Baseline),
+    text("Escape menu", [475.0, 191.0], 13.0, WHITE, Anchor::Baseline),
     text("One mode and one map for now.", [28.25, 262.0], 12.0, NOTE, Anchor::Baseline),
     head("Your room in the list:", [28.25, 320.0], 13.5),
     head("Room name:", [28.25, 345.0], 13.5),

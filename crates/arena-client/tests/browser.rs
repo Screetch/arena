@@ -1,9 +1,9 @@
 //! What differs in a browser, run in a headless browser by `sh script/web.sh test`: the glyphs
-//! that the 2D text of a canvas draws, the drawing of the client, of its lobby and of its screen
-//! that creates a room on the WebGL2 of the page, with the texts of the browser on their
-//! baselines, and the WebSocket of the page, which joins the server of arena that listens at the
-//! port of the protocol on the host of the page, and answers its pings. The other tests of the
-//! client build only for a system, so these stand apart from their modules.
+//! that the 2D text of a canvas draws, the drawing of the client, of its lobby, of its screen
+//! that creates a room and of its menu on the WebGL2 of the page, with the texts of the browser
+//! on their baselines, and the WebSocket of the page, which joins the server of arena that
+//! listens at the port of the protocol on the host of the page, and answers its pings. The other
+//! tests of the client build only for a system, so these stand apart from their modules.
 #![cfg(target_arch = "wasm32")]
 #![expect(
   clippy::expect_used,
@@ -18,16 +18,17 @@ use arena_client::cells::{BACK, Glyph, RAMP};
 use arena_client::creation::Creation;
 use arena_client::font::{CanvasFont, Family, Font, Glyphs, PAD, Writing};
 use arena_client::lobby::{Hall, Lobby};
+use arena_client::menu::{Menu, Options, Roster};
 use arena_client::online::{Heard, Socket, Transport};
 use arena_client::paint::{Painter, Plan};
 use arena_client::play::Shown;
 use arena_client::screen::Screen;
 use arena_client::sprites::figure;
 use arena_client::view::View;
-use arena_protocol::{Answer, Client, Hello, Server, VERSION, Welcome};
+use arena_protocol::{Answer, Client, Hello, Member, Server, VERSION, Welcome};
 use arena_sim::clip::Clip;
-use arena_sim::map::FIRST;
-use arena_sim::moves::World;
+use arena_sim::map::{FIRST, Map};
+use arena_sim::moves::{Id, World};
 use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::JsFuture;
 use wasm_bindgen_test::{wasm_bindgen_test, wasm_bindgen_test_configure};
@@ -174,6 +175,33 @@ async fn the_webgl2_of_the_page_draws_the_screen_that_creates_a_room_with_its_te
   assert!(ink(30..44) > 50 && ink(46..52) == 0, "{} {}", ink(30..44), ink(46..52));
   let glow = at(348, 39);
   assert!(glow[1] > glow[0] + 20, "{glow:?}");
+}
+
+/// The menu draws over the world: its veil darkens the back of the world, and its texts show with
+/// the glyphs of the browser, each on its baseline, over its bar.
+#[wasm_bindgen_test]
+async fn the_webgl2_of_the_page_draws_the_menu_over_the_world_with_its_texts_on_their_baselines() {
+  let (device, queue) = webgl().await;
+  let font = CanvasFont::new().expect("the page gives a canvas with a 2D context");
+  let map = Map { blocks: &[], ramps: &[], ..FIRST };
+  let mut screen = Screen::new(Painter::new(device.clone(), queue.clone(), FORMAT, font), map);
+  let players = [Member { id: Id(1), name: "Hello".to_owned() }];
+  let roster = Roster { me: Id(1), players: &players };
+  let (menu, view, shown) = (Menu::default(), View::new(&FIRST, [700, 500]), Shown::default());
+  let pixels = painted(&device, &queue, [700, 500], |target| {
+    screen.menu(&view, &shown, &menu, (roster, Options::default()), target);
+  })
+  .await;
+  let at = |x: usize, y: usize| pixels[y * 700 + x];
+  assert_eq!(at(340, 23), [0x22, 0x22, 0x22, 255]);
+  let veiled = at(22, 17);
+  let near =
+    veiled.iter().zip([8, 9, 11, 255]).all(|(&got, want): (&u8, u8)| got.abs_diff(want) <= 1);
+  assert!(near, "{veiled:?}");
+  let ink = |rows: Range<usize>| {
+    rows.flat_map(|y| (42..150).map(move |x| (x, y))).filter(|&(x, y)| at(x, y)[0] > 128).count()
+  };
+  assert!(ink(30..44) > 50 && ink(46..52) == 0, "{} {}", ink(30..44), ink(46..52));
 }
 
 #[wasm_bindgen_test]

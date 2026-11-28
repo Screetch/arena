@@ -12,6 +12,7 @@ use crate::font::{Family, Font, Glyphs, Writing, Written};
 use crate::hit;
 use crate::lobby::{Hall, Lobby};
 use crate::login::{Login, placed};
+use crate::menu::{Menu, Options, Roster};
 use crate::paint::{Painter, Plan, Tile};
 use crate::picture::{self, Line, Mark, Picture};
 use crate::play::{Hit, Named, Shown};
@@ -99,6 +100,34 @@ impl<G: Glyphs + Writing> Screen<G> {
   /// screen of a death, the counter of the hits, the log of the fights, the message of a kill, and
   /// the pointer of the game over all.
   pub fn draw(&mut self, view: &View, shown: &Shown, target: &wgpu::TextureView) {
+    self.world(view, shown, &[], target);
+  }
+
+  /// Draws the menu of `roster` and `options` on its stage, as [`Screen::staged`] keeps its
+  /// parts, over what [`Screen::draw`] draws of `view` and `shown`.
+  pub fn menu(
+    &mut self,
+    view: &View,
+    shown: &Shown,
+    menu: &Menu,
+    (roster, options): (Roster<'_>, Options),
+    target: &wgpu::TextureView,
+  ) {
+    let placed = fit(view.size());
+    let parts = menu.parts(roster, options, placed.0, units(self.painter.font(), placed.0));
+    let over = self.parted(parts, placed);
+    self.world(view, shown, &over, target);
+  }
+
+  /// Draws what [`Screen::draw`] says, with the textures of `over` over all, each with the pixel of
+  /// its top left corner.
+  fn world(
+    &mut self,
+    view: &View,
+    shown: &Shown,
+    over: &[(Tile, [i32; 2])],
+    target: &wgpu::TextureView,
+  ) {
     let grid = Grid::new(view.scale());
     if self.grid != Some(grid) {
       self.glyphs.clear();
@@ -138,7 +167,7 @@ impl<G: Glyphs + Writing> Screen<G> {
         kept.and_then(|kept| kept.tile.as_ref()).map(|tile| (tile, spot.origin))
       })
       .collect();
-    tiles.extend(baked.iter().map(|(tile, origin)| (tile, *origin)));
+    tiles.extend(baked.iter().chain(over).map(|(tile, origin)| (tile, *origin)));
     self.painter.paint(target, view.size(), BACK, &tiles);
     while self.kept.len() > 2 * spots.len() {
       let oldest = self.kept.iter().min_by_key(|(_, kept)| kept.shown).map(|(&at, _)| at);
@@ -187,6 +216,17 @@ impl<G: Glyphs + Writing> Screen<G> {
     size: [u32; 2],
     target: &wgpu::TextureView,
   ) {
+    let tiles = self.parted(parts, placed);
+    let tiles: Vec<(&Tile, [i32; 2])> =
+      tiles.iter().map(|(tile, corner)| (tile, *corner)).collect();
+    self.painter.paint(target, size, [0; 3], &tiles);
+  }
+
+  /// The textures of `parts` in their order, whose units of `scale` pixels start at the pixel
+  /// `corner`, each with the pixel of its top left corner. The screen keeps the texture of each
+  /// part, and draws again only a part that changes, and each part for a new place. A part that is
+  /// one text alone keeps its texture at each place, as [`Screen::writ`] says.
+  fn parted(&mut self, parts: Vec<Part>, placed: Placed) -> Vec<(Tile, [i32; 2])> {
     let drawn = self.staged.take().filter(|(drawn, _)| *drawn == placed);
     let mut kept = drawn.map_or_else(Vec::new, |(_, kept)| kept);
     let (mut staged, mut writs, mut tiles): (Vec<Staged>, _, Vec<_>) =
@@ -203,10 +243,8 @@ impl<G: Glyphs + Writing> Screen<G> {
       staged.push((part, tile));
     }
     self.writs = writs;
-    let tiles: Vec<(&Tile, [i32; 2])> =
-      tiles.iter().map(|(tile, corner)| (tile, *corner)).collect();
-    self.painter.paint(target, size, [0; 3], &tiles);
     self.staged = Some((placed, staged));
+    tiles
   }
 
   /// The texture of `line`, a part of its own of a screen whose units of `scale` pixels start at
@@ -429,8 +467,13 @@ mod tests {
   use crate::font::SystemFont;
   use crate::gpu::{Gpu, Halves};
   use crate::hit::Counter;
+  use arena_protocol::Member;
+  use arena_sim::moves::Id as Player;
+
+  use crate::cells::BACK;
   use crate::lobby::{Hall, Lobby};
   use crate::login::{Login, placed};
+  use crate::menu::{Menu, Options, Roster};
   use crate::picture::Mark;
   use crate::play::{Down, Hit, Named, Shown};
   use crate::sprites::Drawn;
@@ -526,7 +569,7 @@ mod tests {
     let staged = gpu.painted(size, |target| screen.lobby(&lobby, &hall, size, target));
     let placed = fit(size);
     let parts = lobby.parts(&hall, units(screen.painter.font(), placed.0));
-    assert_eq!(far(&gpu, &screen, size, &staged, parts, placed), 0);
+    assert_eq!(far(&gpu, &screen, size, &staged, parts, placed, ([0; 3], 1)), 0);
   }
 
   fn opened() -> Creation {
@@ -639,6 +682,142 @@ mod tests {
     );
   }
 
+  /// The players of a room and the options of the player, for the menu.
+  struct Seat {
+    players: Vec<Member>,
+    me: u32,
+    options: Options,
+    size: [u32; 2],
+  }
+
+  /// An event of the menu, of the server or of the window.
+  type Felt = fn(&mut Menu, &mut Seat);
+
+  fn roster(room: &Seat) -> Roster<'_> {
+    Roster { me: Player(room.me), players: &room.players }
+  }
+
+  /// The events that the test of the parts that the menu draws again plays, in their order.
+  fn felt() -> [Felt; 19] {
+    [
+      |_, _| {},
+      |menu, room| menu.point([400.0, 25.0], roster(room)),
+      |menu, room| menu.press([400.0, 25.0], roster(room)),
+      |menu, room| menu.point([600.0, 25.0], roster(room)),
+      |menu, room| {
+        let mut options = room.options;
+        menu.release([600.0, 25.0], roster(room), &mut options);
+      },
+      |menu, room| menu.point([35.0, 255.0], roster(room)),
+      |menu, room| {
+        let mut options = room.options;
+        menu.press([35.0, 255.0], roster(room));
+        menu.release([35.0, 255.0], roster(room), &mut options);
+        room.options = options;
+      },
+      |menu, room| menu.point([100.0, 260.0], roster(room)),
+      |menu, room| menu.press([100.0, 260.0], roster(room)),
+      |menu, room| menu.point([110.0, 260.0], roster(room)),
+      |menu, room| {
+        let mut options = room.options;
+        menu.release([110.0, 260.0], roster(room), &mut options);
+        room.options = options;
+      },
+      |menu, room| menu.point([300.0, 150.0], roster(room)),
+      |menu, room| {
+        let mut options = room.options;
+        menu.press([300.0, 150.0], roster(room));
+        menu.release([300.0, 150.0], roster(room), &mut options);
+        room.options = options;
+      },
+      |menu, room| menu.point([600.0, 95.0], roster(room)),
+      |_, room| room.me = 1,
+      |menu, room| {
+        let mut options = room.options;
+        menu.press([600.0, 205.0], roster(room));
+        menu.release([600.0, 205.0], roster(room), &mut options);
+        room.options = options;
+      },
+      |menu, _| (0..101).for_each(|_| menu.tick()),
+      |_, room| room.size = [2878, 1800],
+      |_, _| {},
+    ]
+  }
+
+  /// The room of the creator Name with Cible 1, Cible 2 and Cible 3.
+  fn four() -> Seat {
+    let names = ["Name", "Cible 1", "Cible 2", "Cible 3"];
+    let players =
+      names.iter().zip(0..).map(|(name, id)| Member { id: Player(id), name: (*name).to_owned() });
+    Seat { players: players.collect(), me: 0, options: Options::default(), size: [2880, 1800] }
+  }
+
+  /// Each event of the menu, at the scale 3.42 of a window of 1440 by 900 points at a density of
+  /// 2, draws again only the parts that it changes, as the parts and the texts alone that the
+  /// screen keeps count them, each with the pixels of its texture: each part at first, then none
+  /// for a frame with no change; CONTINUE over and down; CONTINUE and Exit when the pointer moves
+  /// to Exit, and none when it lets go out of the press; Exit and the button of the sound when the
+  /// pointer comes over it; the button of the sound and the thumb of the volume for a mute; the
+  /// button of the sound and the thumb when the pointer comes over the slider, the thumb for the
+  /// press and for each step of the drag, and the button of the sound when the drag lets go, since
+  /// its speaker loses its cross; the thumb and the row under the pointer; the two rows whose
+  /// choice changes and Kick, which turns live; Kick over; each part of the room when the player
+  /// is no more its creator, at 45 percent; the note; the note as it fades; each part but the
+  /// texts for a new size of the window; and none
+  /// for a frame with no change.
+  #[test]
+  fn each_event_of_the_menu_draws_again_only_the_parts_that_it_changes() {
+    let gpu = Gpu::held();
+    let mut screen = Screen::new(gpu.painter(), Map { blocks: &[], ramps: &[], ..FIRST });
+    let (mut menu, mut room) = (Menu::default(), four());
+    let mut counts = Vec::new();
+    for event in [(|_, _| {}) as Felt].into_iter().chain(felt()) {
+      event(&mut menu, &mut room);
+      let (size, shown) = (room.size, Shown::default());
+      let view = View::new(&FIRST, size);
+      counts.push(redrawn(&mut screen, fit(size), |screen| {
+        gpu.painted(size, |target| {
+          screen.menu(&view, &shown, &menu, (roster(&room), room.options), target);
+        });
+      }));
+    }
+    let (parts, pixels): (Vec<usize>, Vec<u32>) = counts.into_iter().unzip();
+    assert_eq!(parts, [26, 0, 1, 1, 2, 0, 2, 2, 2, 1, 1, 1, 2, 3, 1, 20, 1, 1, 24, 0]);
+    assert_eq!(
+      pixels,
+      [
+        4_965_109, 0, 49_500, 49_500, 90_312, 0, 45_068, 5_481, 5_481, 1_225, 1_225, 4_256, 80_585,
+        188_880, 30_160, 808_627, 103_298, 103_298, 5_102_440, 0
+      ]
+    );
+  }
+
+  /// The parts of the menu of a guest with the note, the button of the sound under the pointer and
+  /// the volume dragged, on a target whose stage starts between two pixels, stay within 2 in each
+  /// channel of one picture of all their marks in their order over the back of the world: a part
+  /// over the translucent veil of the ground rounds its channels once more than one picture does.
+  #[test]
+  fn the_parts_of_the_menu_show_within_1_of_one_picture_of_their_marks() {
+    let gpu = Gpu::held();
+    let font = SystemFont::find().expect("the system holds its fonts");
+    let mut screen = Screen::new(gpu.painter_of(font), Map { blocks: &[], ramps: &[], ..FIRST });
+    let (mut menu, mut room) = (Menu::default(), four());
+    room.me = 1;
+    room.size = [1013, 677];
+    menu.press([600.0, 205.0], roster(&room));
+    let mut options = room.options;
+    menu.release([600.0, 205.0], roster(&room), &mut options);
+    menu.press([100.0, 260.0], roster(&room));
+    menu.point([90.0, 300.0], roster(&room));
+    let (size, shown, view) = (room.size, Shown::default(), View::new(&FIRST, room.size));
+    let staged = gpu
+      .painted(size, |target| screen.menu(&view, &shown, &menu, (roster(&room), options), target));
+    let placed = fit(size);
+    let parts =
+      menu.parts(roster(&room), options, placed.0, units(screen.painter.font(), placed.0));
+    assert_eq!(far(&gpu, &screen, size, &staged, parts, placed, (BACK, 2)), 0);
+  }
+
   /// The parts of the screen that creates a room with an open list, a refusal and START under
   /// the pointer, on a target whose stage starts between two pixels, stay within 1 in each channel
   /// of one picture of all their marks in their order.
@@ -655,12 +834,12 @@ mod tests {
     let staged = gpu.painted(size, |target| screen.creation(&creation, &hall, size, target));
     let placed = fit(size);
     let parts = creation.parts(&hall, placed.0, units(screen.painter.font(), placed.0));
-    assert_eq!(far(&gpu, &screen, size, &staged, parts, placed), 0);
+    assert_eq!(far(&gpu, &screen, size, &staged, parts, placed, ([0; 3], 1)), 0);
   }
 
   /// The pixels of `staged`, which `screen` drew from `parts` at `placed` on a target of `size`
-  /// pixels, that differ by more than 1 in a channel from one picture of all the marks of the parts
-  /// in their order, on the rectangle that holds each part.
+  /// pixels, that differ by more than `most` in a channel from one picture of all the marks of the
+  /// parts in their order over `back`, on the rectangle that holds each part.
   fn far(
     gpu: &Gpu,
     screen: &Screen<SystemFont>,
@@ -668,6 +847,7 @@ mod tests {
     staged: &[[u8; 4]],
     parts: Vec<Part>,
     placed: Placed,
+    (back, most): ([u8; 3], u8),
   ) -> usize {
     let ends = |part: &Part| {
       let [x, y, w, h] = part.rect;
@@ -680,9 +860,9 @@ mod tests {
     let marks: Vec<Mark> = parts.into_iter().flat_map(|part| part.marks).collect();
     let (tile, corner) = screen.marked(&marks, placed, rect);
     let one =
-      gpu.painted(size, |target| screen.painter.paint(target, size, [0; 3], &[(&tile, corner)]));
+      gpu.painted(size, |target| screen.painter.paint(target, size, back, &[(&tile, corner)]));
     let far =
-      |(part, one): (&[u8; 4], &[u8; 4])| part.iter().zip(one).any(|(a, b)| a.abs_diff(*b) > 1);
+      |(part, one): (&[u8; 4], &[u8; 4])| part.iter().zip(one).any(|(a, b)| a.abs_diff(*b) > most);
     staged.iter().zip(&one).filter(|&pair| far(pair)).count()
   }
 
@@ -728,7 +908,7 @@ mod tests {
     let staged = gpu.painted(size, |target| screen.login(&login, size, target));
     let placed = placed(size);
     let parts = login.parts(units(screen.painter.font(), placed.0));
-    assert_eq!(far(&gpu, &screen, size, &staged, parts, placed), 0);
+    assert_eq!(far(&gpu, &screen, size, &staged, parts, placed, ([0; 3], 1)), 0);
   }
 
   /// The texture of the name of a fighter stays while its text and its size stay. The frames write
