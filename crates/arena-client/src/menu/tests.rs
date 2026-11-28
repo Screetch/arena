@@ -303,6 +303,33 @@ fn the_rows_follow_the_players_of_the_room_and_the_kick_is_dead_for_the_player_a
   }
 }
 
+/// The panel of the room with one and with two players: its creator alone has Kick dead, and
+/// lives once he chooses the row of the other player; a guest sees the whole panel dead.
+#[test]
+fn the_panel_of_the_room_with_one_and_two_players_serves_its_creator_and_its_guest() {
+  let (one, two) = (players(1), players(2));
+  let mut options = Options::default();
+  let solo = Shape { names: vec!["Name  (you)"], ..Shape::default() };
+  assert_eq!(drawn(&Menu::default(), roster(&one, 0), options), solo.parts());
+  let mut menu = Menu::default();
+  let mut shape = Shape { names: vec!["Name  (you)", "Cible 1"], ..Shape::default() };
+  assert_eq!(drawn(&menu, roster(&two, 0), options), shape.parts());
+  assert_eq!(click(&mut menu, KICK, roster(&two, 0), &mut options), None);
+  assert_eq!(click(&mut menu, [300.0, 125.0], roster(&two, 0), &mut options), None);
+  shape = Shape { chosen: 1, kick: Some(RED_UP), ..shape };
+  assert_eq!(drawn(&menu, roster(&two, 0), options), shape.parts());
+  let kick = Some(Picked::Kick(Id(1)));
+  assert_eq!(click(&mut menu, KICK, roster(&two, 0), &mut options), kick);
+  assert_eq!(menu.note, None);
+  let guest = Shape { host: false, names: vec!["Name", "Cible 1  (you)"], ..Shape::default() };
+  let mut menu = Menu::default();
+  assert_eq!(drawn(&menu, roster(&two, 1), options), guest.parts());
+  assert_eq!(click(&mut menu, [300.0, 100.0], roster(&two, 1), &mut options), None);
+  assert_eq!(menu.chosen, None);
+  assert_eq!(click(&mut menu, KICK, roster(&two, 1), &mut options), None);
+  assert_eq!(options, Options::default());
+}
+
 /// The count of the parts of the ground, which no state changes.
 const GROUND: usize = 66;
 

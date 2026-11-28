@@ -551,6 +551,44 @@ fn escape_opens_the_menu_which_keeps_the_keys_from_the_play_until_escape_continu
   assert_eq!(stage.options().volume, 0);
 }
 
+/// The wheel of the pointer under the menu takes no weapon and changes no zoom of the view: the
+/// intents that the play goes on to send keep the weapon, and the wheel takes the next weapon again
+/// once the menu is closed.
+#[test]
+fn a_wheel_under_the_menu_takes_no_weapon_and_changes_no_zoom() {
+  let script = Script::new();
+  let mut stage = Stage::new([700, 500], Rc::clone(&script), None);
+  for key in [letter(KeyCode::KeyH, "H"), letter(KeyCode::KeyI, "i"), enter()] {
+    press(&mut stage, &key);
+  }
+  script.borrow_mut().heard.push_back(vec![Heard::Opened, joined("Hi")]);
+  stage.frame(0.0);
+  click(&mut stage, [428.95, 28.0]);
+  script.borrow_mut().heard.push_back(vec![entered()]);
+  stage.frame(0.0);
+  assert!(matches!(stage.showing(), Showing::Play));
+  let escape = named(KeyCode::Escape, NamedKey::Escape);
+  press(&mut stage, &escape);
+  assert!(matches!(stage.showing(), Showing::Menu(..)));
+  let scale = stage.play().view().scale().to_bits();
+  let (sequence, away) = intents(&script.borrow()).expect("the menu sends the intents at once");
+  for down in [true, false, true] {
+    stage.wheel(down);
+  }
+  stage.frame(0.1);
+  let (later, still) = intents(&script.borrow()).expect("the play goes on under the menu");
+  assert!(later > sequence);
+  assert_eq!((still.slot, away.slot), (1, 1));
+  assert_eq!(stage.play().view().scale().to_bits(), scale);
+  press(&mut stage, &escape);
+  assert!(matches!(stage.showing(), Showing::Play));
+  stage.wheel(true);
+  stage.frame(0.15);
+  let (_, taken) = intents(&script.borrow()).expect("the play sends its intents");
+  assert_eq!(taken.slot, 2);
+  assert_eq!(stage.play().view().scale().to_bits(), scale);
+}
+
 /// The role that the menu shows as chosen, or 0 while the menu does not show.
 fn class<T: Transport>(stage: &Stage<T>) -> u8 {
   match stage.showing() {
