@@ -6,7 +6,7 @@ use arena_protocol::{Answer, Client, Room, RoomId, Server, Settings, VERSION, We
 use arena_sim::clip::Clip;
 use arena_sim::map::FIRST;
 use arena_sim::moves::{Burst, Fighter, Id, Intents, Key as Move, PackKind, Placing, START, Spray};
-use winit::keyboard::{Key, NamedKey};
+use winit::keyboard::{Key, KeyCode, NamedKey, PhysicalKey};
 
 use super::Play;
 use crate::hit::corner;
@@ -18,12 +18,21 @@ use crate::sprites::{FIGURE, PACK};
 
 type Shared<T> = Rc<RefCell<T>>;
 
-fn named(key: NamedKey) -> Key {
-  Key::Named(key)
+/// A key as the window gives it: its place on the keyboard, and the key that the layout gives
+/// there.
+type Pressed = (PhysicalKey, Key);
+
+fn named(place: KeyCode, key: NamedKey) -> Pressed {
+  (PhysicalKey::Code(place), Key::Named(key))
 }
 
-fn letter(text: &str) -> Key {
-  Key::Character(text.into())
+fn letter(place: KeyCode, text: &str) -> Pressed {
+  (PhysicalKey::Code(place), Key::Character(text.into()))
+}
+
+/// Holds or lets go `key` on `play`, and says whether the play takes it.
+fn give<T: Transport>(play: &mut Play<T>, (place, key): &Pressed, pressed: bool) -> bool {
+  play.key(*place, key, pressed)
 }
 
 /// A play on a window of `size` pixels, on a server with no delay and no loss.
@@ -122,52 +131,70 @@ fn the_time_of_the_window_plays_40_steps_a_second_and_at_most_5_in_a_frame() {
   }
 }
 
+/// The places of W, A, S and D move the fighter, as the arrows do, whatever character the layout
+/// gives there: W, A, S and D on a QWERTY keyboard, Z, Q, S and D on an AZERTY one. The characters
+/// W and A at other places move nothing.
 #[test]
-fn the_arrows_and_w_a_s_d_move_the_fighter() {
+fn the_arrows_and_the_places_of_w_a_s_d_move_the_fighter_on_each_layout() {
   let (mut play, net) = joined([1600, 1000]);
   play_steps(&mut play, &net, 30);
   for (key, way) in [
-    (named(NamedKey::ArrowRight), 1.0),
-    (letter("D"), 1.0),
-    (named(NamedKey::ArrowLeft), -1.0),
-    (letter("a"), -1.0),
+    (named(KeyCode::ArrowRight, NamedKey::ArrowRight), 1.0),
+    (letter(KeyCode::KeyD, "D"), 1.0),
+    (named(KeyCode::ArrowLeft, NamedKey::ArrowLeft), -1.0),
+    (letter(KeyCode::KeyA, "a"), -1.0),
+    (letter(KeyCode::KeyA, "q"), -1.0),
   ] {
     let x = fighter(&play).x;
-    assert!(play.key(&key, true));
+    assert!(give(&mut play, &key, true));
     play_steps(&mut play, &net, 10);
-    assert!(play.key(&key, false));
+    assert!(give(&mut play, &key, false));
     play_steps(&mut play, &net, 10);
     assert!((fighter(&play).x - x) * way > 0.0, "{key:?}");
   }
-  for key in [named(NamedKey::ArrowUp), letter("w")] {
-    play.key(&key, true);
+  let up = named(KeyCode::ArrowUp, NamedKey::ArrowUp);
+  for key in [up, letter(KeyCode::KeyW, "w"), letter(KeyCode::KeyW, "z")] {
+    give(&mut play, &key, true);
     play_steps(&mut play, &net, 8);
-    play.key(&key, false);
+    give(&mut play, &key, false);
     assert!(fighter(&play).y < 1700.0, "{key:?}");
     play_steps(&mut play, &net, 60);
   }
-  for key in [named(NamedKey::ArrowDown), letter("s")] {
-    play.key(&key, true);
+  for key in [named(KeyCode::ArrowDown, NamedKey::ArrowDown), letter(KeyCode::KeyS, "s")] {
+    give(&mut play, &key, true);
     play_steps(&mut play, &net, 4);
     let body = fighter(&play).figure().named("spr").and_then(Clip::label);
     assert_eq!(body, Some("sit"), "{key:?}");
-    play.key(&key, false);
+    give(&mut play, &key, false);
     play_steps(&mut play, &net, 4);
   }
-  let escape = named(NamedKey::Escape);
-  assert!(play.key(&escape, true) && play.key(&escape, false));
+  for key in [letter(KeyCode::KeyZ, "w"), letter(KeyCode::KeyQ, "a")] {
+    assert!(!give(&mut play, &key, true), "{key:?}");
+    assert_eq!(play.intents.keys, [false; 5], "{key:?}");
+    assert!(!give(&mut play, &key, false), "{key:?}");
+  }
+  let escape = named(KeyCode::Escape, NamedKey::Escape);
+  assert!(give(&mut play, &escape, true) && give(&mut play, &escape, false));
   play_steps(&mut play, &net, 4);
   assert!(play.playing());
 }
 
+/// Space, Shift and 0 of the numpad play the special. 1, 2 and 3 of the row and of the numpad take
+/// a weapon by their place, whatever character the layout or Num Lock gives there. The wheel and
+/// C take a weapon or a role.
 #[test]
-fn space_or_shift_plays_the_special_and_the_keys_and_the_wheel_take_a_weapon_or_a_role() {
+fn the_keys_of_the_special_and_of_the_weapons_and_the_wheel_take_a_weapon_or_a_role() {
   let (mut play, net) = joined([1600, 1000]);
   play_steps(&mut play, &net, 30);
-  for key in [named(NamedKey::Space), named(NamedKey::Shift)] {
-    assert!(play.key(&key, true));
+  for key in [
+    named(KeyCode::Space, NamedKey::Space),
+    named(KeyCode::ShiftLeft, NamedKey::Shift),
+    letter(KeyCode::Numpad0, "0"),
+    named(KeyCode::Numpad0, NamedKey::Insert),
+  ] {
+    assert!(give(&mut play, &key, true));
     play_steps(&mut play, &net, 1);
-    assert!(play.key(&key, false));
+    assert!(give(&mut play, &key, false));
     assert!((fighter(&play).energy - 40.0).abs() < 1e-9, "{key:?}");
     play_steps(&mut play, &net, 59);
   }
@@ -175,25 +202,41 @@ fn space_or_shift_plays_the_special_and_the_keys_and_the_wheel_take_a_weapon_or_
     play_steps(play, &net, 1);
     fighter(play).weapon
   };
-  assert!(play.key(&letter("2"), true) && play.key(&letter("2"), false));
-  assert_eq!(weapon(&mut play), 2);
+  for (key, taken) in [
+    (letter(KeyCode::Digit2, "2"), 2),
+    (letter(KeyCode::Numpad3, "3"), 3),
+    (letter(KeyCode::Digit1, "&"), 1),
+    (named(KeyCode::Numpad2, NamedKey::ArrowDown), 2),
+    (letter(KeyCode::Numpad1, "1"), 1),
+    (letter(KeyCode::Digit3, "\""), 3),
+    (letter(KeyCode::Numpad2, "2"), 2),
+  ] {
+    assert!(give(&mut play, &key, true) && give(&mut play, &key, false));
+    assert_eq!(weapon(&mut play), taken, "{key:?}");
+  }
   play.wheel(true);
   assert_eq!(weapon(&mut play), 3);
   play.wheel(false);
   assert_eq!(weapon(&mut play), 2);
-  assert!(play.key(&letter("C"), true) && play.key(&letter("c"), false));
+  assert!(
+    give(&mut play, &letter(KeyCode::KeyC, "C"), true)
+      && give(&mut play, &letter(KeyCode::KeyC, "c"), false)
+  );
   assert_eq!(weapon(&mut play), 4);
   assert_eq!((fighter(&play).role, fighter(&play).slot), (2, 1));
-  assert!(!play.key(&letter("x"), true) && !play.key(&named(NamedKey::Enter), true));
+  assert!(
+    !give(&mut play, &letter(KeyCode::KeyX, "x"), true)
+      && !give(&mut play, &named(KeyCode::Enter, NamedKey::Enter), true)
+  );
 }
 
 #[test]
 fn plus_and_minus_zoom_and_the_fighter_aims_at_the_pointer() {
   let (mut play, net) = joined([1600, 1000]);
-  assert!(play.key(&letter("+"), true));
-  assert!(!play.key(&letter("+"), false));
+  assert!(give(&mut play, &letter(KeyCode::Equal, "+"), true));
+  assert!(!give(&mut play, &letter(KeyCode::Equal, "+"), false));
   assert!((play.view().scale() - 2f64.powf(0.25)).abs() < 1e-12);
-  assert!(play.key(&letter("-"), true));
+  assert!(give(&mut play, &letter(KeyCode::Minus, "-"), true));
   play.resize([800, 500]);
   play.point([400.0, 100.0]);
   let [left, top] = play.camera;
@@ -218,7 +261,7 @@ fn plus_and_minus_zoom_and_the_fighter_aims_at_the_pointer() {
 fn a_view_larger_than_the_map_centres_the_camera() {
   let (mut play, net) = online([4800, 1000]);
   for _ in 0..4 {
-    assert!(play.key(&letter("-"), true));
+    assert!(give(&mut play, &letter(KeyCode::Minus, "-"), true));
   }
   assert_eq!(play.view().shown(), [9600.0, 2000.0]);
   play_steps(&mut play, &net, 3);
@@ -243,7 +286,7 @@ fn a_frame_measures_the_stuck_shots_the_stains_the_figure_the_shots_the_effects_
     net.borrow_mut().world().burst(burst(spray, count, at));
   }
   play_steps(&mut play, &net, 40);
-  play.key(&named(NamedKey::Space), true);
+  give(&mut play, &named(KeyCode::Space, NamedKey::Space), true);
   play_steps(&mut play, &net, 6);
   let drawn = play.frame(play.last.unwrap_or(0.0) + 0.025).sprites;
   let figure = drawn.iter().position(|drawn| drawn.look == FIGURE).expect("the figure shows");
@@ -270,8 +313,8 @@ fn a_frame_shows_the_packs_near_the_camera_and_the_take_of_a_heal() {
   };
   let mut seen = Vec::new();
   for step in 0..100 {
-    play.key(&named(NamedKey::ArrowRight), step < 47);
-    play.key(&named(NamedKey::ArrowUp), (27..37).contains(&step));
+    give(&mut play, &named(KeyCode::ArrowRight, NamedKey::ArrowRight), step < 47);
+    give(&mut play, &named(KeyCode::ArrowUp, NamedKey::ArrowUp), (27..37).contains(&step));
     seen.push(shown(&mut play));
     net.borrow_mut().step();
   }
@@ -325,7 +368,7 @@ fn the_pointer_of_the_game_follows_the_window_with_its_charge_and_its_wheel() {
   play.button(false);
   assert_eq!(play.frame(now(&play)).pointer.as_ref(), Some(&rest), "a release ends the charge");
   play_steps(&mut play, &net, 60);
-  assert!(play.key(&letter("2"), true));
+  assert!(give(&mut play, &letter(KeyCode::Digit2, "2"), true));
   play_steps(&mut play, &net, 19);
   assert_ne!(play.frame(now(&play)).pointer.as_ref(), Some(&rest), "the wheel shows");
   play_steps(&mut play, &net, 1);
@@ -449,8 +492,9 @@ fn the_player_whose_fighter_is_killed_sees_his_killer_until_his_fighter_rises() 
 fn a_hit_of_the_player_shows_the_counter_about_the_feet_of_his_fighter() {
   let (mut play, net) = joined([1600, 1000]);
   assert!(net.borrow_mut().world().add(OTHER, 1));
-  for key in ["c", "c", "2"] {
-    play.key(&letter(key), true);
+  for key in [letter(KeyCode::KeyC, "c"), letter(KeyCode::KeyC, "c"), letter(KeyCode::Digit2, "2")]
+  {
+    give(&mut play, &key, true);
   }
   play.button(true);
   let mut steps = 0;
@@ -473,7 +517,7 @@ fn a_hit_of_the_player_shows_the_counter_about_the_feet_of_his_fighter() {
 
 /// Holds the keys of the step `step` of a player that runs and shoots.
 fn hold<T: Transport>(play: &mut Play<T>, step: u32) {
-  play.key(&named(NamedKey::ArrowRight), step % 60 < 30);
+  give(play, &named(KeyCode::ArrowRight, NamedKey::ArrowRight), step % 60 < 30);
   play.button(step % 25 < 4);
 }
 
@@ -482,14 +526,14 @@ fn under_doom() -> (Play<End>, Shared<Net>) {
   let (mut play, net) = online([1600, 1000]);
   net.borrow_mut().world().place(Placing::Air(PackKind::Doom));
   play_steps(&mut play, &net, 3);
-  play.key(&named(NamedKey::ArrowRight), true);
+  give(&mut play, &named(KeyCode::ArrowRight, NamedKey::ArrowRight), true);
   let mut ran = 0;
   while fighter(&play).x < 1830.0 {
     play_steps(&mut play, &net, 1);
     ran += 1;
     assert!(ran < 200, "the fighter runs to the doom");
   }
-  play.key(&named(NamedKey::ArrowRight), false);
+  give(&mut play, &named(KeyCode::ArrowRight, NamedKey::ArrowRight), false);
   play_steps(&mut play, &net, 15);
   (play, net)
 }
@@ -498,12 +542,12 @@ fn under_doom() -> (Play<End>, Shared<Net>) {
 fn jump_until<T: Transport>(play: &mut Play<T>, net: &Shared<Net>, down: bool) {
   let mut step = 0;
   while fighter(play).downed() != down {
-    play.key(&named(NamedKey::ArrowUp), step % 60 < 3);
+    give(play, &named(KeyCode::ArrowUp, NamedKey::ArrowUp), step % 60 < 3);
     play_steps(play, net, 1);
     step += 1;
     assert!(step < 400, "the fighter takes the doom and rises");
   }
-  play.key(&named(NamedKey::ArrowUp), false);
+  give(play, &named(KeyCode::ArrowUp, NamedKey::ArrowUp), false);
 }
 
 /// A player that asks the weapon 2 while his fighter is down sees it rise with its first weapon,
@@ -512,13 +556,13 @@ fn jump_until<T: Transport>(play: &mut Play<T>, net: &Shared<Net>, down: bool) {
 fn a_player_takes_a_weapon_again_with_its_key_once_his_fighter_rises() {
   let (mut play, net) = under_doom();
   jump_until(&mut play, &net, true);
-  play.key(&letter("2"), true);
+  give(&mut play, &letter(KeyCode::Digit2, "2"), true);
   play_steps(&mut play, &net, 3);
   assert_eq!((fighter(&play).slot, fighter(&play).weapon), (1, 0));
   jump_until(&mut play, &net, false);
   play_steps(&mut play, &net, 3);
   assert_eq!((fighter(&play).slot, fighter(&play).weapon), (1, 1));
-  play.key(&letter("2"), true);
+  give(&mut play, &letter(KeyCode::Digit2, "2"), true);
   play_steps(&mut play, &net, 3);
   assert_eq!((fighter(&play).slot, fighter(&play).weapon), (2, 2));
 }
@@ -531,7 +575,7 @@ fn a_doom_that_the_player_takes_shows_its_line_in_the_log() {
   let (mut play, net) = under_doom();
   let (mut shown, mut least) = (Vec::new(), u32::MAX);
   for step in 0..400 {
-    play.key(&named(NamedKey::ArrowUp), step % 60 < 3);
+    give(&mut play, &named(KeyCode::ArrowUp, NamedKey::ArrowUp), step % 60 < 3);
     let feed = play.frame(play.last.unwrap_or(0.0) + 0.025).feed;
     net.borrow_mut().step();
     assert!(feed.said().is_none());

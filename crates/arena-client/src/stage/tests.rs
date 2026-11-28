@@ -7,7 +7,7 @@ use arena_protocol::{
   Welcome,
 };
 use arena_sim::moves::{Id, Intents, Key as Move};
-use winit::keyboard::{Key, NamedKey};
+use winit::keyboard::{Key, KeyCode, NamedKey, PhysicalKey};
 
 use super::{Showing, Stage};
 use crate::font::Family;
@@ -17,12 +17,25 @@ use crate::online::fake::{Faults, Net, Script};
 use crate::online::{Heard, Transport};
 use crate::picture::Mark;
 
-fn letter(text: &str) -> Key {
-  Key::Character(text.into())
+/// A key as the window gives it: its place on the keyboard, and the key that the layout gives
+/// there.
+type Pressed = (PhysicalKey, Key);
+
+fn letter(place: KeyCode, text: &str) -> Pressed {
+  (PhysicalKey::Code(place), Key::Character(text.into()))
 }
 
-fn enter() -> Key {
-  Key::Named(NamedKey::Enter)
+fn named(place: KeyCode, key: NamedKey) -> Pressed {
+  (PhysicalKey::Code(place), Key::Named(key))
+}
+
+fn enter() -> Pressed {
+  named(KeyCode::Enter, NamedKey::Enter)
+}
+
+/// Holds or lets go `key` on `stage`, with no modifier.
+fn give<T: Transport>(stage: &mut Stage<T>, (place, key): &Pressed, pressed: bool) {
+  stage.key(*place, key, pressed, true);
 }
 
 fn welcome(answer: Answer) -> Heard {
@@ -66,12 +79,18 @@ fn a_name_sent_with_enter_joins_and_the_play_shows_with_its_pointer_once_the_ser
   let mut stage = Stage::new([1600, 1000], Net::end(&net), None);
   assert!(signing(&stage) && !stage.play().open());
   assert_eq!(stage.cursor(), Some(Cursor::Default));
-  for key in ["H", "e", "l", "l", "o"].map(letter) {
-    stage.key(&key, true, true);
-    stage.key(&key, false, true);
+  for key in [
+    letter(KeyCode::KeyH, "H"),
+    letter(KeyCode::KeyE, "e"),
+    letter(KeyCode::KeyL, "l"),
+    letter(KeyCode::KeyL, "l"),
+    letter(KeyCode::KeyO, "o"),
+  ] {
+    give(&mut stage, &key, true);
+    give(&mut stage, &key, false);
   }
   assert!(!stage.play().open());
-  stage.key(&enter(), true, true);
+  give(&mut stage, &enter(), true);
   assert!(stage.play().open() && signing(&stage));
   let mut shown = stage.frame(0.0);
   for step in 1..4 {
@@ -92,7 +111,7 @@ fn a_name_sent_with_enter_joins_and_the_play_shows_with_its_pointer_once_the_ser
     shown.names.iter().map(|named| (named.name.as_str(), named.size)).collect::<Vec<_>>(),
     [("Hello", 12.0)]
   );
-  stage.key(&letter("+"), true, true);
+  give(&mut stage, &letter(KeyCode::Equal, "+"), true);
   assert!((stage.play().view().scale() - 2f64.powf(0.25)).abs() < 1e-12);
   stage.point([400.0, 300.0]);
   assert!(stage.frame(0.1).pointer.is_some());
@@ -113,13 +132,13 @@ fn a_name_that_the_server_changed_waits_for_enter_and_a_key_that_changes_the_fie
   assert_eq!(fault(&stage), taken("hello", "Hello_1"));
   stage.frame(0.025);
   assert_eq!(fault(&stage), taken("hello", "Hello_1"));
-  stage.key(&letter("2"), true, true);
+  give(&mut stage, &letter(KeyCode::Digit2, "2"), true);
   assert_eq!((script.borrow().closes, stage.play().open(), fault(&stage)), (1, false, None));
-  stage.key(&enter(), true, true);
+  give(&mut stage, &enter(), true);
   script.borrow_mut().heard.push_back(vec![Heard::Opened, joined("Hello_3")]);
   stage.frame(0.05);
   assert_eq!(fault(&stage), taken("hello2", "Hello_3"));
-  stage.key(&enter(), true, true);
+  give(&mut stage, &enter(), true);
   assert!(!signing(&stage));
   assert_eq!((script.borrow().opens, script.borrow().closes), (2, 1));
   assert_eq!(hellos(&script.borrow()), ["hello", "hello2"]);
@@ -136,7 +155,7 @@ fn a_refusal_or_a_lost_server_shows_the_sign_in_screen_again_with_its_reason_and
   stage.frame(0.0);
   let refused = "The server refused the player: it speaks another version of the protocol.";
   assert_eq!(fault(&stage), Some(Fault::Server(refused.to_owned())));
-  stage.key(&enter(), true, true);
+  give(&mut stage, &enter(), true);
   script.borrow_mut().heard.push_back(vec![Heard::Opened, joined("Hello")]);
   stage.frame(0.025);
   assert!(!signing(&stage));
@@ -151,9 +170,9 @@ fn a_refusal_or_a_lost_server_shows_the_sign_in_screen_again_with_its_reason_and
 fn the_pointer_sends_the_box_with_its_button_and_moves_the_play_once_the_player_plays() {
   let script = Script::new();
   let mut stage = Stage::new([700, 500], Rc::clone(&script), None);
-  stage.key(&letter("H"), true, true);
-  stage.key(&letter("H"), false, true);
-  stage.key(&letter("i"), true, true);
+  give(&mut stage, &letter(KeyCode::KeyH, "H"), true);
+  give(&mut stage, &letter(KeyCode::KeyH, "H"), false);
+  give(&mut stage, &letter(KeyCode::KeyI, "i"), true);
   stage.wheel(true);
   stage.point([350.0, 283.6]);
   stage.button(true);
@@ -167,9 +186,9 @@ fn the_pointer_sends_the_box_with_its_button_and_moves_the_play_once_the_player_
   assert_eq!(stage.cursor(), Some(Cursor::Default));
   stage.point([112.5, 459.0]);
   assert_eq!(stage.cursor(), Some(Cursor::Text));
-  for key in [letter("y"), enter()] {
-    stage.key(&key, true, true);
-    stage.key(&key, false, true);
+  for key in [letter(KeyCode::KeyY, "y"), enter()] {
+    give(&mut stage, &key, true);
+    give(&mut stage, &key, false);
   }
   stage.wheel(true);
   stage.point([425.0, 39.6]);
@@ -183,7 +202,7 @@ fn the_pointer_sends_the_box_with_its_button_and_moves_the_play_once_the_player_
   assert_eq!((stage.cursor(), stage.play().playing()), (None, true));
   stage.resize([800, 500]);
   assert_eq!(stage.play().view().size(), [800, 500]);
-  stage.key(&Key::Named(NamedKey::ArrowRight), true, true);
+  give(&mut stage, &named(KeyCode::ArrowRight, NamedKey::ArrowRight), true);
   stage.point([400.0, 250.0]);
   stage.button(true);
   stage.wheel(true);
@@ -192,14 +211,14 @@ fn the_pointer_sends_the_box_with_its_button_and_moves_the_play_once_the_player_
   let Some(Client::Intents(steps)) = last else { panic!("{last:?}") };
   let intents = steps.intents[2];
   assert_eq!((intents.button, intents.slot, intents.keys[3]), (true, 2, true));
-  stage.key(&Key::Named(NamedKey::Escape), true, true);
-  stage.key(&Key::Named(NamedKey::Escape), false, true);
+  give(&mut stage, &named(KeyCode::Escape, NamedKey::Escape), true);
+  give(&mut stage, &named(KeyCode::Escape, NamedKey::Escape), false);
   assert_eq!(script.borrow().sent.last(), Some(&Client::Leave));
   let lobby = Heard::Message(Server::Lobby(Lobby::default()).encode());
   script.borrow_mut().heard.push_back(vec![lobby]);
   stage.frame(0.075);
   assert!(matches!(stage.showing(), Showing::Lobby(..)));
-  stage.key(&Key::Named(NamedKey::ArrowRight), false, true);
+  give(&mut stage, &named(KeyCode::ArrowRight, NamedKey::ArrowRight), false);
   stage.button(false);
   stage.point([425.0, 39.6]);
   stage.button(true);
@@ -230,8 +249,8 @@ fn a_window_that_goes_away_lets_go_each_key_and_the_button_and_sends_it_at_once(
   stage.frame(-0.5 / 40.0);
   assert!(!signing(&stage));
   stage.point([800.0, 500.0]);
-  stage.key(&Key::Named(NamedKey::ArrowRight), true, true);
-  stage.key(&letter("w"), true, true);
+  give(&mut stage, &named(KeyCode::ArrowRight, NamedKey::ArrowRight), true);
+  give(&mut stage, &letter(KeyCode::KeyW, "w"), true);
   stage.button(true);
   stage.frame(1.0 / 40.0);
   let (sequence, held) = intents(&script.borrow()).expect("the client sent a step");
@@ -257,9 +276,9 @@ fn click<T: Transport>(stage: &mut Stage<T>, at: [f64; 2]) {
   stage.button(false);
 }
 
-fn press<T: Transport>(stage: &mut Stage<T>, key: &Key) {
-  stage.key(key, true, true);
-  stage.key(key, false, true);
+fn press<T: Transport>(stage: &mut Stage<T>, key: &Pressed) {
+  give(stage, key, true);
+  give(stage, key, false);
 }
 
 /// Says whether `mark` is a text of `words`, or holds one in the marks that it clips.
@@ -292,8 +311,13 @@ fn listed(name: &str) -> Heard {
 fn chosen<T: Transport>(stage: &mut Stage<T>) -> Settings {
   stage.point(on_stage([140.0, 75.0]));
   assert_eq!(stage.cursor(), Some(Cursor::Text));
-  let erased = std::iter::repeat_n(Key::Named(NamedKey::Backspace), 23);
-  for key in erased.chain(["D", "u", "e", "l"].map(letter)) {
+  let erased = std::iter::repeat_n(named(KeyCode::Backspace, NamedKey::Backspace), 23);
+  for key in erased.chain([
+    letter(KeyCode::KeyD, "D"),
+    letter(KeyCode::KeyU, "u"),
+    letter(KeyCode::KeyE, "e"),
+    letter(KeyCode::KeyL, "l"),
+  ]) {
     press(stage, &key);
   }
   let players = [[200.0, 115.0], [200.0, 256.0]];
@@ -313,7 +337,7 @@ fn chosen<T: Transport>(stage: &mut Stage<T>) -> Settings {
 fn the_screen_that_creates_a_room_sends_only_its_create_and_the_room_starts_the_game() {
   let script = Script::new();
   let mut stage = Stage::new([700, 500], Rc::clone(&script), None);
-  for key in [letter("H"), letter("i"), enter()] {
+  for key in [letter(KeyCode::KeyH, "H"), letter(KeyCode::KeyI, "i"), enter()] {
     press(&mut stage, &key);
   }
   let said = Said { name: "Bob".to_owned(), line: "hello".to_owned() };
@@ -325,7 +349,7 @@ fn the_screen_that_creates_a_room_sends_only_its_create_and_the_room_starts_the_
   let lobby = |stage: &Stage<Shared<Script>>| matches!(stage.showing(), Showing::Lobby(_, hall) if hall.lines().eq(["Bob: hello".to_owned()]));
   assert_eq!((sent(&script), stage.title().as_str()), (1, "arena: lobby"));
   for back in [
-    |stage: &mut Stage<_>| press(stage, &Key::Named(NamedKey::Escape)),
+    |stage: &mut Stage<_>| press(stage, &named(KeyCode::Escape, NamedKey::Escape)),
     |stage: &mut Stage<_>| click(stage, [601.95, 28.0]),
   ] {
     click(&mut stage, [601.95, 28.0]);
@@ -364,7 +388,7 @@ fn the_screen_that_creates_a_room_sends_only_its_create_and_the_room_starts_the_
   stage.frame(0.1);
   assert!(matches!(stage.showing(), Showing::Play));
   assert_eq!(stage.title(), "arena: connected");
-  press(&mut stage, &Key::Named(NamedKey::Escape));
+  press(&mut stage, &named(KeyCode::Escape, NamedKey::Escape));
   let back = Heard::Message(Server::Lobby(Lobby::default()).encode());
   script.borrow_mut().heard.push_back(vec![back]);
   stage.frame(0.125);

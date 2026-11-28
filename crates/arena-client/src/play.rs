@@ -7,7 +7,7 @@ use arena_protocol::Declined;
 use arena_sim::clip::{Clip, FPS};
 use arena_sim::map::FIRST;
 use arena_sim::moves::{Intents, Key as Move};
-use winit::keyboard::{Key, NamedKey};
+use winit::keyboard::{Key, KeyCode, NamedKey, PhysicalKey};
 
 use crate::feed::Feed;
 use crate::hit;
@@ -208,11 +208,37 @@ impl<T: Transport> Play<T> {
     self.view.resize(size);
   }
 
-  /// Holds or lets go `key`: the arrows or W A S D move, Space or Shift plays the special of the
-  /// role, 1, 2 and 3 take a weapon, C takes the next role, and + and - zoom. The fighter heeds
+  /// Holds or lets go a key that the window gives at `place` on the keyboard as `key`. The keys of
+  /// a move and of a weapon count by their place, so that each layout has them where a QWERTY
+  /// keyboard has them: the places of W, A, S and D move, as the arrows do, 0 of the numpad plays
+  /// the special of the role, as Space and Shift do, and 1, 2 and 3 of the row or of the numpad
+  /// take a weapon. C takes the next role, and + and - zoom, by their character. The fighter heeds
   /// each at its next step. Escape asks to go back to the lobby. Says whether the key is one of
   /// these.
-  pub fn key(&mut self, key: &Key, pressed: bool) -> bool {
+  pub fn key(&mut self, place: PhysicalKey, key: &Key, pressed: bool) -> bool {
+    let moved = match place {
+      PhysicalKey::Code(KeyCode::KeyW) => Move::Up,
+      PhysicalKey::Code(KeyCode::KeyS) => Move::Down,
+      PhysicalKey::Code(KeyCode::KeyA) => Move::Left,
+      PhysicalKey::Code(KeyCode::KeyD) => Move::Right,
+      PhysicalKey::Code(KeyCode::Numpad0) => Move::Special,
+      PhysicalKey::Code(KeyCode::Digit1 | KeyCode::Numpad1) => return self.take(1, pressed),
+      PhysicalKey::Code(KeyCode::Digit2 | KeyCode::Numpad2) => return self.take(2, pressed),
+      PhysicalKey::Code(KeyCode::Digit3 | KeyCode::Numpad3) => return self.take(3, pressed),
+      _ => return self.meant(key, pressed),
+    };
+    self.intents.keys[moved as usize] = pressed;
+    true
+  }
+
+  fn take(&mut self, slot: u8, pressed: bool) -> bool {
+    if pressed {
+      self.intents.slot = slot;
+    }
+    true
+  }
+
+  fn meant(&mut self, key: &Key, pressed: bool) -> bool {
     let moved = match key {
       Key::Named(NamedKey::Escape) => {
         if pressed {
@@ -225,26 +251,7 @@ impl<T: Transport> Play<T> {
       Key::Named(NamedKey::ArrowLeft) => Move::Left,
       Key::Named(NamedKey::ArrowRight) => Move::Right,
       Key::Named(NamedKey::Space | NamedKey::Shift) => Move::Special,
-      Key::Character(text) => return self.character(&text.to_lowercase(), key, pressed),
-      _ => return false,
-    };
-    self.intents.keys[moved as usize] = pressed;
-    true
-  }
-
-  fn character(&mut self, text: &str, key: &Key, pressed: bool) -> bool {
-    let moved = match text {
-      "w" => Move::Up,
-      "s" => Move::Down,
-      "a" => Move::Left,
-      "d" => Move::Right,
-      "1" | "2" | "3" => {
-        if pressed {
-          self.intents.slot = text.parse().unwrap_or(1);
-        }
-        return true;
-      }
-      "c" => {
+      Key::Character(text) if text.eq_ignore_ascii_case("c") => {
         if pressed {
           self.intents.role = self.intents.role % 3 + 1;
           self.intents.slot = 1;
