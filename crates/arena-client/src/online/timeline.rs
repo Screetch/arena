@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, VecDeque};
 use arena_protocol::Shared;
 use arena_sim::clip::Effect;
 use arena_sim::map::FIRST;
-use arena_sim::moves::{Fighter, Id, Line, Seeded, Start, World};
+use arena_sim::moves::{Fighter, Id, Seeded, Start, World};
 
 use super::forecast::Forecast;
 
@@ -61,7 +61,9 @@ impl Timeline {
       for start in &started {
         match start {
           Start::Effect(cue) if cue.effect == Effect::WarpTrail => jump(cue.by),
-          Start::Line(Line::Won(_)) => world.fighters().keys().copied().for_each(&mut jump),
+          Start::Line(line) if line.ends_round() => {
+            world.fighters().keys().copied().for_each(&mut jump);
+          }
           _ => {}
         }
       }

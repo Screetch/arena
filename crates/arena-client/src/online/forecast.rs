@@ -7,7 +7,7 @@
 
 use arena_sim::clip::{Clip, Effect};
 use arena_sim::map::FIRST;
-use arena_sim::moves::{Id, Line, Seeded, Spawn, Start, Take, Taking, World};
+use arena_sim::moves::{Id, Seeded, Spawn, Start, Take, Taking, World};
 
 use crate::hit::Counter;
 
@@ -117,9 +117,10 @@ impl Forecast {
       }
       fresh.push(*start);
     }
-    for won in starts.iter().filter(|start| matches!(start, Start::Line(Line::Won(_)))) {
+    for end in starts.iter().filter(|start| matches!(start, Start::Line(line) if line.ends_round()))
+    {
       for foreseen in self.foreseen.iter_mut().filter(|foreseen| foreseen.step <= step) {
-        foreseen.world.start(won);
+        foreseen.world.start(end);
       }
     }
     let given =

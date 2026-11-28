@@ -29,6 +29,7 @@ pub use drops::{Burst, Drop, Drops, Spray};
 pub use log::Line;
 pub use packs::{Pack, PackKind, Placing, Take, Taking};
 use packs::{Packs, SYNC};
+pub use round::Change;
 use shot::{HOLD, Kind, Launch, Recoil};
 pub use shot::{Impact, Shot};
 
@@ -761,8 +762,9 @@ impl<C: Chance> World<C> {
   }
 
   /// Starts what a step of another world started, as it stands at the end of that step, and lists
-  /// nothing. The end of a round, [`Line::Won`], ends the effects, the drops in flight and the
-  /// takes of packs that play. A caller gives each start that the step listed, in its order, after
+  /// nothing. A line that ends a round, as [`Line::ends_round`] says, ends the effects, the drops
+  /// in flight and the takes of packs that play, and also the stuck shots and the stains when it
+  /// changed the map. A caller gives each start that the step listed, in its order, after
   /// the same step of this world.
   pub fn start(&mut self, start: &Start) {
     match start {
@@ -775,7 +777,7 @@ impl<C: Chance> World<C> {
       }
       Start::Burst { burst, seed } => self.drops.burst(burst, *seed),
       Start::Take(take) => self.takes.push(take.taking()),
-      Start::Line(Line::Won(_)) => self.calm(),
+      Start::Line(line) if line.ends_round() => self.calm(*line),
       Start::Line(_) => {}
     }
   }

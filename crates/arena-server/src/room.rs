@@ -6,9 +6,9 @@ use std::collections::VecDeque;
 use std::mem;
 
 use arena_protocol::{
-  self as protocol, Declined, Member, RoomId, STATE_EVERY, Server, Settings, Shared, Steps,
+  self as protocol, Change, Declined, Member, RoomId, STATE_EVERY, Server, Settings, Shared, Steps,
 };
-use arena_sim::moves::{Id, Intents, Placing, Seeded, Start, World};
+use arena_sim::moves::{self, Id, Intents, Placing, Seeded, Start, World};
 
 use crate::hall::Do;
 
@@ -106,15 +106,44 @@ impl Room {
   /// `by` is its creator and `kicked` another of its players, and else gives why not and changes
   /// nothing.
   pub(crate) fn kick(&mut self, by: Id, kicked: Id) -> Result<(), Declined> {
-    if self.players.first().map(|creator| creator.id) != Some(by) {
-      Err(Declined::NotCreator)
-    } else if kicked == by {
+    self.ruled(by)?;
+    if kicked == by {
       Err(Declined::Creator)
     } else if !self.players.iter().any(|player| player.id == kicked) {
       Err(Declined::Absent)
     } else {
       self.leave(kicked);
       Ok(())
+    }
+  }
+
+  /// Takes the map or the mode of `change` in the settings, and starts a new round of the world on
+  /// it at once as the change of the player `by`, when he is the creator of the room and the game
+  /// holds the map, and else gives why not and changes nothing. Gives the new setting, as the
+  /// server prints it.
+  pub(crate) fn change(&mut self, by: Id, change: Change) -> Result<String, Declined> {
+    self.ruled(by)?;
+    let (changed, told) = match change {
+      Change::Map(id) => {
+        let (name, map) = id.map().ok_or(Declined::Map)?;
+        (self.settings.map, self.map) = (id, name);
+        (moves::Change::Map(map), format!("the map {name}"))
+      }
+      Change::Mode(mode) => {
+        self.settings.mode = mode;
+        (moves::Change::Mode, format!("the mode {mode:?}"))
+      }
+    };
+    self.world.change(by, changed);
+    Ok(told)
+  }
+
+  /// Gives why not when the player `by` is not the creator of the room.
+  fn ruled(&self, by: Id) -> Result<(), Declined> {
+    if self.players.first().map(|creator| creator.id) == Some(by) {
+      Ok(())
+    } else {
+      Err(Declined::NotCreator)
     }
   }
 
