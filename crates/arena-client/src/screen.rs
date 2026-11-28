@@ -12,11 +12,11 @@ use crate::font::{Family, Font, Glyphs, Writing, Written};
 use crate::hit;
 use crate::lobby::{Hall, Lobby};
 use crate::login::{Login, placed};
-use crate::menu::{Figure, Menu, Options, Roster};
+use crate::menu::{Figure, Menu, Options, Quality, Roster};
 use crate::paint::{Painter, Plan, Tile};
 use crate::picture::{self, Line, Mark, Picture};
 use crate::play::{Hit, Named, Shown};
-use crate::sprites::{self, Drawn};
+use crate::sprites::{self, Drawn, Frame};
 use crate::stage::{Part, fit};
 use crate::veil;
 use crate::view::View;
@@ -60,7 +60,8 @@ pub struct Screen<G> {
 }
 
 /// What the figure of a card of the menu is drawn for: its matrix from its units to pixels, the
-/// place of the units of the stage, its card in units, its steps, its opacity and its time.
+/// place of the units of the stage, its card in units, its steps, its opacity, its time and the
+/// quality of the graphics.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Pose {
   matrix: [f64; 6],
@@ -69,17 +70,18 @@ struct Pose {
   steps: u32,
   opacity: f64,
   time: f64,
+  quality: Quality,
 }
 
 impl Pose {
   /// What `figure` is drawn for on a stage whose units of `scale` pixels start at the pixel
-  /// `corner`.
-  fn of(figure: &Figure<'_>, placed @ (scale, corner): Placed) -> Self {
+  /// `corner`, at `quality`.
+  fn of(figure: &Figure<'_>, placed @ (scale, corner): Placed, quality: Quality) -> Self {
     let units = figure.matrix;
     let [x, y] = [0, 1].map(|axis| corner[axis] + units[axis + 4] * scale);
     let matrix = [units[0] * scale, units[1] * scale, units[2] * scale, units[3] * scale, x, y];
     let Figure { card, steps, opacity, time, .. } = *figure;
-    Self { matrix, placed, card, steps, opacity, time }
+    Self { matrix, placed, card, steps, opacity, time, quality }
   }
 }
 
@@ -162,7 +164,7 @@ impl<G: Glyphs + Writing> Screen<G> {
     let screen = view.size().map(f64::from);
     let mut kept = std::mem::take(&mut self.figures);
     for figure in menu.figures(roster.role) {
-      let pose = Pose::of(&figure, placed);
+      let pose = Pose::of(&figure, placed, options.quality);
       let at = kept.iter().position(|(drawn, _)| *drawn == pose);
       let tile =
         at.map_or_else(|| self.figure(&figure, &pose, screen), |at| kept.swap_remove(at).1);
@@ -176,7 +178,8 @@ impl<G: Glyphs + Writing> Screen<G> {
   /// the pixels of its card, with the pixel of its top left corner.
   #[expect(clippy::expect_used, reason = "the figure of a card lies on the stage, in few cells")]
   fn figure(&mut self, figure: &Figure<'_>, pose: &Pose, screen: [f64; 2]) -> (Tile, [i32; 2]) {
-    let drawn = sprites::figure(figure.clip, pose.matrix, screen, figure.time);
+    let frame = Frame { screen, time: figure.time, quality: pose.quality };
+    let drawn = sprites::figure(figure.clip, pose.matrix, frame);
     let drawn = drawn.expect("the figure of a card lies on the stage").faded(figure.opacity);
     let patch = drawn.patch;
     let (left, size) = extent(pose.placed, pose.card);
@@ -230,7 +233,7 @@ impl<G: Glyphs + Writing> Screen<G> {
     if let Some(down) = &shown.down {
       baked.push((self.down(view.size(), down.killer.as_deref()).clone(), [0, 0]));
     }
-    baked.extend(shown.hit.iter().map(|shown| self.hit(shown)));
+    baked.extend(shown.hit.iter().map(|hit| self.hit(hit, shown.quality)));
     baked.extend(self.feed(view.size(), &shown.feed));
     baked.extend(shown.pointer.iter().flat_map(|drawn| self.sprite(drawn)));
     let mut tiles: Vec<(&Tile, [i32; 2])> = spots
@@ -455,9 +458,10 @@ impl<G: Glyphs + Writing> Screen<G> {
     drawn
   }
 
-  /// The texture of the counter of the hits, with the pixel of its top left corner.
-  fn hit(&self, shown: &Hit) -> (Tile, [i32; 2]) {
-    let (picture, corner) = hit::picture(&shown.clip, shown.matrix, self.painter.font());
+  /// The texture of the counter of the hits at `quality`, with the pixel of its top left corner.
+  fn hit(&self, shown: &Hit, quality: Quality) -> (Tile, [i32; 2]) {
+    let font = self.painter.font();
+    let (picture, corner) = hit::picture(&shown.clip, shown.matrix, font, quality.detail());
     (self.painter.picture(&picture), corner)
   }
 
@@ -634,6 +638,7 @@ mod tests {
   use std::collections::{BTreeMap, BTreeSet};
 
   use arena_protocol::{Declined, Lobby as Listed, Room, RoomId, Said, Settings};
+  use arena_sim::clip::Clip;
   use arena_sim::map::FIRST;
   use arena_sim::moves::{Id, Line};
   use winit::keyboard::Key;
@@ -651,10 +656,10 @@ mod tests {
   use crate::cells::BACK;
   use crate::lobby::{Hall, Lobby};
   use crate::login::{Login, placed};
-  use crate::menu::{Menu, Options, Picked, Roster};
+  use crate::menu::{Menu, Options, Picked, Quality, Roster};
   use crate::picture::Mark;
   use crate::play::{Down, Hit, Named, Shown};
-  use crate::sprites::Drawn;
+  use crate::sprites::{self, Drawn, Frame};
   use crate::stage::{Part, fit};
   use crate::view::View;
 
@@ -997,7 +1002,8 @@ mod tests {
   /// its card, for a step of the world; the card, the number, the figure and the box of the ninja,
   /// then of the mage, as the pointer comes over each, and the parts of the mage again, with the
   /// thumb of the quality, as it moves to that slider; the thumb for the press and for the drag,
-  /// and none when the drag lets go at the value that it sets; each part of the room when the
+  /// and the three figures when the drag lets go at the value that it sets, since they draw at the
+  /// quality of the graphics; each part of the room when the
   /// player is its creator again; the back of each row that the pointer comes over or leaves, and
   /// none for a list; Change map and Change mode as the pointer comes over each and leaves it, and
   /// Change mode down; the figure of the warrior, Change mode, Kick and the backs of the two rows
@@ -1025,7 +1031,7 @@ mod tests {
       parts,
       [
         115, 0, 1, 1, 2, 0, 2, 2, 2, 1, 1, 1, 2, 3, 1, 20, 1, 1, 10, 7, 9, 12, 1, 10, 12, 12, 1, 1,
-        0, 20, 2, 2, 1, 1, 1, 1, 1, 5, 69, 0
+        3, 20, 2, 2, 1, 1, 1, 1, 1, 5, 69, 0
       ]
     );
     assert_eq!(
@@ -1033,7 +1039,7 @@ mod tests {
       [
         756_215, 0, 49_500, 49_500, 90_312, 0, 45_068, 5_481, 5_481, 1_225, 1_225, 4_256, 1_954,
         32_707, 30_160, 445_432, 103_298, 103_298, 66_533, 44_932, 45_175, 66_776, 36_300, 40_974,
-        81_412, 67_839, 1_225, 1_225, 0, 333_614, 1_954, 1_458, 729, 28_652, 28_652, 28_652,
+        81_412, 67_839, 1_225, 1_225, 108_900, 333_614, 1_954, 1_458, 729, 28_652, 28_652, 28_652,
         28_652, 97_659, 778_048, 0
       ]
     );
@@ -1273,7 +1279,7 @@ mod tests {
       opacity: 1.0,
       fill_opacity: 0.0,
     };
-    let patch = Patch { x0: 36.0, y0: 16.0, columns: 1, rows: 1, width: 8, height: 8 };
+    let patch = Patch { x0: 36.0, y0: 16.0, columns: 1, rows: 1, width: 8, height: 8, points: 4 };
     shown.pointer = Some(Drawn { patch, glyphs: vec![glyph], look: Look::PLAIN });
     let pixels = gpu.painted([80, 50], |target| screen.draw(&view, &shown, target));
     assert_eq!(at(&pixels, 37, 20), [255, 0, 0, 255]);
@@ -1503,7 +1509,7 @@ mod tests {
       opacity: 1.0,
       fill_opacity: 0.0,
     };
-    let patch = Patch { x0: 16.0, y0: 8.0, columns: 2, rows: 1, width: 8, height: 8 };
+    let patch = Patch { x0: 16.0, y0: 8.0, columns: 2, rows: 1, width: 8, height: 8, points: 4 };
     let plain = Drawn { patch, glyphs: vec![glyph], look: Look::PLAIN };
     let shown = Shown { sprites: vec![plain.clone()], ..Shown::default() };
     let pixels = gpu.painted([80, 50], |target| screen.draw(&view, &shown, target));
@@ -1520,5 +1526,46 @@ mod tests {
     assert_eq!(at(&pixels, 25, 12), [255, 0, 0, 255]);
     assert!(near != BACK && near[2] > BACK[2] && near[0] > BACK[0], "{near:?}");
     assert_eq!(at(&pixels, 79, 49), BACK);
+  }
+
+  /// A figure on a small view, and the counter of the hits at its fourth frame over a larger one,
+  /// at each quality: Medium and Low draw the figure with coarser cells and with no shadow under
+  /// its feet, and Low draws the word of the counter with no glow.
+  #[test]
+  fn medium_and_low_draw_the_figure_with_no_shadow_and_low_the_word_of_the_counter_with_no_glow() {
+    const QUALITIES: [Quality; 3] = [Quality::High, Quality::Medium, Quality::Low];
+    let gpu = Gpu::held();
+    let mut screen = Screen::new(gpu.painter(), Map { blocks: &[], ramps: &[], ..FIRST });
+    let mut view = View::new(&FIRST, [320, 200]);
+    let [width, height] = view.shown();
+    view.follow([-width / 2.0, -height / 2.0]);
+    let figures = QUALITIES.map(|quality| {
+      let frame = Frame { screen: [320.0, 200.0], time: 0.0, quality };
+      let sprites = sprites::figure(&Clip::figure(), view.matrix(), frame).into_iter().collect();
+      let shown = Shown { sprites, quality, ..Shown::default() };
+      let pixels = gpu.painted([320, 200], |target| screen.draw(&view, &shown, target));
+      [(159, 100), (156, 87), (150, 90)].map(|(x, y)| pixels[y * 320 + x])
+    });
+    assert_eq!(
+      figures,
+      [
+        [[106, 108, 113, 255], [136, 59, 51, 255], [178, 199, 200, 255]],
+        [[43, 47, 58, 255], [162, 85, 80, 255], [172, 191, 192, 255]],
+        [[43, 47, 58, 255], [148, 63, 56, 255], [111, 130, 133, 255]],
+      ]
+    );
+    let view = View::new(&FIRST, [700, 500]);
+    let mut counter = Counter::default();
+    counter.play();
+    for _ in 0..4 {
+      counter.step();
+    }
+    let clip = counter.shown().expect("the counter shows").clone();
+    let words = QUALITIES.map(|quality| {
+      let hit = Some(Hit { clip: clip.clone(), matrix: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0] });
+      let shown = Shown { hit, quality, ..Shown::default() };
+      gpu.painted([700, 500], |target| screen.draw(&view, &shown, target))[114 * 700 + 332]
+    });
+    assert_eq!(words, [[69, 75, 60, 255], [69, 75, 60, 255], [56, 61, 54, 255]]);
   }
 }

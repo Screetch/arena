@@ -13,10 +13,10 @@ use crate::feed::Feed;
 use crate::hit;
 use crate::hud::{self, Pointer, health};
 use crate::lobby::{Asked, Hall};
-use crate::menu::Roster;
+use crate::menu::{Quality, Roster};
 use crate::online::{Scene, Session, Transport};
 use crate::sample::mul;
-use crate::sprites::{Drawn, effect, figure, pack};
+use crate::sprites::{Drawn, Frame, effect, figure, pack};
 use crate::view::View;
 
 /// The most steps that one frame plays. A frame that owes more forgets the rest.
@@ -86,6 +86,8 @@ pub struct Shown {
   pub feed: Feed,
   /// The pointer of the game, while the pointer of the window stands over the play.
   pub pointer: Option<Drawn>,
+  /// The quality of the graphics of the frame, at which the screen draws the counter of the hits.
+  pub quality: Quality,
 }
 
 /// A player on the server, its intents, and the view that follows the camera on its fighter.
@@ -334,9 +336,9 @@ impl<T: Transport> Play<T> {
   /// fighters, of their shots, of their effects, of the drops and of the bar of the life of the
   /// player, in the order that they cover each other, the names of the fighters, the veil of the
   /// hits that wound the fighter, the screen of its death, the counter of the hits of its shots,
-  /// the log of the fights, and the pointer of the game. With no server, it gives the pointer
-  /// alone.
-  pub fn frame(&mut self, now: f64) -> Shown {
+  /// the log of the fights, and the pointer of the game, each at `quality`. With no server, it
+  /// gives the pointer alone.
+  pub fn frame(&mut self, now: f64, quality: Quality) -> Shown {
     self.session.hear(self.intents.role);
     if let Some(last) = self.last {
       self.owed += (now - last) * f64::from(FPS);
@@ -353,13 +355,13 @@ impl<T: Transport> Play<T> {
     self.stepped = steps;
     self.last = Some(now);
     self.view.follow(self.camera);
-    let screen = self.view.size().map(f64::from);
+    let frame = Frame { screen: self.view.size().map(f64::from), time: now % 1000.0, quality };
     let pointer = if self.over {
-      self.pointer.drawn(self.pixel, hud::scale(self.view.size()), screen)
+      self.pointer.drawn(self.pixel, hud::scale(self.view.size()), frame)
     } else {
       None
     };
-    let (sprites, names) = (self.sprites(now % 1000.0), self.names());
+    let (sprites, names) = (self.sprites(frame), self.names());
     let scene = self.session.scene();
     let veil = scene.as_ref().map_or(0.0, |scene| scene.veil);
     let death = scene.as_ref().and_then(|scene| scene.death);
@@ -367,7 +369,7 @@ impl<T: Transport> Play<T> {
       death.map(|death| Down { killer: death.killer.as_ref().map(|(_, name)| name.clone()) });
     let hit = scene.as_ref().and_then(|scene| self.hit(scene));
     let feed = scene.map(|scene| scene.feed.clone()).unwrap_or_default();
-    Shown { sprites, names, veil, down, hit, feed, pointer }
+    Shown { sprites, names, veil, down, hit, feed, pointer, quality }
   }
 
   /// The steps of the world that the last frame played.
@@ -421,10 +423,9 @@ impl<T: Transport> Play<T> {
     })
   }
 
-  fn sprites(&self, time: f64) -> Vec<Drawn> {
+  fn sprites(&self, frame: Frame) -> Vec<Drawn> {
     let Some(scene) = self.session.scene() else { return Vec::new() };
     let matrix = self.view.matrix();
-    let screen = self.view.size().map(f64::from);
     let [left, top] = self.camera;
     let [width, height] = self.view.shown();
     let near = |x: f64, y: f64| {
@@ -435,36 +436,36 @@ impl<T: Transport> Play<T> {
     };
     let mut drawn = Vec::new();
     for shot in scene.stuck.iter().filter(|shot| near(shot.clip.x, shot.clip.y)) {
-      drawn.extend(effect(shot.effect(), &shot.clip, matrix, screen, time));
+      drawn.extend(effect(shot.effect(), &shot.clip, matrix, frame));
     }
     let stamps = scene.drops.stamps().iter();
     for stamp in stamps.filter(|stamp| near(stamp.clip.x, stamp.clip.y)) {
-      drawn.extend(effect(stamp.effect, &stamp.clip, matrix, screen, time));
+      drawn.extend(effect(stamp.effect, &stamp.clip, matrix, frame));
     }
     for one in scene.packs.iter().filter(|one| near(one.x.into(), one.y.into())) {
-      drawn.extend(pack(one.kind, &one.clip(), matrix, screen, time));
+      drawn.extend(pack(one.kind, &one.clip(), matrix, frame));
     }
     for taking in scene.takes.iter().filter(|taking| near(taking.clip.x, taking.clip.y)) {
-      drawn.extend(pack(taking.pack.kind, &taking.clip, matrix, screen, time));
+      drawn.extend(pack(taking.pack.kind, &taking.clip, matrix, frame));
     }
     for fighter in scene.fighters.values() {
       let feet = mul(matrix, [1.0, 0.0, 0.0, 1.0, fighter.x + FEET[0], fighter.y + FEET[1]]);
-      let shown = figure(fighter.figure(), feet, screen, time);
+      let shown = figure(fighter.figure(), feet, frame);
       drawn.extend(shown.map(|shown| shown.faded(fighter.opacity())));
     }
     for shot in &scene.shots {
-      drawn.extend(effect(shot.effect(), &shot.clip, matrix, screen, time));
+      drawn.extend(effect(shot.effect(), &shot.clip, matrix, frame));
     }
     for spawn in &scene.effects {
-      drawn.extend(effect(spawn.effect, &spawn.clip, matrix, screen, time));
+      drawn.extend(effect(spawn.effect, &spawn.clip, matrix, frame));
     }
     let live = scene.drops.live().iter();
     for drop in live.filter(|drop| near(drop.clip.x, drop.clip.y)) {
-      drawn.extend(effect(drop.effect, &drop.clip, matrix, screen, time));
+      drawn.extend(effect(drop.effect, &drop.clip, matrix, frame));
     }
     let mine = scene.fighters.get(&scene.me);
     let bar = mine.and_then(|mine| {
-      let bar = health(mine.life, mine.most(), [mine.x, mine.y], matrix, screen);
+      let bar = health(mine.life, mine.most(), [mine.x, mine.y], matrix, frame);
       bar.map(|bar| bar.faded(mine.opacity()))
     });
     drawn.extend(bar);

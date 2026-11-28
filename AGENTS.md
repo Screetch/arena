@@ -60,7 +60,13 @@ Escape opens the menu over the view of the world, which goes on under it. The cl
 button of its player and sends these intents at once. While the menu shows, it takes each key and the wheel, and shows
 the pointer of the system, a hand over each part that a click uses. CONTINUE or Escape closes the menu, and "Exit to the
 lobby" takes the player back to the lobby. The menu sets the volume of the sound, with its button and its slider, and
-the quality of the graphics, High, Medium or Low, which the client keeps for the whole session: no sound plays yet. It
+the quality of the graphics, High, Medium or Low, which the client keeps for the whole session: no sound plays yet. The
+next frame draws at the quality that the player chose, in the native and in the web client. High draws each part of a
+frame of play. Medium measures each cell of a figure, of an effect, of a drop, of a pack, of the bar of life and of the
+pointer at 3 by 3 points in place of 4 by 4, and the figures cast no shadow. Low measures each cell at 2 by 2 points,
+the figures cast no shadow, and the word "HIT!" has no glow. In a busy fight, a frame at Medium does about 60 percent
+of the work of a frame at High on the processor, and a frame at Low about 30 percent. The quality changes only what the
+client draws, and never what it sends. It
 shows the players of the room, its creator first, with "(you)" after the name of the player, and the map and the mode of
 the room. Its creator chooses a row. Kick sends the kick of the player of that row and keeps the menu open, whose rows
 follow the players that the server sends next. Change map and Change mode send the map and the mode that their lists

@@ -13,6 +13,7 @@ use arena_sim::clip::{At, Book, Clip};
 
 use crate::cells::Patch;
 use crate::font::{Family, Writing};
+use crate::menu::Detail;
 use crate::picture::Picture;
 use crate::sample::{Matrix, mul, sample};
 use crate::shapes::{Word, shapes};
@@ -136,10 +137,15 @@ pub(crate) fn marks(clip: &Clip, matrix: Matrix) -> Vec<Mark<'_>> {
 /// The picture of `clip`, the clip of a counter at its frame, through `matrix`, which scales and
 /// moves the units of its stage to the pixels of the screen with no turn, with the pixel of its
 /// top left corner on the screen. The shapes of the streak show as the shapes of the clips measure
-/// them, at 4 by 4 points in each pixel. Each letter of the word shows at the place of its left
-/// edge on its baseline, in Arial, else Helvetica, else the sans-serif font of the system, as
-/// `writing` gives it, over its glow.
-pub(crate) fn picture(clip: &Clip, matrix: Matrix, writing: &impl Writing) -> (Picture, [i32; 2]) {
+/// them, at the points in each pixel that `detail` gives. Each letter of the word shows at the
+/// place of its left edge on its baseline, in Arial, else Helvetica, else the sans-serif font of
+/// the system, as `writing` gives it, over its glow when `detail` keeps it.
+pub(crate) fn picture(
+  clip: &Clip,
+  matrix: Matrix,
+  writing: &impl Writing,
+  detail: Detail,
+) -> (Picture, [i32; 2]) {
   let at = mul(matrix, [1.0, 0.0, 0.0, 1.0, clip.x, clip.y]);
   let low = point(at, [BOX[0], BOX[1]]).map(f64::floor);
   let high = point(at, [BOX[2], BOX[3]]).map(f64::ceil);
@@ -150,8 +156,9 @@ pub(crate) fn picture(clip: &Clip, matrix: Matrix, writing: &impl Writing) -> (P
     match mark {
       Mark::Shape { clip, matrix, alpha } => {
         let (columns, rows) = (size[0], size[1]);
-        let patch = Patch { x0: low[0], y0: low[1], columns, rows, width: 1, height: 1 };
-        let covers = sample(clip, matrix, true, &patch);
+        let points = detail.points;
+        let patch = Patch { x0: low[0], y0: low[1], columns, rows, width: 1, height: 1, points };
+        let covers = sample(clip, matrix, true, &patch, detail.shadows);
         picture
           .shade(|[x, y]| covers[(y * width + x) as usize].map(|cover| f64::from(cover) * alpha));
       }
@@ -162,7 +169,9 @@ pub(crate) fn picture(clip: &Clip, matrix: Matrix, writing: &impl Writing) -> (P
           let written = writing.write(letter, Family::Arial.into(), size);
           let [left, baseline] = point(matrix, [*x, word.baseline]);
           let place = [left - low[0], baseline - written.ascent - low[1]];
-          picture.shadow(&written, place, glow.blur / 2.0, glow.colour, glow.opacity * opacity);
+          if detail.glow {
+            picture.shadow(&written, place, glow.blur / 2.0, glow.colour, glow.opacity * opacity);
+          }
           picture.faded(&written, place, colour, opacity);
         }
       }

@@ -2,6 +2,7 @@ use arena_sim::clip::Book;
 
 use super::{Counter, Mark, corner, marks, picture};
 use crate::gpu::Halves;
+use crate::menu::Quality;
 use crate::sample::{invert, mul};
 use crate::shapes::{Fill, shapes};
 
@@ -128,7 +129,9 @@ fn pixels(steps: usize) -> (Vec<[u8; 4]>, [i32; 2]) {
   for _ in 0..steps {
     counter.step();
   }
-  let (drawn, corner) = picture(&counter.clip, [1.0, 0.0, 0.0, 1.0, 0.0, 0.0], &Halves::default());
+  let detail = Quality::High.detail();
+  let (drawn, corner) =
+    picture(&counter.clip, [1.0, 0.0, 0.0, 1.0, 0.0, 0.0], &Halves::default(), detail);
   assert_eq!(drawn.size(), [105, 53]);
   (drawn.bytes(), corner)
 }
