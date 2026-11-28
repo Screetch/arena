@@ -4,9 +4,9 @@
 //! fact of the world, and the server sends the state of the world. A player who signs in enters
 //! the lobby of the server, where he reads the [`Lobby`] and its chat. From there he creates a
 //! room with its [`Settings`], joins one or quick joins one, and the server sends him the state of
-//! the world of his room alone until he leaves it. The messages travel as the
-//! binary messages of a WebSocket, the same for the native client and for the web client, and this
-//! crate holds no socket.
+//! the world of his room alone until he leaves it, or until its creator kicks him out of it. The
+//! messages travel as the binary messages of a WebSocket, the same for the native client and for
+//! the web client, and this crate holds no socket.
 //!
 //! The world steps at [`FPS`] steps a second on the server, which sends a state after each
 //! [`STATE_EVERY`] steps. Each state is whole and does not depend on an earlier one, so a state
@@ -27,7 +27,7 @@ use serde::{Deserialize, Serialize};
 
 /// The version of the protocol. It comes first in a hello and in a welcome, and a side that
 /// decodes one of another version gives [`Error::Version`].
-pub const VERSION: u16 = 12;
+pub const VERSION: u16 = 13;
 
 /// The most characters of a name.
 pub const NAME_MOST: usize = 12;
@@ -64,7 +64,8 @@ const STATE: u32 = 1;
 pub enum Client {
   /// The first message of a client.
   Hello(Hello),
-  /// The intents of its player, in a room.
+  /// The intents of its player, in a room. The intents of a player in the lobby, as one whom the
+  /// creator of his room kicked while his client still played, change nothing.
   Intents(Steps),
   /// The player in the lobby creates a room with the settings, which [`settled`] checks, and
   /// enters it at once.
@@ -74,10 +75,16 @@ pub enum Client {
   /// The player in the lobby enters a room with a free place, which the server chooses at random,
   /// else a room that the server creates for him.
   QuickJoin,
-  /// The player in a room goes back to the lobby.
+  /// The player in a room goes back to the lobby. A player in the lobby, as one whom the creator
+  /// of his room kicked while his client still played, gets nothing for it.
   Leave,
   /// The player in the lobby says a line in its chat, which [`spoken`] checks.
   Chat(String),
+  /// The creator of a room takes the player of the id out of it, back to the lobby, from which he
+  /// can enter it again. The server declines it from another player of the room, for the creator
+  /// himself, and for an id that is not in the room. A player in the lobby, as one whom the
+  /// creator kicked while his client still played, gets nothing for it.
+  Kick(Id),
 }
 
 /// The first message of a client: the version of its protocol, the role that its player
@@ -119,12 +126,16 @@ pub enum Server {
   Chat(Vec<Said>),
   /// The player entered the room, which the lobby listed as this when he entered it.
   Entered(Room),
-  /// The server refuses a request of the player in the lobby, who stays there.
+  /// The server refuses a request of the player, who stays where he is.
   Declined(Declined),
   /// The players of the room of the player, in the order in which they entered it, so that the
   /// first is its creator: when he enters the room, then each time a player enters it or leaves it.
   /// The player finds himself by the id that his welcome gave.
   Roster(Vec<Member>),
+  /// The creator of the room of the player kicked him, and he stands in the lobby again: the room,
+  /// as the lobby lists it after the kick. The lobby and its last lines of the chat come next, as
+  /// after a leave.
+  Kicked(Room),
 }
 
 /// The answer of the server to a hello: the version of its protocol, then its answer.
@@ -313,7 +324,7 @@ pub struct Said {
   pub line: String,
 }
 
-/// Why the server refuses a request of a player in the lobby.
+/// Why the server refuses a request of a player.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, thiserror::Error)]
 pub enum Declined {
   /// The room to join holds its limit of players.
@@ -346,6 +357,15 @@ pub enum Declined {
   /// The game holds no map of the id of the room to create.
   #[error("the game holds no such map")]
   Map,
+  /// The player who kicks is not the creator of his room.
+  #[error("only the creator of the room kicks a player")]
+  NotCreator,
+  /// The creator kicks himself.
+  #[error("the creator cannot kick himself")]
+  Creator,
+  /// No player of the room holds the id to kick.
+  #[error("the player is not in the room")]
+  Absent,
 }
 
 /// The state of the world for one client: the part that differs for each client, then the part

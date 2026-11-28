@@ -71,7 +71,7 @@ fn said(name: &str, line: &str) -> Said {
 
 /// The lines of the chat of the lobby of `session`, while it shows.
 fn chat(session: &Scripted) -> Option<Vec<String>> {
-  Some(session.lobby()?.lines().collect())
+  Some(session.lobby()?.lines().map(|(line, _)| line).collect())
 }
 
 fn sent(session: &Scripted) -> Vec<Client> {
@@ -268,6 +268,32 @@ fn escape_in_a_room_sends_one_leave_and_the_lobby_shows_again_with_its_chat() {
   let lines = ["Bob: hi", "Bob: hi", "Ann: yo", "Ann: yo"].map(str::to_owned);
   assert_eq!((session.playing(), chat(&session)), (false, Some(lines.to_vec())));
   assert_eq!(session.title(), "arena: lobby");
+}
+
+/// A kick that comes in a room, or while a leave waits for the server, shows the lobby again, whose
+/// chat tells the player from which room, before the lines that the lobby said since he left it.
+#[test]
+fn a_kick_shows_the_lobby_again_and_its_chat_says_from_which_room() {
+  for leaving in [false, true] {
+    let mut session = welcomed(false);
+    hear(&mut session, message(&Server::Lobby(Lobby::default())));
+    hear(&mut session, message(&Server::Chat(vec![said("Bob", "hi")])));
+    session.ask(Asked::Quick);
+    hear(&mut session, message(&Server::Entered(room())));
+    if leaving {
+      session.back();
+    }
+    sent(&session);
+    hear(&mut session, message(&Server::Kicked(room())));
+    assert_eq!((session.playing(), session.title().as_str()), (false, "arena: lobby"));
+    hear(&mut session, message(&Server::Lobby(Lobby::default())));
+    hear(&mut session, message(&Server::Chat(vec![said("Bob", "hi"), said("Ann", "yo")])));
+    session.step(idle());
+    session.ask(Asked::Quick);
+    let lines = ["Bob: hi", "You were kicked from Quiet Harbor", "Ann: yo"].map(str::to_owned);
+    assert_eq!(chat(&session), Some(lines.to_vec()));
+    assert_eq!((sent(&session), session.ended()), (vec![Client::QuickJoin], None));
+  }
 }
 
 /// A roster that comes while the leave waits for the server still counts, and the lobby drops it.

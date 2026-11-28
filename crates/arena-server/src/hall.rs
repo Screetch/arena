@@ -118,8 +118,9 @@ impl Hall {
   }
 
   /// Hears a message of the client of the link `id`: first its hello, then the requests of its
-  /// player in the lobby, or the intents and the leave of its player in a room. Any other message
-  /// ends the link.
+  /// player in the lobby, or the intents, the leave and the kicks of its player in a room. A
+  /// request of a room from a player in the lobby does nothing, since the client of a player whom
+  /// the creator kicked plays on until it learns of the kick. Any other message ends the link.
   pub(crate) fn hear(&mut self, id: Id, bytes: &[u8]) -> Vec<Do> {
     let message = Client::decode(bytes);
     let mut done = Vec::new();
@@ -138,6 +139,10 @@ impl Hall {
         (Place::Room(room), Ok(Client::Leave)) => {
           self.exit(id, room, &mut done);
           self.arrive(id, &mut done);
+        }
+        (Place::Room(room), Ok(Client::Kick(kicked))) => self.kick(id, room, kicked, &mut done),
+        (Place::Lobby(_), Ok(Client::Intents(_) | Client::Leave | Client::Kick(_))) => {
+          return done;
         }
         (Place::Lobby(_), Ok(Client::Create(settings))) => self.create(id, settings, &mut done),
         (Place::Lobby(_), Ok(Client::Join(room))) => self.join(id, room, &mut done),
@@ -314,6 +319,25 @@ impl Hall {
     } else {
       held.roster(done);
     }
+  }
+
+  /// Lets the player `id`, in the room `room`, take the player `kicked` out of it and put him back
+  /// in the lobby, who learns that the creator kicked him and from which room, unless
+  /// [`Room::kick`] declines it.
+  fn kick(&mut self, id: Id, room: RoomId, kicked: Id, done: &mut Vec<Do>) {
+    let held = self.rooms.get_mut(&room).expect("a room of a player");
+    if let Err(refused) = held.kick(id, kicked) {
+      done.push(declined(id, refused));
+      return;
+    }
+    held.roster(done);
+    done.push(Do::Send(kicked, Server::Kicked(held.listed(room)).encode()));
+    let (creator, player) = (&self.players[&id].name, &self.players[&kicked].name);
+    let (by, out, name) = (id.0, kicked.0, held.name());
+    done.push(Do::Say(format!(
+      "player {by} {creator} kicks the player {out} {player} out of the room {name}"
+    )));
+    self.arrive(kicked, done);
   }
 
   /// Sends the line of the player `id` to each player in the lobby, unless [`spoken`] refuses it.

@@ -102,7 +102,7 @@ fn a_message_out_of_its_turn_ends_its_link() {
     let id = hall.open();
     assert_eq!(hall.hear(id, &bytes), [Do::End(id)]);
   }
-  let lobby = [hello(VERSION, 1, "Again"), still(), Client::Leave.encode()];
+  let lobby = [hello(VERSION, 1, "Again")];
   let room = [create(), Client::QuickJoin.encode(), Client::Chat("Hi".to_owned()).encode()];
   for (count, (bytes, enters)) in lobby
     .into_iter()
@@ -281,4 +281,31 @@ fn a_create_says_the_name_and_the_settings_of_the_room() {
                  4 players, 100 kills and the packs off";
   let entered = "player 1 One enters the room Mine";
   assert_eq!(said, [Do::Say(created.to_owned()), Do::Say(entered.to_owned())]);
+}
+
+/// The intents, the leave and the kick of a player in the lobby, which the client of a kicked
+/// player sends until it learns of the kick, change nothing and end no link.
+#[test]
+fn a_request_of_a_room_from_a_player_in_the_lobby_does_nothing() {
+  let mut hall = Hall::new(Placing::Spots);
+  let id = signed(&mut hall, "One");
+  for bytes in [still(), Client::Leave.encode(), Client::Kick(id).encode()] {
+    assert_eq!(hall.hear(id, &bytes), []);
+  }
+  assert!(hall.players.contains_key(&id));
+}
+
+#[test]
+fn a_kick_says_the_names_of_the_creator_of_the_player_and_of_the_room() {
+  let mut hall = Hall::new(Placing::Spots);
+  let (one, two) = (signed(&mut hall, "One"), signed(&mut hall, "Two"));
+  hall.hear(one, &create());
+  hall.hear(two, &Client::Join(RoomId(1)).encode());
+  let said: Vec<Do> = hall
+    .hear(one, &Client::Kick(two).encode())
+    .into_iter()
+    .filter(|one| matches!(one, Do::Say(_)))
+    .collect();
+  let kicked = "player 1 One kicks the player 2 Two out of the room Mine";
+  assert_eq!(said, [Do::Say(kicked.to_owned())]);
 }

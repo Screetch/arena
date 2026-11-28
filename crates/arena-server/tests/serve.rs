@@ -916,3 +916,65 @@ fn the_signal_sigterm_stops_the_binary_with_the_exit_code_0() {
     (Some(0), "arena-server listens on ws://127.0.0.1:0\narena-server stops\n")
   );
 }
+
+/// The creator kicks a player: the others get their new list, and the kicked player stands in the
+/// lobby, learns from which room, sees it there and joins it again. The intents that his client
+/// sent before it learnt of the kick change nothing.
+#[tokio::test]
+async fn the_creator_kicks_a_player_to_the_lobby_from_which_he_joins_the_room_again() {
+  let address = started().await;
+  let (mut one, first) = signed(address, "One").await;
+  lobby(&mut one).await;
+  entered(&mut one, &create("Mine")).await;
+  let (mut two, second) = signed(address, "Two").await;
+  lobby(&mut two).await;
+  entered(&mut two, &Client::Join(RoomId(1))).await;
+  let (mut three, third) = signed(address, "Three").await;
+  lobby(&mut three).await;
+  entered(&mut three, &Client::Join(RoomId(1))).await;
+  let all = members(&[(first, "One"), (second, "Two"), (third, "Three")]);
+  for (socket, count) in [(&mut one, 3), (&mut two, 2), (&mut three, 1)] {
+    for _ in 1..count {
+      roster(socket).await;
+    }
+    assert_eq!(roster(socket).await, all);
+  }
+  send(&mut one, &Client::Kick(second)).await;
+  let stay = members(&[(first, "One"), (third, "Three")]);
+  assert_eq!((roster(&mut one).await, roster(&mut three).await), (stay.clone(), stay));
+  let left = room(1, "Mine", "One", 2);
+  assert_eq!(heard(&mut two).await, Server::Kicked(left.clone()));
+  assert_eq!(lobby(&mut two).await, listed(vec![left], &["Two"]));
+  send(&mut two, &steps(1)).await;
+  assert_eq!(entered(&mut two, &Client::Join(RoomId(1))).await, room(1, "Mine", "One", 3));
+  let again = members(&[(first, "One"), (third, "Three"), (second, "Two")]);
+  for socket in [&mut one, &mut two, &mut three] {
+    assert_eq!(roster(socket).await, again);
+  }
+}
+
+/// The server declines a kick from a player who is not the creator, of the creator himself and of
+/// a player who is not in the room, and the room keeps each of its players.
+#[tokio::test]
+async fn a_kick_from_another_player_of_the_creator_or_of_a_stranger_is_declined() {
+  let address = started().await;
+  let (mut one, first) = signed(address, "One").await;
+  lobby(&mut one).await;
+  entered(&mut one, &create("Mine")).await;
+  let (mut two, second) = signed(address, "Two").await;
+  lobby(&mut two).await;
+  entered(&mut two, &Client::Join(RoomId(1))).await;
+  let (mut apart, stranger) = signed(address, "Apart").await;
+  lobby(&mut apart).await;
+  send(&mut two, &Client::Kick(first)).await;
+  assert_eq!(told(&mut two).await, Server::Declined(Declined::NotCreator));
+  for (kicked, refused) in [(first, Declined::Creator), (stranger, Declined::Absent)] {
+    send(&mut one, &Client::Kick(kicked)).await;
+    assert_eq!(told(&mut one).await, Server::Declined(refused));
+  }
+  entered(&mut apart, &Client::Join(RoomId(1))).await;
+  let all = members(&[(first, "One"), (second, "Two"), (stranger, "Apart")]);
+  for socket in [&mut one, &mut two, &mut apart] {
+    assert_eq!(roster(socket).await, all);
+  }
+}

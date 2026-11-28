@@ -13,7 +13,8 @@
 //! line of the log of the fights that a shown step started enters the log of the player, a hit
 //! that wounds the fighter of the player shows the red veil, and the death of that fighter keeps
 //! the name of its killer. The client keeps the players of its room as the server said them last,
-//! until the player goes back to the lobby.
+//! until the player goes back to the lobby, or until the creator of the room kicks him there, which
+//! the chat of the lobby tells him.
 //! No code here waits for a message, reads a clock or starts a thread: the frames give the time,
 //! and the transport gives what came.
 
@@ -474,6 +475,11 @@ impl Joined {
       }
       (Place::Room(playing) | Place::Leaving(playing), Server::Roster(roster)) => {
         playing.roster = roster;
+      }
+      (Place::Room(_) | Place::Leaving(_), Server::Kicked(room)) => {
+        self.place = Place::Lobby;
+        self.arrival = Arrival::Lobby;
+        self.hall.kicked(room.settings.name);
       }
       (Place::Asking | Place::Creating, Server::Entered(_)) => {
         self.place = Place::Room(Box::default());

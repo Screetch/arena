@@ -6,7 +6,7 @@ use std::collections::VecDeque;
 use std::mem;
 
 use arena_protocol::{
-  self as protocol, Member, RoomId, STATE_EVERY, Server, Settings, Shared, Steps,
+  self as protocol, Declined, Member, RoomId, STATE_EVERY, Server, Settings, Shared, Steps,
 };
 use arena_sim::moves::{Id, Intents, Placing, Seeded, Start, World};
 
@@ -100,6 +100,22 @@ impl Room {
   pub(crate) fn leave(&mut self, id: Id) {
     self.world.remove(id);
     self.players.retain(|player| player.id != id);
+  }
+
+  /// Takes the player `kicked` and his fighter out of the room, as a leave does, when the player
+  /// `by` is its creator and `kicked` another of its players, and else gives why not and changes
+  /// nothing.
+  pub(crate) fn kick(&mut self, by: Id, kicked: Id) -> Result<(), Declined> {
+    if self.players.first().map(|creator| creator.id) != Some(by) {
+      Err(Declined::NotCreator)
+    } else if kicked == by {
+      Err(Declined::Creator)
+    } else if !self.players.iter().any(|player| player.id == kicked) {
+      Err(Declined::Absent)
+    } else {
+      self.leave(kicked);
+      Ok(())
+    }
   }
 
   /// Sends each player of the room its players, in the order in which they entered it.
