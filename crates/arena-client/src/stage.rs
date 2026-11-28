@@ -4,7 +4,7 @@
 
 use std::mem;
 
-use winit::keyboard::{Key, NamedKey};
+use winit::keyboard::{Key, KeyCode, NamedKey, PhysicalKey};
 
 use crate::creation::Creation;
 use crate::lobby::{Asked, Cursor, Hall, Lobby};
@@ -80,7 +80,7 @@ impl<T: Transport> Stage<T> {
     let creation = None;
     let mut stage = Self { login, lobby, creation, play, size, pointer, signing, quick };
     if name.is_some() {
-      stage.key(&Key::Named(NamedKey::Enter), true, true);
+      stage.key(PhysicalKey::Code(KeyCode::Enter), &Key::Named(NamedKey::Enter), true, true);
     }
     stage
   }
@@ -127,16 +127,18 @@ impl<T: Transport> Stage<T> {
     self.play.resize(size);
   }
 
-  /// Holds or lets go `key`, held with no modifier when `plain`. On the sign-in screen, a key
-  /// that ends a name that the server changed ends the connection too. The play lets go each key
-  /// that the player lets go, so that no key stays held in it while the lobby shows.
-  pub fn key(&mut self, key: &Key, pressed: bool, plain: bool) {
+  /// Holds or lets go a key that the window gives at `place` on the keyboard as `key`, held with
+  /// no modifier when `plain`. The play takes it by its place or by its key, and the other screens
+  /// by its key. On the sign-in screen, a key that ends a name that the server changed ends the
+  /// connection too. The play lets go each key that the player lets go, so that no key stays held
+  /// in it while the lobby shows.
+  pub fn key(&mut self, place: PhysicalKey, key: &Key, pressed: bool, plain: bool) {
     if self.signing {
       if pressed {
         self.sign(key, plain);
       }
     } else if self.play.lobby().is_none() || !pressed {
-      self.play.key(key, pressed);
+      self.play.key(place, key, pressed);
     } else if let Some(creation) = &mut self.creation {
       let chosen = creation.key(key, plain);
       self.chose(chosen);

@@ -220,7 +220,7 @@ impl ApplicationHandler<Opened> for Client {
       WindowEvent::ModifiersChanged(modifiers) => open.plain = plain(modifiers),
       WindowEvent::KeyboardInput { event, .. } => {
         let pressed = event.state == ElementState::Pressed;
-        open.stage.key(&event.logical_key, pressed, open.plain);
+        open.stage.key(event.physical_key, &event.logical_key, pressed, open.plain);
       }
       WindowEvent::CursorMoved { position, .. } => open.stage.point([position.x, position.y]),
       WindowEvent::CursorLeft { .. } => open.stage.leave_window(),
