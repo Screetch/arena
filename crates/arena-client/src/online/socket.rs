@@ -159,7 +159,7 @@ mod tests {
 
   use super::Socket;
   use crate::creation::Creation;
-  use crate::font::Family;
+  use crate::font::Font;
   use crate::lobby::{Asked, Lobby};
   use crate::menu::{Menu, Options, Picked, Roster};
   use crate::online::{Heard, Seen, Session, Transport};
@@ -302,7 +302,7 @@ mod tests {
         _ => false,
       })
     }
-    let width = |text: &str, _: Family, _: f64| f64::from(u16::try_from(text.len()).unwrap_or(0));
+    let width = |text: &str, _: Font, _: f64| f64::from(u16::try_from(text.len()).unwrap_or(0));
     session.lobby().is_some_and(|hall| {
       Lobby::default().parts(hall, width).iter().any(|part| holds(&part.marks, wanted))
     })
@@ -358,7 +358,7 @@ mod tests {
   /// What a click at the point `at` of the menu of `session` picks.
   fn picked(menu: &mut Menu, session: &Session<Socket>, at: [f64; 2]) -> Option<Picked> {
     let (me, players) = session.roster().expect("the player is in a room");
-    let roster = Roster { me, players };
+    let roster = Roster { me, players, role: 1 };
     menu.press(at, roster);
     menu.release(at, roster, &mut Options::default())
   }

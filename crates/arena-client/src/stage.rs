@@ -290,7 +290,7 @@ impl<T: Transport> Stage<T> {
     if let Some(menu) = &mut self.menu {
       if !pressed {
         self.play.key(place, key, false);
-      } else if let Some(picked) = menu.key(key) {
+      } else if let Some(picked) = menu.key(place, key) {
         self.picked(Some(picked));
       }
       return;
@@ -317,11 +317,12 @@ impl<T: Transport> Stage<T> {
     }
   }
 
-  /// Does what the player picked on the menu: a kick goes to the server and the menu stays, and
-  /// else the menu closes, with the change of the room or the leave for the lobby sent. The play
-  /// takes the pointer where it stands.
+  /// Does what the player picked on the menu: a role goes to the fighter and a kick to the server,
+  /// and the menu stays, else the menu closes, with the change of the room or the leave for the
+  /// lobby sent. The play takes the pointer where it stands.
   fn picked(&mut self, picked: Option<Picked>) {
     match picked {
+      Some(Picked::Role(role)) => return self.play.choose(role),
       Some(Picked::Continue) => {}
       Some(Picked::Exit) => self.play.back(),
       Some(Picked::Change(change)) => self.play.change(change),

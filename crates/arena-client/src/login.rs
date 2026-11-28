@@ -7,7 +7,7 @@ use std::mem;
 use arena_protocol::{Misnamed, NAME_MOST, named};
 use winit::keyboard::{Key, NamedKey};
 
-use crate::font::Family;
+use crate::font::{Family, Font};
 use crate::picture::{Anchor, Line, Mark};
 use crate::stage::{Part, STAGE, fit};
 
@@ -184,10 +184,10 @@ impl Login {
   /// The parts that draw the box, in their order: the ground, the button, the fault when the box
   /// shows one, the frame of the field, which a fault turns red, the text of the field, and its
   /// caret while it blinks on. `width` gives the advance in units of
-  /// a text in a font of a family and a size in units. The box grows down when it shows a fault, by
+  /// a text in a font and a size in units. The box grows down when it shows a fault, by
   /// one line for each line that the message wraps to: a message that is wider than the box wraps
   /// at its spaces, and a word that is wider than a line breaks between its characters.
-  pub fn parts(&self, width: impl Fn(&str, Family, f64) -> f64) -> Vec<Part> {
+  pub fn parts(&self, width: impl Fn(&str, Font, f64) -> f64) -> Vec<Part> {
     let lines = self.lines(&width);
     let [x, y, w, h] = FIELD;
     let ground = vec![
@@ -214,7 +214,7 @@ impl Login {
     parts.push(Part { rect: FIELD, marks: vec![frame] });
     parts.push(Part { rect: [x + 1.0, y + 1.0, w - 2.0, h - 2.0], marks: vec![typed] });
     if self.blink < BLINK / 2 {
-      let caret = (x + 4.0 + width(&self.value, Family::Arial, 15.0) + 1.0).min(x + w - 3.0);
+      let caret = (x + 4.0 + width(&self.value, Family::Arial.into(), 15.0) + 1.0).min(x + w - 3.0);
       let rect = [caret, y + 3.0, 1.0, h - 6.0];
       parts.push(Part { rect, marks: vec![Mark::Fill { rect, colour: BLACK }] });
     }
@@ -222,9 +222,9 @@ impl Login {
   }
 
   /// The lines of the message of the fault, each as wide as the box allows, or none with no fault.
-  fn lines(&self, width: &impl Fn(&str, Family, f64) -> f64) -> Vec<String> {
+  fn lines(&self, width: &impl Fn(&str, Font, f64) -> f64) -> Vec<String> {
     self.fault.as_ref().map_or_else(Vec::new, |fault| {
-      wrap(&fault.message(), |line| width(line, Family::Arial, 12.0) <= FAULT_WIDTH)
+      wrap(&fault.message(), |line| width(line, Family::Arial.into(), 12.0) <= FAULT_WIDTH)
     })
   }
 
@@ -333,7 +333,7 @@ fn wrap(text: &str, fits: impl Fn(&str) -> bool) -> Vec<String> {
 }
 
 fn text(text: &str, at: [f64; 2], size: f64, colour: [u8; 3], anchor: Anchor) -> Mark {
-  Mark::Text(Line { text: text.to_owned(), at, family: Family::Arial, size, colour, anchor })
+  Mark::Text(Line { text: text.to_owned(), at, font: Family::Arial.into(), size, colour, anchor })
 }
 
 #[cfg(test)]

@@ -1,17 +1,17 @@
 use arena_protocol::{Change, Declined, MapId, Member, Mode};
 use arena_sim::moves::Id;
-use winit::keyboard::{Key, NamedKey};
+use winit::keyboard::{Key, KeyCode, NamedKey, PhysicalKey};
 
 use super::{Menu, Options, Picked, Quality, Roster};
 use crate::creation::combo;
-use crate::font::Family;
+use crate::font::{Family, Font};
 use crate::lobby::Cursor;
-use crate::picture::{Anchor, Line, Mark, outline};
+use crate::picture::{Anchor, Line, Mark, curve, outline};
 use crate::stage::Part;
 
 /// The advance of a text, as the drawing that the expected values come from measures it: 7 units
 /// for each character.
-fn width(text: &str, _: Family, _: f64) -> f64 {
+fn width(text: &str, _: Font, _: f64) -> f64 {
   7.0 * f64::from(u16::try_from(text.chars().count()).expect("a line is short"))
 }
 
@@ -38,7 +38,7 @@ fn players(count: usize) -> Vec<Member> {
 }
 
 fn roster(players: &[Member], me: u32) -> Roster<'_> {
-  Roster { me: Id(me), players }
+  Roster { me: Id(me), players, role: 1 }
 }
 
 fn parts(menu: &Menu, roster: Roster<'_>, options: Options) -> Vec<Part> {
@@ -56,12 +56,12 @@ fn click(
 }
 
 fn text(words: &str, at: [f64; 2], size: f64, colour: [u8; 3], anchor: Anchor) -> Mark {
-  Mark::Text(Line { text: words.to_owned(), at, family: Family::Arial, size, colour, anchor })
+  Mark::Text(Line { text: words.to_owned(), at, font: Family::Arial.into(), size, colour, anchor })
 }
 
 /// The part of a line of text alone, in its box.
 fn alone(words: &str, [x, y]: [f64; 2], size: f64, colour: [u8; 3]) -> Part {
-  let rect = [x, y - size, width(words, Family::Arial, size), 1.25 * size];
+  let rect = [x, y - size, width(words, Family::Arial.into(), size), 1.25 * size];
   Part { rect, marks: vec![text(words, [x, y], size, colour, Anchor::Baseline)] }
 }
 
@@ -249,10 +249,13 @@ impl Shape {
       mute(self.mute, self.muted),
       thumb([72.0, 259.0], self.thumbs[0].0, self.thumbs[0].1),
       thumb([170.0, 259.0], self.thumbs[1].0, self.thumbs[1].1),
+    ];
+    parts.extend(classes(1, None));
+    parts.extend([
       alone(title, [262.0, 72.0], 16.0, HEAD),
       alone("Map:", [262.0, 211.0], 13.5, head),
       alone("Mode:", [262.0, 245.0], 13.5, head),
-    ];
+    ]);
     parts.extend(rows(&self.names, self.chosen, self.over, self.host));
     let kick = self.kick.map_or_else(|| (RED_UP, true), |look| (look, false));
     parts.push(button([562.0, 88.0, 110.0, 23.0], "Kick", kick.0, kick.1));
@@ -345,7 +348,7 @@ fn the_ground_draws_the_veil_the_bar_the_panels_the_heads_the_rails_and_the_help
   let texts: Vec<(String, [f64; 2], f64, Family)> = ground.marks[29..]
     .iter()
     .filter_map(|mark| match mark {
-      Mark::Text(line) => Some((line.text.clone(), line.at, line.size, line.family)),
+      Mark::Text(line) => Some((line.text.clone(), line.at, line.size, line.font.family)),
       _ => None,
     })
     .collect();
@@ -506,7 +509,7 @@ fn a_guest_who_clicks_a_part_of_the_room_sees_the_note_which_fades_in_its_last_2
   for _ in 0..10 {
     menu.tick();
   }
-  assert_eq!(parts(&menu, roster(&four, 1), options).len(), 26);
+  assert_eq!(parts(&menu, roster(&four, 1), options).len(), 50);
   menu.tick();
   assert_eq!(menu.note, None);
 }
@@ -544,8 +547,9 @@ fn continue_escape_and_exit_pick_and_a_press_out_of_its_part_picks_nothing() {
   let mut menu = Menu::default();
   assert_eq!(click(&mut menu, CONTINUE, roster(&four, 1), &mut options), Some(Picked::Continue));
   assert_eq!(click(&mut menu, EXIT, roster(&four, 1), &mut options), Some(Picked::Exit));
-  assert_eq!(menu.key(&Key::Named(NamedKey::Escape)), Some(Picked::Continue));
-  assert_eq!(menu.key(&Key::Character("a".into())), None);
+  let escape = PhysicalKey::Code(KeyCode::Escape);
+  assert_eq!(menu.key(escape, &Key::Named(NamedKey::Escape)), Some(Picked::Continue));
+  assert_eq!(menu.key(PhysicalKey::Code(KeyCode::KeyA), &Key::Character("a".into())), None);
   menu.press(CONTINUE, roster(&four, 1));
   assert_eq!(menu.release(EXIT, roster(&four, 1), &mut options), None);
   assert_eq!(menu.cursor(), Cursor::Hand);
@@ -557,4 +561,233 @@ fn continue_escape_and_exit_pick_and_a_press_out_of_its_part_picks_nothing() {
 #[test]
 fn the_options_start_at_the_full_volume_and_the_best_quality() {
   assert_eq!(Options::default(), Options { volume: 100, quality: Quality::High });
+}
+
+/// A line of `words` of `size` in bold Arial on its baseline at `at`.
+fn bolded(words: &str, at: [f64; 2], size: f64, colour: [u8; 3], anchor: Anchor) -> Line {
+  let font = Font { family: Family::Arial, bold: true };
+  Line { text: words.to_owned(), at, font, size, colour, anchor }
+}
+
+const GREY_NUMBER: [u8; 3] = [0x77; 3];
+const GREY_NAME: [u8; 3] = [0xbb; 3];
+
+/// The look of a card: the grey of its back, the width of its edge, 1.5 for the red edge of the
+/// chosen card, the colours of its number and of its name, and the opacity of the eye of the
+/// spectator.
+type Card = (u8, f64, [u8; 3], [u8; 3], f64);
+
+/// The parts of the card of `role` in its look.
+fn card(role: u8, (back, edge, number, name, eye): Card) -> [Part; 3] {
+  let x = 28.0 + 54.0 * f64::from(role);
+  let rect = [x, 80.0, 48.0, 64.0];
+  let segments = outline([x + 0.6, 80.6, 46.8, 62.8], 5.0);
+  let edge = if edge > 1.2 {
+    Mark::Stroke { segments, width: 1.5, colour: [0xa8, 0x6a, 0x6a] }
+  } else {
+    Mark::Faded { opacity: 0.5, marks: vec![Mark::Stroke { segments, width: 1.2, colour: [3; 3] }] }
+  };
+  let mut marks = vec![Mark::Round { rect, radius: 5.0, colour: [back; 3] }, edge];
+  if role == 0 {
+    let at = |[across, down]: [f64; 2]| [52.0 + across * 0.55, 108.8 + down * 0.55];
+    let lids =
+      [[[-14.0, 0.0], [0.0, -13.0], [14.0, 0.0]], [[14.0, 0.0], [0.0, 13.0], [-14.0, 0.0]]];
+    let mut segments = Vec::new();
+    for [from, control, to] in lids {
+      let points = curve(at(from), at(control), at(to));
+      segments.extend(points.windows(2).map(|pair| [pair[0], pair[1]]));
+    }
+    let pupil = (0..32_u32)
+      .map(|step| {
+        let angle = std::f64::consts::TAU * f64::from(step) / 32.0;
+        at([4.5 * angle.cos(), 4.5 * angle.sin()])
+      })
+      .collect();
+    let ink = [0x9a; 3];
+    let eye_marks = vec![
+      Mark::Stroke { segments, width: 1.1, colour: ink },
+      Mark::Polygon { points: pupil, colour: ink },
+    ];
+    marks.push(Mark::Faded { opacity: eye, marks: eye_marks });
+  }
+  let digit = role.to_string();
+  let number = bolded(&digit, [x + 5.0, 91.0], 9.0, number, Anchor::Baseline);
+  let words = ["SPECTATOR", "NINJA", "WARRIOR", "MAGE"][usize::from(role)];
+  let advance = width(words, Family::Arial.into(), 9.0);
+  let name = bolded(words, [x + 24.0, 155.0], 9.0, name, Anchor::Foot);
+  [
+    Part { rect, marks },
+    Part { rect: [x + 5.0, 82.0, 7.0, 11.25], marks: vec![Mark::Text(number)] },
+    Part { rect: [x + 24.0 - advance / 2.0, 146.0, advance, 11.25], marks: vec![Mark::Text(name)] },
+  ]
+}
+
+/// The parts of the box of the powers of the class `name`, with its `life` at `info`, its `mark`,
+/// and each line of a key: the bold name of the key and the rest of the line at its x, which the
+/// box cuts at its right edge, 234.
+fn powers(
+  name: &str,
+  (life, info): (&str, f64),
+  mark: [u8; 3],
+  lines: &[(&str, &str, f64)],
+) -> Vec<Part> {
+  let rect = [28.0, 161.0, 210.0, 72.0];
+  let segments = outline([28.6, 161.6, 208.8, 70.8], 5.0);
+  let back = vec![
+    Mark::Round { rect, radius: 5.0, colour: [0x1f; 3] },
+    Mark::Faded {
+      opacity: 0.5,
+      marks: vec![Mark::Stroke { segments, width: 1.2, colour: [3; 3] }],
+    },
+  ];
+  let bar = [29.0, 167.0, 3.0, 60.0];
+  let head = Part {
+    rect: [38.0, 163.5, width(name, Family::Arial.into(), 10.5), 13.125],
+    marks: vec![Mark::Text(bolded(name, [38.0, 174.0], 10.5, WHITE, Anchor::Baseline))],
+  };
+  let mut parts = vec![
+    Part { rect, marks: back },
+    Part { rect: bar, marks: vec![Mark::Fill { rect: bar, colour: mark }] },
+    head,
+    alone(life, [info, 174.0], 9.0, HEAD),
+  ];
+  for ((key, rest, x), at) in lines.iter().zip(0_u32..) {
+    let y = 187.0 + 12.0 * f64::from(at);
+    if !key.is_empty() {
+      let named = bolded(key, [38.0, y], 9.0, WHITE, Anchor::Baseline);
+      let rect = [38.0, y - 9.0, width(key, Family::Arial.into(), 9.0), 11.25];
+      parts.push(Part { rect, marks: vec![Mark::Text(named)] });
+    }
+    let mut part = alone(rest, [*x, y], 9.0, GREY_NAME);
+    if part.rect[0] + part.rect[2] > 234.0 {
+      let clip = Mark::Clipped { rect: [34.0, 161.0, 200.0, 72.0], marks: part.marks };
+      part = Part { rect: [*x, y - 9.0, 234.0 - x, 11.25], marks: vec![clip] };
+    }
+    parts.push(part);
+  }
+  parts
+}
+
+/// The box of the powers of each class, with the mark of the chosen class or the lighter one.
+fn powers_of(role: u8, mark: [u8; 3]) -> Vec<Part> {
+  match role {
+    0 => powers(
+      "SPECTATOR",
+      ("No life, no weapon", 107.0),
+      mark,
+      &[
+        ("", "Watch the round from anywhere.", 38.0),
+        ("", "The arrows move the view.", 38.0),
+        ("", "Choose a class to fight again.", 38.0),
+      ],
+    ),
+    1 => powers(
+      "NINJA",
+      ("100 HP \u{b7} runs faster", 79.0),
+      mark,
+      &[
+        ("Space:", "teleport to where you aim.", 87.0),
+        ("1", "Shurikens: thrown stars, hold to charge.", 52.0),
+        ("2", "Dagger: quick cut, double-click: special.", 52.0),
+        ("3", "Smoke bomb: stuns the ones it hits.", 52.0),
+      ],
+    ),
+    2 => powers(
+      "WARRIOR",
+      ("150 HP", 93.0),
+      mark,
+      &[
+        ("Space in the air:", "double jump.", 164.0),
+        ("1", "Sword: fast cuts, double-click: special.", 52.0),
+        ("2", "Spears: thrown, stick in walls, hold to charge.", 52.0),
+        ("3", "Shield: blocks blows and bashes.", 52.0),
+      ],
+    ),
+    _ => powers(
+      "MAGE",
+      ("100 HP", 72.0),
+      mark,
+      &[
+        ("Space held:", "thrust flight.", 122.0),
+        ("1", "Fireball: hold to charge it.", 52.0),
+        ("2", "Lightning: a quick strike.", 52.0),
+        ("3", "Shockwave: pushes the others away.", 52.0),
+      ],
+    ),
+  }
+}
+
+/// The cards of the classes and the box of the powers, as the player who asks `role` sees them
+/// with the card of `over` under the pointer.
+fn classes(role: u8, over: Option<u8>) -> Vec<Part> {
+  const RED: [u8; 3] = [0x76, 0x34, 0x34];
+  const LIGHT: [u8; 3] = [0x80, 0x55, 0x55];
+  let mut parts = Vec::new();
+  for index in 0..4 {
+    let (on, pointed) = (index == role, over == Some(index));
+    let back = if pointed { 0x3c } else { 0x2b };
+    let number = if on || pointed { WHITE } else { GREY_NUMBER };
+    let look = (
+      back,
+      if on { 1.5 } else { 1.2 },
+      number,
+      if on { WHITE } else { GREY_NAME },
+      if pointed { 1.0 } else { 0.4 },
+    );
+    parts.extend(card(index, look));
+  }
+  let shown = over.unwrap_or(role);
+  parts.extend(powers_of(shown, if shown == role { RED } else { LIGHT }));
+  parts
+}
+
+/// The cards and the box of the powers show as the drawing that the expected values come from
+/// draws them, for each chosen class and each card under the pointer: the chosen card with its
+/// red edge, its white number and its white name, the card under the pointer with the lighter
+/// back and the white number, the eye of the spectator in full light only under the pointer, and
+/// the box of the class under the pointer, else of the chosen class, with the lighter mark while
+/// it shows another class than the chosen one.
+#[test]
+fn the_cards_and_the_box_show_the_chosen_class_and_the_class_under_the_pointer() {
+  let one = players(1);
+  for role in 1..=3 {
+    for over in [None, Some(0), Some(1), Some(2), Some(3)] {
+      let mut menu = Menu::default();
+      let at = over.map_or([5.0, 5.0], |over| [52.0 + 54.0 * f64::from(over), 112.0]);
+      let seat = Roster { role, ..roster(&one, 0) };
+      menu.point(at, seat);
+      let drawn = parts(&menu, seat, Options::default());
+      let want = classes(role, over);
+      assert_eq!(drawn.len(), 20 + want.len(), "role {role}, over {over:?}");
+      for (index, (got, want)) in drawn[6..].iter().zip(want).enumerate() {
+        assert_eq!(got, &want, "role {role}, over {over:?}, part {index}");
+      }
+    }
+  }
+}
+
+/// A click on the card of a role, or its key of the row or of the numpad, picks that role, and
+/// the card of the spectator, which a hand points to, and the key 0 pick nothing.
+#[test]
+fn a_card_or_its_key_picks_its_role_and_the_spectator_picks_nothing() {
+  let one = players(1);
+  let mut options = Options::default();
+  let mut menu = Menu::default();
+  for role in 1..=3 {
+    let at = [52.0 + 54.0 * f64::from(role), 112.0];
+    assert_eq!(click(&mut menu, at, roster(&one, 0), &mut options), Some(Picked::Role(role)));
+  }
+  assert_eq!(click(&mut menu, [52.0, 112.0], roster(&one, 0), &mut options), None);
+  assert_eq!(menu.cursor(), Cursor::Hand);
+  assert_eq!(options, Options::default());
+  let keys = [
+    (KeyCode::Digit1, "1", Some(Picked::Role(1))),
+    (KeyCode::Numpad2, "2", Some(Picked::Role(2))),
+    (KeyCode::Digit3, "\"", Some(Picked::Role(3))),
+    (KeyCode::Numpad3, "3", Some(Picked::Role(3))),
+    (KeyCode::Digit0, "0", None),
+  ];
+  for (place, text, picked) in keys {
+    assert_eq!(menu.key(PhysicalKey::Code(place), &Key::Character(text.into())), picked, "{text}");
+  }
 }

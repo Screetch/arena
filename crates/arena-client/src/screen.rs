@@ -63,9 +63,9 @@ type Staged = (Part, (Tile, [i32; 2]));
 /// The scale of the units of a screen in pixels, and the pixel at which its units start.
 type Placed = (f64, [f64; 2]);
 
-/// The text, the family, the bits of the size in pixels and the colour of a text that a part shows
+/// The text, the font, the bits of the size in pixels and the colour of a text that a part shows
 /// alone.
-type Pen = (String, Family, u64, [u8; 3]);
+type Pen = (String, Font, u64, [u8; 3]);
 
 /// The texture of a text that a part shows alone, with the text as its font wrote it.
 type Writ = (Tile, Written);
@@ -250,7 +250,7 @@ impl<G: Glyphs + Writing> Screen<G> {
   /// The texture of `line`, a part of its own of a screen whose units of `scale` pixels start at
   /// the pixel `corner`, with the pixel of its top left corner. The texture holds the text alone,
   /// and a text stands at whole pixels, so a text that moves keeps its texture. The screen draws
-  /// again only a text whose text, family, size and colour the last frame did not show, and keeps
+  /// again only a text whose text, font, size and colour the last frame did not show, and keeps
   /// in `shown` the texts of this frame.
   fn writ(
     &mut self,
@@ -259,7 +259,7 @@ impl<G: Glyphs + Writing> Screen<G> {
     shown: &mut HashMap<Pen, Writ>,
   ) -> (Tile, [i32; 2]) {
     let size = line.size * scale;
-    let key = (line.text.clone(), line.family, size.to_bits(), line.colour);
+    let key = (line.text.clone(), line.font, size.to_bits(), line.colour);
     let (last, painter) = (&mut self.writs, &self.painter);
     let (tile, written) = &*shown
       .entry(key)
@@ -365,7 +365,7 @@ fn label<G: Glyphs + Writing>(painter: &Painter<G>, name: &str, size: f64) -> La
 /// The texture of the text of `line` in a font of `size` pixels, with the text as its font wrote
 /// it.
 fn writ<G: Glyphs + Writing>(painter: &Painter<G>, line: &Line, size: f64) -> Writ {
-  let written = painter.font().write(&line.text, line.family.into(), size);
+  let written = painter.font().write(&line.text, line.font, size);
   let mut picture = Picture::new(written.size, 1.0, [0.0, 0.0]);
   picture.text(&written, written.origin, line.colour);
   (painter.picture(&picture), written)
@@ -428,10 +428,10 @@ fn extent((scale, corner): Placed, rect: [f64; 4]) -> ([f64; 2], [u32; 2]) {
   (left, [0, 1].map(|axis| whole(edge(axis, 1.0).ceil() - left[axis])))
 }
 
-/// The advance in units of a text in a font of a family and a size in units, as `writing` measures
+/// The advance in units of a text in a font and a size in units, as `writing` measures
 /// it at `scale` pixels for each unit.
-fn units(writing: &impl Writing, scale: f64) -> impl Fn(&str, Family, f64) -> f64 {
-  move |text: &str, family: Family, em: f64| writing.width(text, family.into(), em * scale) / scale
+fn units(writing: &impl Writing, scale: f64) -> impl Fn(&str, Font, f64) -> f64 {
+  move |text: &str, font: Font, em: f64| writing.width(text, font, em * scale) / scale
 }
 
 #[expect(
@@ -473,7 +473,7 @@ mod tests {
   use crate::cells::BACK;
   use crate::lobby::{Hall, Lobby};
   use crate::login::{Login, placed};
-  use crate::menu::{Menu, Options, Roster};
+  use crate::menu::{Menu, Options, Picked, Roster};
   use crate::picture::Mark;
   use crate::play::{Down, Hit, Named, Shown};
   use crate::sprites::Drawn;
@@ -686,6 +686,8 @@ mod tests {
   struct Seat {
     players: Vec<Member>,
     me: u32,
+    /// The role that the player asks for his fighter.
+    role: u8,
     options: Options,
     size: [u32; 2],
   }
@@ -694,11 +696,11 @@ mod tests {
   type Felt = fn(&mut Menu, &mut Seat);
 
   fn roster(room: &Seat) -> Roster<'_> {
-    Roster { me: Player(room.me), players: &room.players }
+    Roster { me: Player(room.me), players: &room.players, role: room.role }
   }
 
   /// The events that the test of the parts that the menu draws again plays, in their order.
-  fn felt() -> [Felt; 19] {
+  fn felt() -> [Felt; 23] {
     [
       |_, _| {},
       |menu, room| menu.point([400.0, 25.0], roster(room)),
@@ -739,6 +741,16 @@ mod tests {
         room.options = options;
       },
       |menu, _| (0..101).for_each(|_| menu.tick()),
+      |menu, room| menu.point([160.0, 112.0], roster(room)),
+      |menu, room| {
+        let mut options = room.options;
+        menu.press([160.0, 112.0], roster(room));
+        let picked = menu.release([160.0, 112.0], roster(room), &mut options);
+        assert_eq!(picked, Some(Picked::Role(2)));
+        room.role = 2;
+      },
+      |menu, room| menu.point([52.0, 112.0], roster(room)),
+      |menu, room| menu.point([5.0, 5.0], roster(room)),
       |_, room| room.size = [2878, 1800],
       |_, _| {},
     ]
@@ -749,7 +761,8 @@ mod tests {
     let names = ["Name", "Cible 1", "Cible 2", "Cible 3"];
     let players =
       names.iter().zip(0..).map(|(name, id)| Member { id: Player(id), name: (*name).to_owned() });
-    Seat { players: players.collect(), me: 0, options: Options::default(), size: [2880, 1800] }
+    let (options, size) = (Options::default(), [2880, 1800]);
+    Seat { players: players.collect(), me: 0, role: 1, options, size }
   }
 
   /// Each event of the menu, at the scale 3.42 of a window of 1440 by 900 points at a density of
@@ -762,8 +775,13 @@ mod tests {
   /// press and for each step of the drag, and the button of the sound when the drag lets go, since
   /// its speaker loses its cross; the thumb and the row under the pointer; the two rows whose
   /// choice changes and Kick, which turns live; Kick over; each part of the room when the player
-  /// is no more its creator, at 45 percent; the note; the note as it fades; each part but the
-  /// texts for a new size of the window; and none
+  /// is no more its creator, at 45 percent; the note; the note as it fades; the card of the
+  /// warrior under the pointer, with its number, and the mark and the texts of the box, which
+  /// shows its powers; the cards of the ninja and of the warrior, with their numbers and their
+  /// names, and the mark of the box when the warrior is chosen; the two cards, the number and the
+  /// eye of the spectator, the mark and the texts of the box when the pointer moves to the
+  /// spectator, and these parts again when it leaves the cards; each part but the texts for a new
+  /// size of the window; and none
   /// for a frame with no change.
   #[test]
   fn each_event_of_the_menu_draws_again_only_the_parts_that_it_changes() {
@@ -782,12 +800,12 @@ mod tests {
       }));
     }
     let (parts, pixels): (Vec<usize>, Vec<u32>) = counts.into_iter().unzip();
-    assert_eq!(parts, [26, 0, 1, 1, 2, 0, 2, 2, 2, 1, 1, 1, 2, 3, 1, 20, 1, 1, 24, 0]);
+    assert_eq!(parts, [49, 0, 1, 1, 2, 0, 2, 2, 2, 1, 1, 1, 2, 3, 1, 20, 1, 1, 9, 6, 9, 12, 31, 0]);
     assert_eq!(
       pixels,
       [
-        4_965_109, 0, 49_500, 49_500, 90_312, 0, 45_068, 5_481, 5_481, 1_225, 1_225, 4_256, 80_585,
-        188_880, 30_160, 808_627, 103_298, 103_298, 5_102_440, 0
+        5_291_545, 0, 49_500, 49_500, 90_312, 0, 45_068, 5_481, 5_481, 1_225, 1_225, 4_256, 80_585,
+        188_880, 30_160, 808_627, 103_298, 103_298, 64_692, 75_109, 75_352, 64_935, 5_453_139, 0
       ]
     );
   }
@@ -841,8 +859,8 @@ mod tests {
       }));
     }
     let (parts, pixels): (Vec<usize>, Vec<u32>) = counts.into_iter().unzip();
-    assert_eq!(parts, [26, 3, 1, 1, 1, 3, 1, 0, 0]);
-    assert_eq!(pixels, [4_965_109, 188_880, 30_160, 30_160, 30_160, 188_880, 103_298, 0, 0]);
+    assert_eq!(parts, [49, 3, 1, 1, 1, 3, 1, 0, 0]);
+    assert_eq!(pixels, [5_291_545, 188_880, 30_160, 30_160, 30_160, 188_880, 103_298, 0, 0]);
   }
 
   /// The parts of the menu of a guest with the note, the button of the sound under the pointer and

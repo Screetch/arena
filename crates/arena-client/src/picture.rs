@@ -5,7 +5,7 @@
 
 use std::ops::Range;
 
-use crate::font::{Family, Writing, Written};
+use crate::font::{Font, Writing, Written};
 
 /// The points of a pixel on each side, which measure its cover.
 pub(crate) const POINTS: u32 = 4;
@@ -63,8 +63,8 @@ pub struct Line {
   pub text: String,
   /// The point of the text that `at` gives.
   pub at: [f64; 2],
-  /// The family of its font.
-  pub family: Family,
+  /// Its font: its family, in bold or not.
+  pub font: Font,
   /// The size of its font, in units.
   pub size: f64,
   /// The colour of its glyphs.
@@ -175,7 +175,7 @@ impl Picture {
   /// Draws `line` with its font at the scale of the picture, so that its glyphs stay sharp.
   fn line(&mut self, line: &Line, writing: &impl Writing) {
     let size = line.size * self.scale;
-    let written = writing.write(&line.text, line.family.into(), size);
+    let written = writing.write(&line.text, line.font, size);
     self.text(&written, line.top(&written, self.pixel(line.at), size), line.colour);
   }
 
@@ -756,8 +756,8 @@ mod tests {
   }
 
   fn line(text: &str, at: [f64; 2], size: f64, anchor: Anchor) -> Mark {
-    let family = Family::Arial;
-    Mark::Text(Line { text: text.to_owned(), at, family, size, colour: WHITE, anchor })
+    let font = Family::Arial.into();
+    Mark::Text(Line { text: text.to_owned(), at, font, size, colour: WHITE, anchor })
   }
 
   #[test]

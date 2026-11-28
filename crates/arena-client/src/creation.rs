@@ -6,7 +6,7 @@
 use arena_protocol::{Declined, KILLS, LIMITS, MapId, Mode, ROOM_NAME_MOST, Settings};
 use winit::keyboard::{Key, NamedKey};
 
-use crate::font::Family;
+use crate::font::{Family, Font};
 use crate::lobby::{
   Asked, BUTTONS, Cursor, GREEN, Hall, ROW, ROW_STEP, backdrop, dim, glowing, row, text,
 };
@@ -225,7 +225,7 @@ impl Creation {
     &self,
     hall: &Hall,
     scale: f64,
-    width: impl Fn(&str, Family, f64) -> f64,
+    width: impl Fn(&str, Font, f64) -> f64,
   ) -> Vec<Part> {
     let settings = Settings { name: self.name.clone(), ..self.settings() };
     let cancel = Some(Target::Cancel);
@@ -332,10 +332,10 @@ impl Creation {
   /// pushed left as far as it passes the field, and its caret while it blinks on, each a part of
   /// its own, so that a key draws only the text and the caret. The back of the field lies in the
   /// ground.
-  fn field(&self, width: impl Fn(&str, Family, f64) -> f64) -> Vec<Part> {
+  fn field(&self, width: impl Fn(&str, Font, f64) -> f64) -> Vec<Part> {
     let [x, y, w, h] = FIELD;
     let (edge, colour) = if self.empty { (2.0, ERROR) } else { (1.0, FIELD_FOCUS) };
-    let typed = width(&self.name, Family::Arial, 13.0);
+    let typed = width(&self.name, Family::Arial.into(), 13.0);
     let shift = (typed - (w - 8.0)).max(0.0);
     let inside = [x + 1.0, y + 1.0, w - 2.0, h - 2.0];
     let name = text(&self.name, [x + 3.0 - shift, y + h / 2.0 + 0.5], 13.0, WHITE, Anchor::Middle);
@@ -550,14 +550,14 @@ pub(crate) fn maps() -> Vec<(MapId, &'static str)> {
 
 /// The line of `words` in Arial of `size` in `colour`, on its baseline at `at`.
 pub(crate) fn said(words: String, at: [f64; 2], size: f64, colour: [u8; 3]) -> Line {
-  Line { text: words, at, family: Family::Arial, size, colour, anchor: Anchor::Baseline }
+  Line { text: words, at, font: Family::Arial.into(), size, colour, anchor: Anchor::Baseline }
 }
 
 /// The part of `line` alone: its box holds its advance, which `width` gives, from a size above its
 /// baseline to a quarter of a size under it, which hold the ascent and the descent of its font.
-pub(crate) fn alone(line: Line, width: impl Fn(&str, Family, f64) -> f64) -> Part {
+pub(crate) fn alone(line: Line, width: impl Fn(&str, Font, f64) -> f64) -> Part {
   let [x, y] = line.at;
-  let rect = [x, y - line.size, width(&line.text, line.family, line.size), 1.25 * line.size];
+  let rect = [x, y - line.size, width(&line.text, line.font, line.size), 1.25 * line.size];
   Part { rect, marks: vec![Mark::Text(line)] }
 }
 

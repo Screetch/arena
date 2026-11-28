@@ -2,14 +2,14 @@ use arena_protocol::{Declined, Lobby as Listed, MapId, Mode, Room, RoomId, Setti
 use winit::keyboard::{Key, NamedKey};
 
 use super::{Creation, List, dropped};
-use crate::font::Family;
+use crate::font::{Family, Font};
 use crate::lobby::{Asked, Cursor, Hall};
 use crate::picture::{Anchor, Line, Mark, outline};
 use crate::stage::{Choice, Part};
 
 /// The advance of a text, as the drawing that the expected values come from measures it: 7 units
 /// for each character.
-fn width(text: &str, _: Family, _: f64) -> f64 {
+fn width(text: &str, _: Font, _: f64) -> f64 {
   7.0 * f64::from(u16::try_from(text.chars().count()).expect("a line is short"))
 }
 
@@ -23,8 +23,8 @@ const CANCEL: [f64; 2] = [601.95, 28.0];
 const PLAYERS: [f64; 2] = [200.0, 115.0];
 
 fn text(words: &str, at: [f64; 2], size: f64, colour: [u8; 3], anchor: Anchor) -> Mark {
-  let family = Family::Arial;
-  Mark::Text(Line { text: words.to_owned(), at, family, size, colour, anchor })
+  let font = Family::Arial.into();
+  Mark::Text(Line { text: words.to_owned(), at, font, size, colour, anchor })
 }
 
 fn head(words: &str, at: [f64; 2], size: f64) -> Mark {
@@ -33,7 +33,7 @@ fn head(words: &str, at: [f64; 2], size: f64) -> Mark {
 
 /// The part of a line of text alone, in its box.
 fn alone(words: &str, [x, y]: [f64; 2], size: f64, colour: [u8; 3]) -> Part {
-  let rect = [x, y - size, width(words, Family::Arial, size), 1.25 * size];
+  let rect = [x, y - size, width(words, Family::Arial.into(), size), 1.25 * size];
   Part { rect, marks: vec![text(words, [x, y], size, colour, Anchor::Baseline)] }
 }
 
