@@ -58,8 +58,8 @@ struct Spot {
   opacity: f32,
 }
 
-/// A patch of cells to draw: its cells in a row and its rows, the size of a cell in pixels, and a
-/// margin of pixels about the cells.
+/// A patch of cells to draw: its cells in a row and its rows, the size of a cell in pixels, a
+/// margin of pixels about the cells, and the pixels that its texture cuts off at each side.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Plan {
   /// The cells in a row and the rows.
@@ -68,6 +68,9 @@ pub struct Plan {
   pub cell: [u32; 2],
   /// The pixels of the texture about the cells, on each side.
   pub margin: u32,
+  /// The pixels that the texture cuts off at its left, top, right and bottom sides, with the
+  /// parts of the cells there.
+  pub trim: [u32; 4],
 }
 
 impl<G: Glyphs> Painter<G> {
@@ -101,15 +104,19 @@ impl<G: Glyphs> Painter<G> {
 
   /// Draws the glyphs of a patch of `plan` into a texture.
   pub fn bake(&mut self, plan: Plan, glyphs: &[Glyph]) -> Tile {
-    let size = [0, 1].map(|at| plan.cells[at] * plan.cell[at] + 2 * plan.margin);
+    let size = [0, 1].map(|at| {
+      plan.cells[at] * plan.cell[at] + 2 * plan.margin - plan.trim[at] - plan.trim[at + 2]
+    });
     let atlas = self
       .atlases
       .entry(plan.cell)
       .or_insert_with(|| atlas(&self.device, &self.queue, &self.glyphs, plan.cell));
-    let sizes = [plan.cell[0], plan.cell[1], size[0], size[1], plan.margin, plan.margin, 0, 0];
+    let [left, top] = [0, 1].map(|at| float(plan.margin) - float(plan.trim[at]));
+    let sizes = [plan.cell[0], plan.cell[1], size[0], size[1]].map(float);
+    let sizes = [sizes[0], sizes[1], sizes[2], sizes[3], left, top, 0.0, 0.0];
     let sizes = self.device.create_buffer_init(&BufferInitDescriptor {
       label: Some("sizes"),
-      contents: bytemuck::cast_slice(&sizes.map(float)),
+      contents: bytemuck::cast_slice(&sizes),
       usage: wgpu::BufferUsages::UNIFORM,
     });
     let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -442,7 +449,7 @@ mod tests {
   use crate::picture::Picture;
 
   fn tile(grid: Grid) -> Plan {
-    Plan { cells: [u32::from(TILE); 2], cell: [grid.cell(); 2], margin: 0 }
+    Plan { cells: [u32::from(TILE); 2], cell: [grid.cell(); 2], margin: 0, trim: [0; 4] }
   }
 
   #[test]

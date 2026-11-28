@@ -12,11 +12,11 @@ use crate::font::{Family, Font, Glyphs, Writing, Written};
 use crate::hit;
 use crate::lobby::{Hall, Lobby};
 use crate::login::{Login, placed};
-use crate::menu::{Menu, Options, Roster};
+use crate::menu::{Figure, Menu, Options, Roster};
 use crate::paint::{Painter, Plan, Tile};
 use crate::picture::{self, Line, Mark, Picture};
 use crate::play::{Hit, Named, Shown};
-use crate::sprites::Drawn;
+use crate::sprites::{self, Drawn};
 use crate::stage::{Part, fit};
 use crate::veil;
 use crate::view::View;
@@ -54,6 +54,33 @@ pub struct Screen<G> {
   /// The textures of the texts that the last frame of the sign-in screen or of the lobby showed as
   /// parts of their own.
   writs: HashMap<Pen, Writ>,
+  /// The textures of the figures of the cards that the last frame of the menu showed, each with
+  /// the pixel of its top left corner and what it was drawn for.
+  figures: Vec<(Pose, (Tile, [i32; 2]))>,
+}
+
+/// What the figure of a card of the menu is drawn for: its matrix from its units to pixels, the
+/// place of the units of the stage, its card in units, its steps, its opacity and its time.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Pose {
+  matrix: [f64; 6],
+  placed: Placed,
+  card: [f64; 4],
+  steps: u32,
+  opacity: f64,
+  time: f64,
+}
+
+impl Pose {
+  /// What `figure` is drawn for on a stage whose units of `scale` pixels start at the pixel
+  /// `corner`.
+  fn of(figure: &Figure<'_>, placed @ (scale, corner): Placed) -> Self {
+    let units = figure.matrix;
+    let [x, y] = [0, 1].map(|axis| corner[axis] + units[axis + 4] * scale);
+    let matrix = [units[0] * scale, units[1] * scale, units[2] * scale, units[3] * scale, x, y];
+    let Figure { card, steps, opacity, time, .. } = *figure;
+    Self { matrix, placed, card, steps, opacity, time }
+  }
 }
 
 /// A part of the sign-in screen or of the lobby, with its texture and the pixel of its top left
@@ -90,9 +117,24 @@ impl<G: Glyphs + Writing> Screen<G> {
   pub fn new(painter: Painter<G>, map: Map) -> Self {
     let (glyphs, kept) = (HashMap::new(), HashMap::new());
     let (veil, down, log, said) = (None, None, None, None);
-    let (staged, names, writs) = (None, HashMap::new(), HashMap::new());
+    let (staged, names, writs, figures) = (None, HashMap::new(), HashMap::new(), Vec::new());
     let grid = None;
-    Self { painter, map, grid, glyphs, kept, frame: 0, veil, down, log, said, staged, names, writs }
+    Self {
+      painter,
+      map,
+      grid,
+      glyphs,
+      kept,
+      frame: 0,
+      veil,
+      down,
+      log,
+      said,
+      staged,
+      names,
+      writs,
+      figures,
+    }
   }
 
   /// Draws on `target` the part of the map that `view` shows, and over it what the play shows: the
@@ -104,7 +146,8 @@ impl<G: Glyphs + Writing> Screen<G> {
   }
 
   /// Draws the menu of `roster` and `options` on its stage, as [`Screen::staged`] keeps its
-  /// parts, over what [`Screen::draw`] draws of `view` and `shown`.
+  /// parts, with the figures of its cards over them, over what [`Screen::draw`] draws of `view`
+  /// and `shown`. The screen draws again only a figure that moved or that changes its light.
   pub fn menu(
     &mut self,
     view: &View,
@@ -115,8 +158,37 @@ impl<G: Glyphs + Writing> Screen<G> {
   ) {
     let placed = fit(view.size());
     let parts = menu.parts(roster, options, placed.0, units(self.painter.font(), placed.0));
-    let over = self.parted(parts, placed);
+    let mut over = self.parted(parts, placed);
+    let screen = view.size().map(f64::from);
+    let mut kept = std::mem::take(&mut self.figures);
+    for figure in menu.figures(roster.role) {
+      let pose = Pose::of(&figure, placed);
+      let at = kept.iter().position(|(drawn, _)| *drawn == pose);
+      let tile =
+        at.map_or_else(|| self.figure(&figure, &pose, screen), |at| kept.swap_remove(at).1);
+      over.push(tile.clone());
+      self.figures.push((pose, tile));
+    }
     self.world(view, shown, &over, target);
+  }
+
+  /// The texture of the characters of `figure` for `pose` on a screen of `screen` pixels, cut to
+  /// the pixels of its card, with the pixel of its top left corner.
+  #[expect(clippy::expect_used, reason = "the figure of a card lies on the stage, in few cells")]
+  fn figure(&mut self, figure: &Figure<'_>, pose: &Pose, screen: [f64; 2]) -> (Tile, [i32; 2]) {
+    let drawn = sprites::figure(figure.clip, pose.matrix, screen, figure.time);
+    let drawn = drawn.expect("the figure of a card lies on the stage").faded(figure.opacity);
+    let patch = drawn.patch;
+    let (left, size) = extent(pose.placed, pose.card);
+    let cells = [patch.columns, patch.rows].map(u32::from);
+    let cell = [patch.width, patch.height];
+    let start = [patch.x0, patch.y0];
+    let end = [0, 1].map(|axis| start[axis] + f64::from(cells[axis] * cell[axis]));
+    let before = [0, 1].map(|axis| whole(left[axis] - start[axis]));
+    let after = [0, 1].map(|axis| whole(end[axis] - left[axis] - f64::from(size[axis])));
+    let trim = [before[0], before[1], after[0], after[1]];
+    let plan = Plan { cells, cell, margin: 0, trim };
+    (self.painter.bake(plan, &drawn.glyphs), left.map(pixel))
   }
 
   /// Draws what [`Screen::draw`] says, with the textures of `over` over all, each with the pixel of
@@ -141,7 +213,8 @@ impl<G: Glyphs + Writing> Screen<G> {
       let kept = self.kept.entry(at).or_insert_with(|| {
         let glyphs =
           self.glyphs.entry(at).or_insert_with(|| grid.tile(&self.map, spot.column, spot.row));
-        let plan = Plan { cells: [u32::from(TILE); 2], cell: [grid.cell(); 2], margin: 0 };
+        let cells = [u32::from(TILE); 2];
+        let plan = Plan { cells, cell: [grid.cell(); 2], margin: 0, trim: [0; 4] };
         Kept { tile: (!glyphs.is_empty()).then(|| self.painter.bake(plan, glyphs)), shown: 0 }
       });
       kept.shown = self.frame;
@@ -340,11 +413,13 @@ impl<G: Glyphs + Writing> Screen<G> {
     let (cells, cell) = ([patch.columns, patch.rows].map(u32::from), [patch.width, patch.height]);
     let origin = [pixel(patch.x0), pixel(patch.y0)];
     let Some(colour) = drawn.look.shine else {
-      return vec![(self.painter.bake(Plan { cells, cell, margin: 0 }, &drawn.glyphs), origin)];
+      let plan = Plan { cells, cell, margin: 0, trim: [0; 4] };
+      return vec![(self.painter.bake(plan, &drawn.glyphs), origin)];
     };
     let sigma = f64::from(patch.height) * drawn.look.shine_size / 2.0;
     let margin = (3.0 * sigma).ceil();
-    let glyphs = self.painter.bake(Plan { cells, cell, margin: whole(margin) }, &drawn.glyphs);
+    let plan = Plan { cells, cell, margin: whole(margin), trim: [0; 4] };
+    let glyphs = self.painter.bake(plan, &drawn.glyphs);
     let colour = [colour[0] / 255.0, colour[1] / 255.0, colour[2] / 255.0, colour[3]];
     let glow = self.painter.glow(&glyphs, sigma, colour);
     let origin = origin.map(|at| at - pixel(margin));
@@ -460,7 +535,7 @@ mod tests {
   use arena_sim::moves::{Id, Line};
   use winit::keyboard::Key;
 
-  use super::{Map, Pen, Placed, Screen, extent, units};
+  use super::{Map, Pen, Placed, Pose, Screen, extent, units};
   use crate::cells::{Glyph, Look, Patch};
   use crate::creation::Creation;
   use crate::feed::Feed;
@@ -632,6 +707,7 @@ mod tests {
     let mut parts: Vec<Part> =
       kept.flat_map(|(_, staged)| staged).map(|(part, _)| part.clone()).collect();
     let pens: Vec<Pen> = screen.writs.keys().cloned().collect();
+    let poses: Vec<Pose> = screen.figures.iter().map(|(pose, _)| *pose).collect();
     draw(screen);
     let mut new = |part: &Part| {
       let at = parts.iter().position(|one| one == part);
@@ -642,6 +718,8 @@ mod tests {
       staged.filter(|(part, _)| new(part)).map(|(part, _)| extent(placed, part.rect).1).collect();
     let writs = screen.writs.iter().filter(|(pen, _)| !pens.contains(pen));
     drawn.extend(writs.map(|(_, (_, written))| written.size));
+    let figures = screen.figures.iter().filter(|(pose, _)| !poses.contains(pose));
+    drawn.extend(figures.map(|(pose, _)| extent(pose.placed, pose.card).1));
     (drawn.len(), drawn.iter().map(|[width, height]| width * height).sum())
   }
 
@@ -700,7 +778,7 @@ mod tests {
   }
 
   /// The events that the test of the parts that the menu draws again plays, in their order.
-  fn felt() -> [Felt; 23] {
+  fn felt() -> [Felt; 24] {
     [
       |_, _| {},
       |menu, room| menu.point([400.0, 25.0], roster(room)),
@@ -751,6 +829,7 @@ mod tests {
       },
       |menu, room| menu.point([52.0, 112.0], roster(room)),
       |menu, room| menu.point([5.0, 5.0], roster(room)),
+      |menu, room| menu.step(room.role, 0.025),
       |_, room| room.size = [2878, 1800],
       |_, _| {},
     ]
@@ -766,23 +845,25 @@ mod tests {
   }
 
   /// Each event of the menu, at the scale 3.42 of a window of 1440 by 900 points at a density of
-  /// 2, draws again only the parts that it changes, as the parts and the texts alone that the
-  /// screen keeps count them, each with the pixels of its texture: each part at first, then none
-  /// for a frame with no change; CONTINUE over and down; CONTINUE and Exit when the pointer moves
-  /// to Exit, and none when it lets go out of the press; Exit and the button of the sound when the
+  /// 2, draws again only the parts that it changes, as the parts, the texts alone and the figures
+  /// of the cards that the screen keeps count them, each with the pixels of its texture: each part
+  /// and each figure at first, then none for a frame with no change; CONTINUE over and down;
+  /// CONTINUE and Exit when the pointer moves to Exit, and none when it lets go out of the press;
+  /// Exit and the button of the sound when the
   /// pointer comes over it; the button of the sound and the thumb of the volume for a mute; the
   /// button of the sound and the thumb when the pointer comes over the slider, the thumb for the
   /// press and for each step of the drag, and the button of the sound when the drag lets go, since
   /// its speaker loses its cross; the thumb and the row under the pointer; the two rows whose
   /// choice changes and Kick, which turns live; Kick over; each part of the room when the player
   /// is no more its creator, at 45 percent; the note; the note as it fades; the card of the
-  /// warrior under the pointer, with its number, and the mark and the texts of the box, which
-  /// shows its powers; the cards of the ninja and of the warrior, with their numbers and their
-  /// names, and the mark of the box when the warrior is chosen; the two cards, the number and the
-  /// eye of the spectator, the mark and the texts of the box when the pointer moves to the
-  /// spectator, and these parts again when it leaves the cards; each part but the texts for a new
-  /// size of the window; and none
-  /// for a frame with no change.
+  /// warrior under the pointer, with its number, its figure in full light, and the mark and the
+  /// texts of the box, which shows its powers; the cards of the ninja and of the warrior, with
+  /// their numbers and their names, the figure of the ninja at 40 percent, and the mark of the box
+  /// when the warrior is chosen; the two cards, the number and the eye of the spectator, the mark
+  /// and the texts of the box when the pointer moves to the spectator, and these parts again when
+  /// it leaves the cards; the figure of the warrior alone, in its card, for a step of the world;
+  /// each part and each figure but the texts for a new size of the window; and none for a frame
+  /// with no change.
   #[test]
   fn each_event_of_the_menu_draws_again_only_the_parts_that_it_changes() {
     let gpu = Gpu::held();
@@ -800,12 +881,16 @@ mod tests {
       }));
     }
     let (parts, pixels): (Vec<usize>, Vec<u32>) = counts.into_iter().unzip();
-    assert_eq!(parts, [49, 0, 1, 1, 2, 0, 2, 2, 2, 1, 1, 1, 2, 3, 1, 20, 1, 1, 9, 6, 9, 12, 31, 0]);
+    assert_eq!(
+      parts,
+      [52, 0, 1, 1, 2, 0, 2, 2, 2, 1, 1, 1, 2, 3, 1, 20, 1, 1, 10, 7, 9, 12, 1, 34, 0]
+    );
     assert_eq!(
       pixels,
       [
-        5_291_545, 0, 49_500, 49_500, 90_312, 0, 45_068, 5_481, 5_481, 1_225, 1_225, 4_256, 80_585,
-        188_880, 30_160, 808_627, 103_298, 103_298, 64_692, 75_109, 75_352, 64_935, 5_453_139, 0
+        5_400_445, 0, 49_500, 49_500, 90_312, 0, 45_068, 5_481, 5_481, 1_225, 1_225, 4_256, 80_585,
+        188_880, 30_160, 808_627, 103_298, 103_298, 100_992, 111_409, 75_352, 64_935, 36_300,
+        5_562_039, 0
       ]
     );
   }
@@ -859,8 +944,8 @@ mod tests {
       }));
     }
     let (parts, pixels): (Vec<usize>, Vec<u32>) = counts.into_iter().unzip();
-    assert_eq!(parts, [49, 3, 1, 1, 1, 3, 1, 0, 0]);
-    assert_eq!(pixels, [5_291_545, 188_880, 30_160, 30_160, 30_160, 188_880, 103_298, 0, 0]);
+    assert_eq!(parts, [52, 3, 1, 1, 1, 3, 1, 0, 0]);
+    assert_eq!(pixels, [5_400_445, 188_880, 30_160, 30_160, 30_160, 188_880, 103_298, 0, 0]);
   }
 
   /// The parts of the menu of a guest with the note, the button of the sound under the pointer and
@@ -930,8 +1015,9 @@ mod tests {
     let rect = [x, y, right - x, bottom - y];
     let marks: Vec<Mark> = parts.into_iter().flat_map(|part| part.marks).collect();
     let (tile, corner) = screen.marked(&marks, placed, rect);
-    let one =
-      gpu.painted(size, |target| screen.painter.paint(target, size, back, &[(&tile, corner)]));
+    let mut tiles = vec![(&tile, corner)];
+    tiles.extend(screen.figures.iter().map(|(_, (figure, at))| (figure, *at)));
+    let one = gpu.painted(size, |target| screen.painter.paint(target, size, back, &tiles));
     let far =
       |(part, one): (&[u8; 4], &[u8; 4])| part.iter().zip(one).any(|(a, b)| a.abs_diff(*b) > most);
     staged.iter().zip(&one).filter(|&pair| far(pair)).count()

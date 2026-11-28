@@ -602,7 +602,8 @@ fn a_card_or_its_key_on_the_menu_sends_its_role_and_the_spectator_sends_none() {
 /// The chosen card of the menu shows the role of the fighter that the client predicts for the
 /// player: the spectator while it has none, then the role of the hello, the role that C asked
 /// before the menu opened, and the role that a card or its key asks, from the next step. The card
-/// of the spectator and the key 0 change nothing, and the server takes the same role.
+/// of the spectator and the key 0 change nothing, and the server takes the same role. The figure of
+/// each card has played the steps that its card was chosen or under the pointer.
 #[test]
 fn the_chosen_card_follows_the_role_of_the_fighter_of_the_player() {
   let net = Net::new(Faults::default());
@@ -655,4 +656,6 @@ fn the_chosen_card_follows_the_role_of_the_fighter_of_the_player() {
     step(&mut stage);
   }
   assert_eq!(net.borrow_mut().world().fighters()[&Id(1)].role, 3);
+  let Showing::Menu(menu, roster, _) = stage.showing() else { panic!("the menu shows") };
+  assert_eq!(menu.figures(roster.role).map(|figure| figure.steps), [5, 2, 8]);
 }

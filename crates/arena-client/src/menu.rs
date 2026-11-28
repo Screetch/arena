@@ -8,6 +8,7 @@
 use std::f64::consts::TAU;
 
 use arena_protocol::{Change, Declined, Member};
+use arena_sim::clip::Clip;
 use arena_sim::moves::Id;
 use winit::keyboard::{Key, KeyCode, NamedKey, PhysicalKey};
 
@@ -23,6 +24,10 @@ use crate::stage::{Part, STAGE, sentence};
 const CARDS: [f64; 5] = [28.0, 80.0, 48.0, 64.0, 54.0];
 /// The box of the powers of a class.
 const POWERS: [f64; 4] = [28.0, 161.0, 210.0, 72.0];
+/// The scale of the figure of a card, and the turn of its weapon in degrees.
+const FIGURE: [f64; 2] = [0.5, 140.0];
+/// The opacity of the figure, the eye and the number of a card that is not lit.
+const UNLIT: f64 = 0.4;
 /// The radius of the corners of a card and of the box of the powers.
 const CARD_RADIUS: f64 = 5.0;
 /// The names of the classes on their cards, from the role 0, the spectator, which arena does not
@@ -204,10 +209,47 @@ pub enum Picked {
   Role(u8),
 }
 
+/// The figure of the card of a class, as the menu shows it.
+#[derive(Clone, Copy, Debug)]
+pub struct Figure<'a> {
+  /// The clip of the figure, at its frame.
+  pub clip: &'a Clip,
+  /// The matrix from the units of the figure to the units of the stage.
+  pub matrix: [f64; 6],
+  /// The rectangle of its card, out of which no character of the figure shows.
+  pub card: [f64; 4],
+  /// Its opacity: full while its card is lit, else 40 percent.
+  pub opacity: f64,
+  /// The time in seconds of the last step that moved it, at which its characters breathe.
+  pub time: f64,
+  /// The steps that moved it since the menu opened.
+  pub steps: u32,
+}
+
+/// The figure of the card of a role, which moves only while its card is lit.
+#[derive(Clone, Debug, PartialEq)]
+struct Posed {
+  clip: Clip,
+  steps: u32,
+  time: f64,
+}
+
+impl Posed {
+  /// The figure of `role`, from 1 to 3, with the body of the role and its first weapon held at
+  /// the turn of [`FIGURE`], at the first frame of its idle pose.
+  #[expect(clippy::expect_used, reason = "the clip of the figure holds its weapon")]
+  fn new(role: u8) -> Self {
+    let mut clip = Clip::figure();
+    clip.wear(u16::from(role) + 1, (role - 1) * 3 + 1);
+    clip.named_mut("weapon").expect("the figure holds its weapon").rotation = FIGURE[1];
+    Self { clip, steps: 0, time: 0.0 }
+  }
+}
+
 /// The menu: the row that the player chose, the parts of it under the pointer, the slider that he
-/// drags with the value under the pointer, and the refusal that the note shows with the frames for
-/// which it still shows.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+/// drags with the value under the pointer, the refusal that the note shows with the frames for
+/// which it still shows, and the figures of the cards of the roles 1 to 3.
+#[derive(Clone, Debug, PartialEq)]
 pub struct Menu {
   /// The player of the chosen row, or none for the first row. A row whose player leaves gives the
   /// choice back to the first row.
@@ -216,6 +258,14 @@ pub struct Menu {
   pressed: Option<Target>,
   drag: Option<(Slider, u8)>,
   note: Option<(Declined, u32)>,
+  figures: [Posed; 3],
+}
+
+impl Default for Menu {
+  fn default() -> Self {
+    let (chosen, hover, pressed, drag, note) = (None, None, None, None, None);
+    Self { chosen, hover, pressed, drag, note, figures: [1, 2, 3].map(Posed::new) }
+  }
 }
 
 /// A part of the menu that the pointer can press.
@@ -332,6 +382,41 @@ impl Menu {
   /// Plays one frame of the note.
   pub fn tick(&mut self) {
     self.note = self.note.filter(|&(_, frames)| frames > 1).map(|(why, frames)| (why, frames - 1));
+  }
+
+  /// Plays one step of the world at `time` seconds while the player asks `role`: the figure of each
+  /// lit card moves, and the others stay still.
+  pub fn step(&mut self, role: u8, time: f64) {
+    let hover = self.hover;
+    for (posed, one) in self.figures.iter_mut().zip(1..) {
+      if lit(one, role, hover) {
+        posed.clip.advance();
+        posed.steps += 1;
+        posed.time = time;
+      }
+    }
+  }
+
+  /// The figures of the cards of the roles 1 to 3 while the player asks `role`, each at the scale
+  /// of [`FIGURE`], with its middle 8 units left of the middle of its card and its feet 6 units
+  /// over the bottom of the card at that scale, in full light while its card is lit.
+  pub fn figures(&self, role: u8) -> [Figure<'_>; 3] {
+    let [left, y, w, h, step] = CARDS;
+    let scale = FIGURE[0];
+    [1, 2, 3].map(|one: u8| {
+      let posed = &self.figures[usize::from(one - 1)];
+      let x = left + step * f64::from(one);
+      let at = [x + w / 2.0 - 8.0 * scale, y + h - 6.0 * scale / 0.7];
+      let opacity = if lit(one, role, self.hover) { 1.0 } else { UNLIT };
+      Figure {
+        clip: &posed.clip,
+        matrix: [scale, 0.0, 0.0, scale, at[0], at[1]],
+        card: [x, y, w, h],
+        opacity,
+        time: posed.time,
+        steps: posed.steps,
+      }
+    })
   }
 
   /// The parts that draw the menu for `roster` and `options`, in their order: the ground, the
@@ -702,6 +787,12 @@ fn ground() -> Part {
   marks.extend([Slider::Volume, Slider::Quality].into_iter().flat_map(Slider::rail));
   marks.extend(help());
   Part { rect: [0.0, 0.0, STAGE[0], STAGE[1]], marks }
+}
+
+/// Says whether the card of `role` is lit: chosen, as the player asks `chosen`, or under the
+/// pointer at `hover`.
+fn lit(role: u8, chosen: u8, hover: Option<Target>) -> bool {
+  role == chosen || hover == Some(Target::Card(role))
 }
 
 /// The edge of a card or of the box of the powers on `rect`, of `width` units in `colour`, inside
