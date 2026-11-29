@@ -464,11 +464,13 @@ fn death(world: &World<Seeded>) -> Vec<Vec<Value>> {
 /// as the rules give, and each world that a copy of its state rebuilds every 50 steps gives the
 /// same state at each later step. Only the fighter that kills a target strikes it with its shots,
 /// at the steps of the reference. A kill by the fighter, a kill of the fighter, a kill in the air
-/// and a fall out of the world each make one line of the log, at their step.
+/// and a fall out of the world each make one line of the log, at their step. A fighter that is down
+/// keeps the pose of its death until it rises, while its player holds a key of a run too.
 #[test]
 fn each_death_plays_to_the_state_that_it_records_at_each_step() {
-  let played = each(&Records { folder: "deaths", count: 5, setup: arena, state: death });
-  let none = ["killed-by-a-target", "killed-in-the-air", "no-life", "out-of-the-world"];
+  let played = each(&Records { folder: "deaths", count: 6, setup: arena, state: death });
+  let none =
+    ["killed-by-a-target", "killed-in-the-air", "no-life", "out-of-the-world", "runs-while-down"];
   let mut wanted: BTreeMap<&str, Vec<u32>> =
     none.into_iter().map(|name| (name, Vec::new())).collect();
   wanted.insert("a-target-killed", vec![17, 165, 225]);
@@ -486,6 +488,7 @@ fn each_death_plays_to_the_state_that_it_records_at_each_step() {
       ("killed-in-the-air", &[(6, killed(4, 1))]),
       ("no-life", &[]),
       ("out-of-the-world", &[(11, Line::FellOffMap(Id(1)))]),
+      ("runs-while-down", &[]),
     ]
   );
 }
