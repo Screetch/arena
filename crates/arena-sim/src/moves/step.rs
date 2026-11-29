@@ -370,7 +370,9 @@ impl<C: Chance> Turn<'_, C> {
     if fighter.forced == Some(Pose::Idle) {
       fighter.forced = None;
     }
-    if was_x == fighter.x && was_y == fighter.y && !fighter.on_ledge && fighter.grounded && moving {
+    let free = fighter.life != 0 && fighter.stunned == 0;
+    let halted = was_x == fighter.x && was_y == fighter.y && !fighter.on_ledge && fighter.grounded;
+    if free && halted && moving {
       fighter.tilt_target = 0.0;
       fighter.forced = Some(Pose::Idle);
     }

@@ -4,18 +4,19 @@ arena is a multiplayer game of arenas in 2D, in Rust, at its start. The workspac
 crate in `crates/`, and the crates of the game come one by one, each in a pull request. Today the workspace holds four
 crates: `crates/arena-sim`, the shared simulation, which holds the map of the world, the clips of the figure, of its
 effects, of the interface of the player and of the packs, the moves of the fighters and the hits of their shots, the
-death of a fighter at 0 life and its return after 100 steps at a point of the map, the packs of life and of death that
-the world places and that a fighter takes when he passes over one, the kills of each fighter in the round and the end of
-the round at the limit of kills of the world or at a change of its map or of its mode, and the lines of the log of the
-fights, which a step makes for each kill, each leave of the world, each take of a pack of death, each end of a round and
-each change of the map or of the mode; `crates/arena-protocol`, the messages between a client and the server and their
-codec; `crates/arena-server`, the server, which holds a lobby and rooms. A player who signs in enters the lobby, and the
-server tells each player there the rooms, each with its settings, the names of the players of the lobby and the last
-lines of its chat when he enters it, and the rooms and the players again each time they change. From the lobby, a player
-creates a room with its settings: its name, its mode, its limit of players, its limit of kills, its packs on or off and
-its map. The name loses the white space at its two ends, unless it is a control character, and holds 1 to 50 characters
-and no control character, a tab or a new line at an end too. Two rooms can hold the same name. The mode is DeathMatch.
-The limit of players is 4, 6, 8, 10, 12, 14 or 16, and the limit of kills is 10, 20, 40, 60, 80 or 100, as the lists
+death of a fighter at 0 life, which keeps the animation of its death until it rises, whatever keys its player holds, and
+its return after 100 steps at a point of the map, the packs of life and of death that the world places and that a
+fighter takes when he passes over one, the kills of each fighter in the round and the end of the round at the limit of
+kills of the world or at a change of its map or of its mode, and the lines of the log of the fights, which a step makes
+for each kill, each leave of the world, each take of a pack of death, each end of a round and each change of the map or
+of the mode; `crates/arena-protocol`, the messages between a client and the server and their codec;
+`crates/arena-server`, the server, which holds a lobby and rooms. A player who signs in enters the lobby, and the server
+tells each player there the rooms, each with its settings, the names of the players of the lobby and the last lines of
+its chat when he enters it, and the rooms and the players again each time they change. From the lobby, a player creates
+a room with its settings: its name, its mode, its limit of players, its limit of kills, its packs on or off and its map.
+The name loses the white space at its two ends, unless it is a control character, and holds 1 to 50 characters and no
+control character, a tab or a new line at an end too. Two rooms can hold the same name. The mode is DeathMatch. The
+limit of players is 4, 6, 8, 10, 12, 14 or 16, and the limit of kills is 10, 20, 40, 60, 80 or 100, as the lists
 `LIMITS` and `KILLS` of `crates/arena-protocol` say. The map is one of the list `MAPS` of `crates/arena-sim`, which
 holds the first map, "Grey map", alone. The server refuses a setting out of these rules with its reason, and the player
 stays in the lobby. A player also joins a room by its id, unless it is full or does not exist, or quick joins a room
