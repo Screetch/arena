@@ -93,17 +93,18 @@ fights at the top right of the view, and a pointer of the game in place of the p
 last 4 lines that the server sent, one for each kill, each fall out of the world, each flight out of its top, each take
 of a pack of death, each end of a round and each change of the map or of the mode, with the names that the fighters had
 then, the names in bold, in yellow when the fighter of the player killed, won the round or changed the map or the mode,
-in red when it died, and in grey else. When the fighter of the player kills another, `You killed` and the name of that
-fighter show at the top of the view, in its middle, for 3 seconds, then fade in 4 seconds. When its window or its tab
-loses the focus or stops to show, the client lets go each key and the button of its player and sends these intents at
-once, plays on each second with no drawing while it shows no frame, and shows the last state of the server at once when
-it shows again. The client predicts the fighter of its player: it shows at once the moves of that fighter and what it
-starts, its shots, its effects, the effects of its specials, the packs that it takes and its "HIT!" when one of its
-shots strikes another fighter, and it ends each of these starts that the server did not make, and each of these starts
-that an end of a round ends. It shows the rest about 100 ms in the past, as the server decided it: each other fighter,
-with a warp at the step of the warp and the return of each fighter at the step of the end of a round, by a win or by a
-change, what each other fighter starts, the hits of each shot, the lines of the log, the life of the player, his veil
-and his death. Claude Code reads this file through `CLAUDE.md`, which holds only `@AGENTS.md`.
+in red when it died, and in grey else. The lines of the first state that the client gets in a room enter the log at
+once, as a change of the map before that state. When the fighter of the player kills another, `You killed` and the name
+of that fighter show at the top of the view, in its middle, for 3 seconds, then fade in 4 seconds. When its window or
+its tab loses the focus or stops to show, the client lets go each key and the button of its player and sends these
+intents at once, plays on each second with no drawing while it shows no frame, and shows the last state of the server at
+once when it shows again. The client predicts the fighter of its player: it shows at once the moves of that fighter and
+what it starts, its shots, its effects, the effects of its specials, the packs that it takes and its "HIT!" when one of
+its shots strikes another fighter, and it ends each of these starts that the server did not make, and each of these
+starts that an end of a round ends. It shows the rest about 100 ms in the past, as the server decided it: each other
+fighter, with a warp at the step of the warp and the return of each fighter at the step of the end of a round, by a win
+or by a change, what each other fighter starts, the hits of each shot, the lines of the log, the life of the player, his
+veil and his death. Claude Code reads this file through `CLAUDE.md`, which holds only `@AGENTS.md`.
 
 The shape of the game is fixed, and each crate serves it:
 

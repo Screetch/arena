@@ -727,6 +727,28 @@ fn a_line_keeps_the_name_of_a_fighter_that_left_the_game() {
   assert_eq!(logs(&session), (vec![line], None));
 }
 
+/// The first state that the session gets in a room holds a change of the map at its first step and
+/// a kill of the player at its last, as when the creator changes the map before the first state of
+/// a new room: the shown step starts at that state, and each of its lines enters the log at once.
+#[test]
+fn the_lines_of_the_first_state_of_a_room_enter_the_log_at_once() {
+  let mut session = welcomed(true);
+  let mut world = World::new(FIRST, Seeded::new(1));
+  assert!(world.add(Id(4), 1) && world.add(Id(5), 2));
+  world.frame();
+  world.frame();
+  let killed = Start::Line(Line::Killed { by: Id(4), of: Id(5) });
+  let starts = vec![vec![Start::Line(Line::ChangedMap(Id(5)))], vec![killed]];
+  let names = BTreeMap::from([(Id(4), "Hello".to_owned()), (Id(5), "Other".to_owned())]);
+  let shared = Shared { world: world.state().clone(), starts, names };
+  hear(&mut session, Heard::Message(shared.encode().state(0)));
+  let lines = vec![
+    logged("Other", "changed the map", None, OTHER),
+    logged("Hello", "killed", Some("Other"), MINE),
+  ];
+  assert_eq!(logs(&session), (lines, Some(("Other".to_owned(), 1))));
+}
+
 /// The hit of a shot of `by` that wounds `wounded`, or the parry of a shield when it wounds none.
 fn hit(by: Id, wounded: Option<Id>) -> Start {
   let effect = if wounded.is_some() { Effect::Impact } else { Effect::Parry };
