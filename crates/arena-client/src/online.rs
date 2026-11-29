@@ -564,6 +564,8 @@ impl Playing {
 
   /// Takes a state of the server: the client predicts its fighter again from it, with each step of
   /// intents that the server did not apply yet. A state older than the last one changes nothing.
+  /// The first state shows its own step at once, past each step that it holds, so each line of
+  /// the log that it holds enters the log at once.
   fn take(&mut self, me: Id, state: State) {
     let State { applied, mut shared } = state;
     let names = mem::take(&mut shared.names);
@@ -584,9 +586,13 @@ impl Playing {
       seen.forecast.hear(shared.world.step(), &shared.starts, &replayed);
       seen.timeline.take(shared);
     } else {
+      let first = shared.starts.clone();
       let (timeline, feed, veil) = (Timeline::new(shared), Feed::default(), Veil::default());
       let forecast = Forecast::new(me);
-      let seen = Seen { predicted, forecast, timeline, names, feed, veil, death: None };
+      let mut seen = Seen { predicted, forecast, timeline, names, feed, veil, death: None };
+      for started in &first {
+        seen.log(me, started);
+      }
       self.seen = Some(seen);
     }
   }
