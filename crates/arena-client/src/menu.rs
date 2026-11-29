@@ -231,7 +231,8 @@ pub enum Picked {
   Kick(Id),
   /// The creator changes the map or the mode of the room, and the menu closes.
   Change(Change),
-  /// The fighter of the player takes the role, from 1 to 3, and the menu stays open.
+  /// The fighter of the player takes the role, from 1 to 3, with its first weapon, and the menu
+  /// closes.
   Role(u8),
 }
 

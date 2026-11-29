@@ -597,11 +597,15 @@ fn class<T: Transport>(stage: &Stage<T>) -> u8 {
   }
 }
 
-/// On the menu, a click on the card of a role, or its key of the row or of the numpad, sends that
-/// role with the first weapon at the next step, and the menu stays open. The card of the spectator
-/// and the key 0 send no other role.
+/// A choice of a role on the menu: a click on its card or a press of its key.
+type Pick = fn(&mut Stage<Shared<Script>>);
+
+/// On the menu, a click on the card of a role, or its key of the row or of the numpad by its place,
+/// closes the menu, as CONTINUE does, and the next step sends that role with the first weapon, also
+/// the role that the fighter plays already, and no key that the player held before the menu opened.
+/// The card of the spectator and the key 0 send no other role, and the menu stays open.
 #[test]
-fn a_card_or_its_key_on_the_menu_sends_its_role_and_the_spectator_sends_none() {
+fn a_card_or_its_key_on_the_menu_sends_its_role_and_closes_the_menu_but_the_spectator_does_not() {
   let script = Script::new();
   let mut stage = Stage::new([700, 500], Rc::clone(&script), None);
   for key in [letter(KeyCode::KeyH, "H"), letter(KeyCode::KeyI, "i"), enter()] {
@@ -617,31 +621,53 @@ fn a_card_or_its_key_on_the_menu_sends_its_role_and_the_spectator_sends_none() {
     .push_back(vec![entered(), Heard::Message(Server::Roster(vec![me]).encode())]);
   stage.frame(0.0);
   press(&mut stage, &letter(KeyCode::KeyC, "c"));
-  press(&mut stage, &letter(KeyCode::Digit3, "3"));
-  press(&mut stage, &named(KeyCode::Escape, NamedKey::Escape));
-  let mut now = 0.0;
+  let (escape, up) = (named(KeyCode::Escape, NamedKey::Escape), letter(KeyCode::KeyW, "z"));
+  // Each frame comes half a step after a step that the time owes, so that it owes one step
+  // whatever the rounding of its time.
+  let mut now = 0.0125;
   let mut step = |stage: &mut Stage<_>| {
     now += 0.025;
     stage.frame(now);
-    intents(&script.borrow()).map(|(_, intents)| (intents.role, intents.slot))
+    intents(&script.borrow()).map(|(_, intents)| (intents.role, intents.slot, intents.keys))
   };
-  assert_eq!(step(&mut stage), Some((2, 3)));
-  click(&mut stage, [106.0, 112.0]);
-  assert_eq!(step(&mut stage), Some((1, 1)));
-  press(&mut stage, &letter(KeyCode::Digit2, "\u{e9}"));
-  assert_eq!(step(&mut stage), Some((2, 1)));
-  press(&mut stage, &letter(KeyCode::Numpad3, "3"));
-  assert_eq!(step(&mut stage), Some((3, 1)));
+  let picks: [(Pick, u8); 9] = [
+    (|stage| click(stage, [106.0, 112.0]), 1),
+    (|stage| click(stage, [160.0, 112.0]), 2),
+    (|stage| click(stage, [214.0, 112.0]), 3),
+    (|stage| press(stage, &letter(KeyCode::Digit1, "&")), 1),
+    (|stage| press(stage, &letter(KeyCode::Numpad1, "1")), 1),
+    (|stage| press(stage, &letter(KeyCode::Digit2, "\u{e9}")), 2),
+    (|stage| press(stage, &letter(KeyCode::Numpad2, "2")), 2),
+    (|stage| press(stage, &letter(KeyCode::Digit3, "\"")), 3),
+    (|stage| press(stage, &letter(KeyCode::Numpad3, "3")), 3),
+  ];
+  let mut played = 2;
+  for (pick, role) in picks {
+    give(&mut stage, &up, true);
+    press(&mut stage, &letter(KeyCode::Digit3, "3"));
+    press(&mut stage, &escape);
+    assert!(matches!(stage.showing(), Showing::Menu(..)), "role {role}");
+    pick(&mut stage);
+    assert!(matches!(stage.showing(), Showing::Play), "role {role}");
+    // The menu played a step at Escape, which the next frame owes, so that frame plays none.
+    let sent = [step(&mut stage), step(&mut stage)];
+    assert_eq!(sent, [Some((played, 3, [false; 5])), Some((role, 1, [false; 5]))], "role {role}");
+    give(&mut stage, &up, false);
+    played = role;
+  }
+  press(&mut stage, &escape);
   click(&mut stage, [52.0, 112.0]);
   press(&mut stage, &letter(KeyCode::Digit0, "0"));
-  assert_eq!(step(&mut stage), Some((3, 1)));
+  assert!(matches!(stage.showing(), Showing::Menu(..)));
+  assert_eq!([step(&mut stage), step(&mut stage)], [Some((3, 1, [false; 5])); 2]);
 }
 
 /// The chosen card of the menu shows the role of the fighter that the client predicts for the
 /// player: the spectator while it has none, then the role of the hello, the role that C asked
-/// before the menu opened, and the role that a card or its key asks, from the next step. The card
-/// of the spectator and the key 0 change nothing, and the server takes the same role. The figure of
-/// each card has played the steps that its card was chosen or under the pointer.
+/// before the menu opened, and the role that a card or its key asked before the menu closed, once
+/// it opens again. The card of the spectator and the key 0 change nothing, and the server takes the
+/// same role. The figure of each card has played the steps that its card was chosen or under the
+/// pointer since the menu opened.
 #[test]
 fn the_chosen_card_follows_the_role_of_the_fighter_of_the_player() {
   let net = Net::new(Faults::default());
@@ -680,20 +706,20 @@ fn the_chosen_card_follows_the_role_of_the_fighter_of_the_player() {
   press(&mut stage, &letter(KeyCode::KeyC, "c"));
   press(&mut stage, &escape);
   assert_eq!(class(&stage), 2);
-  // The menu played a step at Escape, which the next frame owes, so that frame plays none.
-  click(&mut stage, [106.0, 112.0]);
-  assert_eq!([step(&mut stage), step(&mut stage)], [2, 1]);
-  press(&mut stage, &letter(KeyCode::Digit2, "\u{e9}"));
-  assert_eq!([step(&mut stage), step(&mut stage)], [2, 2]);
-  press(&mut stage, &letter(KeyCode::Numpad3, "3"));
-  assert_eq!([step(&mut stage), step(&mut stage)], [3, 3]);
   click(&mut stage, [52.0, 112.0]);
   press(&mut stage, &letter(KeyCode::Digit0, "0"));
-  assert_eq!([step(&mut stage), step(&mut stage)], [3, 3]);
+  assert_eq!([step(&mut stage), step(&mut stage)], [2, 2]);
+  click(&mut stage, [106.0, 112.0]);
+  assert_eq!(class(&stage), 0);
+  press(&mut stage, &escape);
+  assert_eq!([class(&stage), step(&mut stage)], [1, 1]);
+  press(&mut stage, &letter(KeyCode::Numpad3, "3"));
   for _ in 0..4 {
     step(&mut stage);
   }
   assert_eq!(net.borrow_mut().world().fighters()[&Id(1)].role, 3);
+  press(&mut stage, &escape);
+  assert_eq!([class(&stage), step(&mut stage), step(&mut stage)], [3, 3, 3]);
   let Showing::Menu(menu, roster, _) = stage.showing() else { panic!("the menu shows") };
-  assert_eq!(menu.figures(roster.role).map(|figure| figure.steps), [5, 2, 8]);
+  assert_eq!(menu.figures(roster.role).map(|figure| figure.steps), [0, 0, 1]);
 }

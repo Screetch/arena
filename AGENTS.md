@@ -80,8 +80,10 @@ the pointer shows in full light and moves at each step of the world, and the oth
 card follows the role of the fighter of the player, as the client predicts it, so a change by C shows there from the next
 step, and the card of the spectator is the chosen one while the client has no fighter for him. A click on the card of a
 role, or 1, 2 or 3 of the row or of the numpad by their place, asks that role with its first weapon, as C does, and the
-menu stays open. The card of the spectator does nothing, since arena has no spectator yet.  The keys of a move count by their place on the
-keyboard: the places of W, A, S and D of a QWERTY keyboard, which are Z, Q, S and D on an AZERTY keyboard, move the
+menu closes, as CONTINUE does, also for the role that the fighter plays already and while it is down. The card of the
+spectator does nothing, and the menu stays open, since arena has no spectator yet. The keys of a move count by their
+place on the keyboard: the places of W, A, S and D of a QWERTY keyboard, which are Z, Q, S and D on an AZERTY
+keyboard, move the
 fighter, as the arrows do. Space, Shift and 0 of the numpad play the special. 1, 2 and 3 of the row and of the numpad
 take a weapon, by their place too, and the wheel takes the next or the last weapon. C takes the next role, and + and -
 zoom, by their character. The web client takes the same keys. It draws the world of the server as characters, with the
