@@ -16,6 +16,7 @@ use crate::login::Fault;
 use crate::online::fake::{End, Faults, Net, Script};
 use crate::online::{Heard, Transport};
 use crate::picture::Mark;
+use crate::scores::Scores;
 
 /// A key as the window gives it: its place on the keyboard, and the key that the layout gives
 /// there.
@@ -722,4 +723,40 @@ fn the_chosen_card_follows_the_role_of_the_fighter_of_the_player() {
   assert_eq!([class(&stage), step(&mut stage), step(&mut stage)], [3, 3, 3]);
   let Showing::Menu(menu, roster, _) = stage.showing() else { panic!("the menu shows") };
   assert_eq!(menu.figures(roster.role).map(|figure| figure.steps), [0, 0, 1]);
+}
+
+/// The menu hides the button and the board of the scores, and takes Tab: once it closes, the board
+/// shows only while the pointer stands over the button.
+#[test]
+fn the_menu_hides_the_scores_and_takes_tab() {
+  let net = Net::new(Faults::default());
+  let mut stage = Stage::new([2880, 1800], Net::end(&net), Some("Player"));
+  let mut now = 0.0;
+  let mut opened = |stage: &mut Stage<End>| {
+    now += 0.025;
+    let scores = stage.frame(now).scores;
+    net.borrow_mut().step();
+    scores.map(|scores| scores != Scores::Shut)
+  };
+  for _ in 0..5 {
+    opened(&mut stage);
+  }
+  let escape = named(KeyCode::Escape, NamedKey::Escape);
+  let tab = named(KeyCode::Tab, NamedKey::Tab);
+  stage.point([400.0, 400.0]);
+  let mut seen = vec![opened(&mut stage)];
+  give(&mut stage, &escape, true);
+  give(&mut stage, &escape, false);
+  seen.push(opened(&mut stage));
+  give(&mut stage, &tab, true);
+  seen.push(opened(&mut stage));
+  give(&mut stage, &escape, true);
+  give(&mut stage, &escape, false);
+  seen.push(opened(&mut stage));
+  give(&mut stage, &tab, false);
+  stage.point([40.0, 40.0]);
+  seen.push(opened(&mut stage));
+  give(&mut stage, &escape, true);
+  seen.push(opened(&mut stage));
+  assert_eq!(seen, [Some(false), None, None, Some(false), Some(true), None]);
 }

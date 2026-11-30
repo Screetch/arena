@@ -16,6 +16,7 @@ use crate::menu::{Figure, Menu, Options, Quality, Roster};
 use crate::paint::{Painter, Plan, Tile};
 use crate::picture::{self, Line, Mark, Picture};
 use crate::play::{Hit, Named, Shown};
+use crate::scores::{self, Scores};
 use crate::sprites::{self, Drawn, Frame};
 use crate::stage::{Part, fit};
 use crate::veil;
@@ -46,14 +47,16 @@ pub struct Screen<G> {
   /// The message of a kill at full opacity, drawn for its last texts, with the pixel of its top
   /// left corner.
   said: Option<Texts>,
-  /// The parts of the sign-in screen or of the lobby that showed last, drawn for their place.
-  staged: Option<(Placed, Vec<Staged>)>,
+  /// The parts of the sign-in screen, of the lobby, of the screen that creates a room or of the
+  /// menu that showed last.
+  stage: Layer,
+  /// The parts of the board of the scores that showed last.
+  board: Layer,
+  /// The parts of the button of the scores that showed last.
+  button: Layer,
   /// The textures of the names that the last frame showed, by their text and the bits of their
   /// size.
   names: HashMap<(String, u64), Label>,
-  /// The textures of the texts that the last frame of the sign-in screen or of the lobby showed as
-  /// parts of their own.
-  writs: HashMap<Pen, Writ>,
   /// The textures of the figures of the cards that the last frame of the menu showed, each with
   /// the pixel of its top left corner and what it was drawn for.
   figures: Vec<(Pose, (Tile, [i32; 2]))>,
@@ -85,9 +88,16 @@ impl Pose {
   }
 }
 
-/// A part of the sign-in screen or of the lobby, with its textures, each with the pixel of its top
-/// left corner.
+/// A part of a screen, with its textures, each with the pixel of its top left corner.
 type Staged = (Part, Vec<(Tile, [i32; 2])>);
+
+/// The parts of a screen that showed last, drawn for their place, and the textures of the texts
+/// that they showed as parts of their own.
+#[derive(Default)]
+struct Layer {
+  staged: Option<(Placed, Vec<Staged>)>,
+  writs: HashMap<Pen, Writ>,
+}
 
 /// The scale of the units of a screen in pixels, and the pixel at which its units start.
 type Placed = (f64, [f64; 2]);
@@ -119,8 +129,8 @@ impl<G: Glyphs + Writing> Screen<G> {
   pub fn new(painter: Painter<G>, map: Map) -> Self {
     let (glyphs, kept) = (HashMap::new(), HashMap::new());
     let (veil, down, log, said) = (None, None, None, None);
-    let (staged, names, writs, figures) = (None, HashMap::new(), HashMap::new(), Vec::new());
-    let grid = None;
+    let (stage, board, button) = (Layer::default(), Layer::default(), Layer::default());
+    let (names, figures, grid) = (HashMap::new(), Vec::new(), None);
     Self {
       painter,
       map,
@@ -132,17 +142,18 @@ impl<G: Glyphs + Writing> Screen<G> {
       down,
       log,
       said,
-      staged,
+      stage,
+      board,
+      button,
       names,
-      writs,
       figures,
     }
   }
 
   /// Draws on `target` the part of the map that `view` shows, and over it what the play shows: the
   /// characters of its sprites in their order, the name of each fighter over them, the veil, the
-  /// screen of a death, the counter of the hits, the log of the fights, the message of a kill, and
-  /// the pointer of the game over all.
+  /// screen of a death, the counter of the hits, the log of the fights, the message of a kill, the
+  /// scores of the room, and the pointer of the game over all.
   pub fn draw(&mut self, view: &View, shown: &Shown, target: &wgpu::TextureView) {
     self.world(view, shown, &[], target);
   }
@@ -160,7 +171,7 @@ impl<G: Glyphs + Writing> Screen<G> {
   ) {
     let placed = fit(view.size());
     let parts = menu.parts(roster, options, placed.0, units(self.painter.font(), placed.0));
-    let mut over = self.parted(parts, placed);
+    let mut over = self.stage.parted(&self.painter, parts, placed);
     let screen = view.size().map(f64::from);
     let mut kept = std::mem::take(&mut self.figures);
     for figure in menu.figures(roster.role) {
@@ -235,6 +246,9 @@ impl<G: Glyphs + Writing> Screen<G> {
     }
     baked.extend(shown.hit.iter().map(|hit| self.hit(hit, shown.quality)));
     baked.extend(self.feed(view.size(), &shown.feed));
+    if let Some(scores) = &shown.scores {
+      baked.extend(self.scores(view.size(), scores));
+    }
     baked.extend(shown.pointer.iter().flat_map(|drawn| self.sprite(drawn)));
     let mut tiles: Vec<(&Tile, [i32; 2])> = spots
       .iter()
@@ -282,9 +296,7 @@ impl<G: Glyphs + Writing> Screen<G> {
   }
 
   /// Draws `parts` in their order, whose units of `scale` pixels start at the pixel `corner`, on a
-  /// black target of `size` pixels. The screen keeps the texture of each part, and draws again only
-  /// a part that changes, and each part for a new place. A part that is one text alone keeps its
-  /// texture at each place, as [`Screen::writ`] says.
+  /// black target of `size` pixels, as [`Layer::parted`] keeps them.
   fn staged(
     &mut self,
     parts: Vec<Part>,
@@ -292,120 +304,28 @@ impl<G: Glyphs + Writing> Screen<G> {
     size: [u32; 2],
     target: &wgpu::TextureView,
   ) {
-    let tiles = self.parted(parts, placed);
+    let tiles = self.stage.parted(&self.painter, parts, placed);
     let tiles: Vec<(&Tile, [i32; 2])> =
       tiles.iter().map(|(tile, corner)| (tile, *corner)).collect();
     self.painter.paint(target, size, [0; 3], &tiles);
   }
 
-  /// The textures of `parts` in their order, whose units of `scale` pixels start at the pixel
-  /// `corner`, each with the pixel of its top left corner. The screen keeps the textures of each
-  /// part, and draws again only a part that changes, and each part for a new place. A part that is
-  /// one text alone keeps its texture at each place, as [`Screen::writ`] says, and a part that is
-  /// one plain rectangle draws in slices, as [`Screen::sliced`] says.
-  fn parted(&mut self, parts: Vec<Part>, placed: Placed) -> Vec<(Tile, [i32; 2])> {
-    let drawn = self.staged.take().filter(|(drawn, _)| *drawn == placed);
-    let mut kept = drawn.map_or_else(Vec::new, |(_, kept)| kept);
-    let (mut staged, mut writs, mut tiles): (Vec<Staged>, _, Vec<_>) =
-      (Vec::new(), HashMap::new(), Vec::new());
-    for part in parts {
-      if let [Mark::Text(line)] = part.marks.as_slice() {
-        tiles.push(self.writ(line, placed, &mut writs));
-        continue;
-      }
-      let at = kept.iter().position(|(drawn, _)| *drawn == part);
-      let drawn = at.map_or_else(|| self.drawn(&part, placed), |at| kept.swap_remove(at).1);
-      tiles.extend(drawn.iter().cloned());
-      staged.push((part, drawn));
-    }
-    self.writs = writs;
-    self.staged = Some((placed, staged));
-    tiles
-  }
-
-  /// The texture of `line`, a part of its own of a screen whose units of `scale` pixels start at
-  /// the pixel `corner`, with the pixel of its top left corner. The texture holds the text alone,
-  /// and a text stands at whole pixels, so a text that moves keeps its texture. The screen draws
-  /// again only a text whose text, font, size and colour the last frame did not show, and keeps
-  /// in `shown` the texts of this frame.
-  fn writ(
-    &mut self,
-    line: &Line,
-    (scale, corner): Placed,
-    shown: &mut HashMap<Pen, Writ>,
-  ) -> (Tile, [i32; 2]) {
-    let size = line.size * scale;
-    let key = (line.text.clone(), line.font, size.to_bits(), line.colour);
-    let (last, painter) = (&mut self.writs, &self.painter);
-    let (tile, written) = &*shown
-      .entry(key)
-      .or_insert_with_key(|key| last.remove(key).unwrap_or_else(|| writ(painter, line, size)));
-    let at = [0, 1].map(|axis| corner[axis] + line.at[axis] * scale);
-    (tile.clone(), picture::corner(written, line.top(written, at, size)).map(pixel))
-  }
-
-  /// The textures of `part`, whose units of `scale` pixels start at the pixel `corner`, each with
-  /// the pixel of its top left corner, in the order of its marks: the slices of each of its first
-  /// marks that is one plain rectangle or the closed edge of one, as [`Screen::sliced`] says, and
-  /// one texture of the marks after them, if any.
-  fn drawn(&self, part: &Part, placed: Placed) -> Vec<(Tile, [i32; 2])> {
-    let backs: Vec<_> = part.marks.iter().map_while(|mark| banded(mark, placed)).collect();
+  /// The textures of `scores` on a view of `size` pixels, each with the pixel of its top left
+  /// corner: the board while they are open, then the button over it. Each keeps its parts as
+  /// [`Layer::parted`] says, so a frame with no change draws nothing, and a board that opens again
+  /// draws only what changed while it was shut.
+  fn scores(&mut self, size: [u32; 2], scores: &Scores) -> Vec<(Tile, [i32; 2])> {
+    let font = self.painter.font();
     let mut tiles = Vec::new();
-    for (mark, banded) in part.marks.iter().zip(backs.iter().copied()) {
-      tiles.extend(self.sliced(std::slice::from_ref(mark), placed, banded));
+    if let Scores::Open(board) = scores {
+      let placed = scores::board_at(size);
+      let parts = board.parts(size, units(font, placed.0));
+      tiles = self.board.parted(&self.painter, parts, placed);
     }
-    if let Some(above @ [_, ..]) = part.marks.get(backs.len()..) {
-      tiles.push(self.marked(above, placed, part.rect));
-    }
+    let placed = scores::button_at(size);
+    let parts = scores::button(matches!(scores, Scores::Open(_)), units(font, placed.0));
+    tiles.extend(self.button.parted(&self.painter, parts.into(), placed));
     tiles
-  }
-
-  /// The texture of `marks` on the rectangle `[x, y, width, height]` of units, whose units of
-  /// `scale` pixels start at the pixel `corner`, with the pixel of its top left corner.
-  fn marked(&self, marks: &[Mark], placed: Placed, rect: [f64; 4]) -> (Tile, [i32; 2]) {
-    let (left, size) = extent(placed, rect);
-    (self.pictured(marks, placed, left, size), left.map(pixel))
-  }
-
-  /// The textures of `marks`, one plain rectangle or the closed edge of one on `rect`, whose
-  /// corners lie within `band` pixels of its sides, as [`banded`] says, in nine slices, each with
-  /// the pixel of its top left corner. The pixels of each column between the corners hold the same
-  /// colours, and so do the pixels of each row between them, so the processor draws each corner
-  /// whole, one column of the bands at the top and at the bottom, one row of the bands at the left
-  /// and at the right, and one pixel of the middle, and the graphics adapter stretches each slice
-  /// over its band.
-  fn sliced(
-    &self,
-    marks: &[Mark],
-    placed: Placed,
-    (rect, band): ([f64; 4], u32),
-  ) -> Vec<(Tile, [i32; 2])> {
-    let (left, size) = extent(placed, rect);
-    let bands =
-      |side: u32| [(0, band, band), (band, 1, side - 2 * band), (side - band, band, band)];
-    let mut slices = Vec::new();
-    for (y, high, tall) in bands(size[1]) {
-      for (x, drawn, wide) in bands(size[0]) {
-        let at = [left[0] + f64::from(x), left[1] + f64::from(y)];
-        let tile = self.pictured(marks, placed, at, [drawn, high]).stretched([wide, tall]);
-        slices.push((tile, at.map(pixel)));
-      }
-    }
-    slices
-  }
-
-  /// The texture of `marks` on `size` pixels from the pixel `left`, whose units of `scale` pixels
-  /// start at the pixel `corner`.
-  fn pictured(
-    &self,
-    marks: &[Mark],
-    (scale, corner): Placed,
-    left: [f64; 2],
-    size: [u32; 2],
-  ) -> Tile {
-    let mut picture = Picture::new(size, scale, [corner[0] - left[0], corner[1] - left[1]]);
-    picture.marks(marks, self.painter.font());
-    self.painter.picture(&picture)
   }
 
   /// The texture of the veil at full opacity on a view of `size` pixels, which the screen draws
@@ -503,6 +423,129 @@ fn writ<G: Glyphs + Writing>(painter: &Painter<G>, line: &Line, size: f64) -> Wr
   let mut picture = Picture::new(written.size, 1.0, [0.0, 0.0]);
   picture.text(&written, written.origin, line.colour);
   (painter.picture(&picture), written)
+}
+
+impl Layer {
+  /// The textures of `parts` in their order, whose units of `scale` pixels start at the pixel
+  /// `corner`, each with the pixel of its top left corner. The layer keeps the textures of each
+  /// part, and draws again only a part that changes, and each part for a new place. A part that is
+  /// one text alone keeps its texture at each place, as [`writ_at`] says, and a part that is one
+  /// plain rectangle draws in slices, as [`sliced`] says.
+  fn parted<G: Glyphs + Writing>(
+    &mut self,
+    painter: &Painter<G>,
+    parts: Vec<Part>,
+    placed: Placed,
+  ) -> Vec<(Tile, [i32; 2])> {
+    let drawn = self.staged.take().filter(|(drawn, _)| *drawn == placed);
+    let mut kept = drawn.map_or_else(Vec::new, |(_, kept)| kept);
+    let (mut staged, mut writs, mut tiles): (Vec<Staged>, _, Vec<_>) =
+      (Vec::new(), HashMap::new(), Vec::new());
+    for part in parts {
+      if let [Mark::Text(line)] = part.marks.as_slice() {
+        tiles.push(writ_at(painter, line, placed, (&mut self.writs, &mut writs)));
+        continue;
+      }
+      let at = kept.iter().position(|(drawn, _)| *drawn == part);
+      let drawn = at.map_or_else(|| textures(painter, &part, placed), |at| kept.swap_remove(at).1);
+      tiles.extend(drawn.iter().cloned());
+      staged.push((part, drawn));
+    }
+    self.writs = writs;
+    self.staged = Some((placed, staged));
+    tiles
+  }
+}
+
+/// The texture of `line`, a part of its own of a screen whose units of `scale` pixels start at the
+/// pixel `corner`, with the pixel of its top left corner. The texture holds the text alone, and a
+/// text stands at whole pixels, so a text that moves keeps its texture. It is drawn again only
+/// when the last frame of its layer, whose texts `last` holds, did not show its text, its font,
+/// its size and its colour, and `shown` keeps the texts of this frame.
+fn writ_at<G: Glyphs + Writing>(
+  painter: &Painter<G>,
+  line: &Line,
+  (scale, corner): Placed,
+  (last, shown): (&mut HashMap<Pen, Writ>, &mut HashMap<Pen, Writ>),
+) -> (Tile, [i32; 2]) {
+  let size = line.size * scale;
+  let key = (line.text.clone(), line.font, size.to_bits(), line.colour);
+  let (tile, written) = &*shown
+    .entry(key)
+    .or_insert_with_key(|key| last.remove(key).unwrap_or_else(|| writ(painter, line, size)));
+  let at = [0, 1].map(|axis| corner[axis] + line.at[axis] * scale);
+  (tile.clone(), picture::corner(written, line.top(written, at, size)).map(pixel))
+}
+
+/// The textures of `part`, whose units of `scale` pixels start at the pixel `corner`, each with the
+/// pixel of its top left corner, in the order of its marks: the slices of each of its first marks
+/// that is one plain rectangle or the closed edge of one, as [`sliced`] says, and one texture of
+/// the marks after them, if any.
+fn textures<G: Glyphs + Writing>(
+  painter: &Painter<G>,
+  part: &Part,
+  placed: Placed,
+) -> Vec<(Tile, [i32; 2])> {
+  let backs: Vec<_> = part.marks.iter().map_while(|mark| banded(mark, placed)).collect();
+  let mut tiles = Vec::new();
+  for (mark, banded) in part.marks.iter().zip(backs.iter().copied()) {
+    tiles.extend(sliced(painter, std::slice::from_ref(mark), placed, banded));
+  }
+  if let Some(above @ [_, ..]) = part.marks.get(backs.len()..) {
+    tiles.push(marked(painter, above, placed, part.rect));
+  }
+  tiles
+}
+
+/// The texture of `marks` on the rectangle `[x, y, width, height]` of units, whose units of
+/// `scale` pixels start at the pixel `corner`, with the pixel of its top left corner.
+fn marked<G: Glyphs + Writing>(
+  painter: &Painter<G>,
+  marks: &[Mark],
+  placed: Placed,
+  rect: [f64; 4],
+) -> (Tile, [i32; 2]) {
+  let (left, size) = extent(placed, rect);
+  (pictured(painter, marks, placed, left, size), left.map(pixel))
+}
+
+/// The textures of `marks`, one plain rectangle or the closed edge of one on `rect`, whose corners
+/// lie within `band` pixels of its sides, as [`banded`] says, in nine slices, each with the pixel
+/// of its top left corner. The pixels of each column between the corners hold the same colours,
+/// and so do the pixels of each row between them, so the processor draws each corner whole, one
+/// column of the bands at the top and at the bottom, one row of the bands at the left and at the
+/// right, and one pixel of the middle, and the graphics adapter stretches each slice over its band.
+fn sliced<G: Glyphs + Writing>(
+  painter: &Painter<G>,
+  marks: &[Mark],
+  placed: Placed,
+  (rect, band): ([f64; 4], u32),
+) -> Vec<(Tile, [i32; 2])> {
+  let (left, size) = extent(placed, rect);
+  let bands = |side: u32| [(0, band, band), (band, 1, side - 2 * band), (side - band, band, band)];
+  let mut slices = Vec::new();
+  for (y, high, tall) in bands(size[1]) {
+    for (x, drawn, wide) in bands(size[0]) {
+      let at = [left[0] + f64::from(x), left[1] + f64::from(y)];
+      let tile = pictured(painter, marks, placed, at, [drawn, high]).stretched([wide, tall]);
+      slices.push((tile, at.map(pixel)));
+    }
+  }
+  slices
+}
+
+/// The texture of `marks` on `size` pixels from the pixel `left`, whose units of `scale` pixels
+/// start at the pixel `corner`.
+fn pictured<G: Glyphs + Writing>(
+  painter: &Painter<G>,
+  marks: &[Mark],
+  (scale, corner): Placed,
+  left: [f64; 2],
+  size: [u32; 2],
+) -> Tile {
+  let mut picture = Picture::new(size, scale, [corner[0] - left[0], corner[1] - left[1]]);
+  picture.marks(marks, painter.font());
+  painter.picture(&picture)
 }
 
 /// The texture of `block` with the pixel of its top left corner, which `kept` holds while the
@@ -643,7 +686,7 @@ mod tests {
   use arena_sim::moves::{Id, Line};
   use winit::keyboard::Key;
 
-  use super::{Map, Pen, Placed, Pose, Screen, units};
+  use super::{Layer, Map, Pen, Placed, Pose, Screen, marked, units};
   use crate::cells::{Glyph, Look, Patch};
   use crate::creation::Creation;
   use crate::feed::Feed;
@@ -659,6 +702,7 @@ mod tests {
   use crate::menu::{Menu, Options, Picked, Quality, Roster};
   use crate::picture::Mark;
   use crate::play::{Down, Hit, Named, Shown};
+  use crate::scores::{Board, Row, Scores};
   use crate::sprites::{self, Drawn, Frame};
   use crate::stage::{Part, fit};
   use crate::view::View;
@@ -804,29 +848,39 @@ mod tests {
     ]
   }
 
-  /// The parts, the texts alone and the figures that `draw` draws again on `screen` at `placed`, as
-  /// the screen keeps them, with the pixels of their textures.
-  fn redrawn(
-    screen: &mut Screen<Halves>,
-    placed: Placed,
-    draw: impl FnOnce(&mut Screen<Halves>),
-  ) -> (usize, u32) {
-    let kept = screen.staged.iter().filter(|(at, _)| *at == placed);
-    let mut parts: Vec<Part> =
-      kept.flat_map(|(_, staged)| staged).map(|(part, _)| part.clone()).collect();
-    let pens: Vec<Pen> = screen.writs.keys().cloned().collect();
+  /// The parts, the texts alone and the figures that `draw` draws again on `screen`, as its layers
+  /// keep them, with the pixels of their textures. A layer that `draw` draws at a new place draws
+  /// each of its parts again.
+  fn redrawn(screen: &mut Screen<Halves>, draw: impl FnOnce(&mut Screen<Halves>)) -> (usize, u32) {
+    fn layers(screen: &Screen<Halves>) -> [&Layer; 3] {
+      [&screen.stage, &screen.board, &screen.button]
+    }
+    let before: Vec<(Option<Placed>, Vec<Part>, Vec<Pen>)> = layers(screen)
+      .into_iter()
+      .map(|layer| {
+        let staged = layer.staged.iter().flat_map(|(_, staged)| staged);
+        let parts = staged.map(|(part, _)| part.clone()).collect();
+        let placed = layer.staged.as_ref().map(|(placed, _)| *placed);
+        (placed, parts, layer.writs.keys().cloned().collect())
+      })
+      .collect();
     let poses: Vec<Pose> = screen.figures.iter().map(|(pose, _)| *pose).collect();
     draw(screen);
-    let mut new = |part: &Part| {
-      let at = parts.iter().position(|one| one == part);
-      at.map(|at| parts.swap_remove(at)).is_none()
-    };
-    let staged = screen.staged.iter().flat_map(|(_, staged)| staged);
-    let fresh = staged.filter(|(part, _)| new(part));
-    let mut drawn: Vec<u32> =
-      fresh.map(|(_, tiles)| tiles.iter().map(|(tile, _)| tile.pixels()).sum()).collect();
-    let writs = screen.writs.iter().filter(|(pen, _)| !pens.contains(pen));
-    drawn.extend(writs.map(|(_, (tile, _))| tile.pixels()));
+    let mut drawn: Vec<u32> = Vec::new();
+    for (layer, (placed, mut parts, pens)) in layers(screen).into_iter().zip(before) {
+      let Some((now, staged)) = &layer.staged else { continue };
+      if placed != Some(*now) {
+        parts.clear();
+      }
+      for (part, tiles) in staged {
+        let at = parts.iter().position(|one| one == part);
+        if at.map(|at| parts.swap_remove(at)).is_none() {
+          drawn.push(tiles.iter().map(|(tile, _)| tile.pixels()).sum());
+        }
+      }
+      let writs = layer.writs.iter().filter(|(pen, _)| !pens.contains(pen));
+      drawn.extend(writs.map(|(_, (tile, _))| tile.pixels()));
+    }
     let figures = screen.figures.iter().filter(|(pose, _)| !poses.contains(pose));
     drawn.extend(figures.map(|(_, (tile, _))| tile.pixels()));
     (drawn.len(), drawn.iter().sum())
@@ -855,7 +909,7 @@ mod tests {
     let mut counts = Vec::new();
     for event in [(|_, _, _| {}) as Event].into_iter().chain(events()) {
       event(&mut creation, &mut hall, &mut size);
-      counts.push(redrawn(&mut screen, fit(size), |screen| {
+      counts.push(redrawn(&mut screen, |screen| {
         gpu.painted(size, |target| screen.creation(&creation, &hall, size, target));
       }));
     }
@@ -1020,7 +1074,7 @@ mod tests {
       event(&mut menu, &mut room);
       let (size, shown) = (room.size, Shown::default());
       let view = View::new(&FIRST, size);
-      counts.push(redrawn(&mut screen, fit(size), |screen| {
+      counts.push(redrawn(&mut screen, |screen| {
         gpu.painted(size, |target| {
           screen.menu(&view, &shown, &menu, (roster(&room), room.options), target);
         });
@@ -1104,7 +1158,7 @@ mod tests {
       event(&mut menu, &mut room);
       let (size, shown) = (room.size, Shown::default());
       let view = View::new(&FIRST, size);
-      counts.push(redrawn(&mut screen, fit(size), |screen| {
+      counts.push(redrawn(&mut screen, |screen| {
         gpu.painted(size, |target| {
           screen.menu(&view, &shown, &menu, (roster(&room), room.options), target);
         });
@@ -1187,7 +1241,7 @@ mod tests {
     });
     let rect = [x, y, right - x, bottom - y];
     let marks: Vec<Mark> = parts.into_iter().flat_map(|part| part.marks).collect();
-    let (tile, corner) = screen.marked(&marks, placed, rect);
+    let (tile, corner) = marked(&screen.painter, &marks, placed, rect);
     let mut tiles = vec![(&tile, corner)];
     tiles.extend(screen.figures.iter().map(|(_, (figure, at))| (figure, *at)));
     let one = gpu.painted(size, |target| screen.painter.paint(target, size, back, &tiles));
@@ -1590,5 +1644,60 @@ mod tests {
       gpu.painted([700, 500], |target| screen.draw(&view, &shown, target))[114 * 700 + 332]
     });
     assert_eq!(words, [[69, 75, 60, 255], [69, 75, 60, 255], [56, 61, 54, 255]]);
+  }
+
+  /// The board of a room of two players at `step`, where the player holds `kills`.
+  fn two(step: u64, kills: u32) -> Board {
+    let row = |me: bool, name: &str, kills: u32| Row {
+      me,
+      dead: false,
+      name: name.to_owned(),
+      role: 1,
+      kills,
+      deaths: 0,
+      score: 0,
+    };
+    let mut rows = vec![row(false, "Other", 1), row(true, "Player", kills)];
+    rows.sort_by_key(|row| std::cmp::Reverse(row.kills));
+    let (heading, room) = ("DeathMatch \u{b7} Grey map".to_owned(), "Quiet Harbor".to_owned());
+    Board { heading, room, step, rows }
+  }
+
+  /// Each event of the scores on a window of 1440 by 900 points at a density of 2, where the board
+  /// stands at the scale 3.24 and the button at 2.16, draws again only the parts that it changes,
+  /// as the parts and the texts alone that the screen keeps count them, each with the pixels of its
+  /// textures, which the slices of the veil, of the back of the board and of the backs of the rows
+  /// and of the button keep small: the button and INFO at first; nothing for a frame with no
+  /// change; the veil, the back, the texts and the rows of the board and the lit back of the
+  /// button when it opens; nothing for a frame with no change; the time alone for a new second;
+  /// the rows that the kill of the player moves and the texts that change for the kill; the back
+  /// of the button when the board shuts; and the back of the button alone when the board opens
+  /// again on the same values.
+  #[test]
+  fn each_event_of_the_scores_draws_again_only_the_parts_that_it_changes() {
+    let gpu = Gpu::held();
+    let mut screen = Screen::new(gpu.painter(), FIRST);
+    let size = [2880, 1800];
+    let view = View::new(&FIRST, size);
+    let events = [
+      Scores::Shut,
+      Scores::Shut,
+      Scores::Open(two(280, 0)),
+      Scores::Open(two(280, 0)),
+      Scores::Open(two(320, 0)),
+      Scores::Open(two(320, 2)),
+      Scores::Shut,
+      Scores::Open(two(320, 2)),
+    ];
+    let mut counts = Vec::new();
+    for scores in events {
+      let shown = Shown { scores: Some(scores), ..Shown::default() };
+      counts.push(redrawn(&mut screen, |screen| {
+        gpu.painted(size, |target| screen.draw(&view, &shown, target));
+      }));
+    }
+    let (parts, pixels): (Vec<usize>, Vec<u32>) = counts.into_iter().unzip();
+    assert_eq!(parts, [2, 0, 23, 0, 1, 5, 1, 1]);
+    assert_eq!(pixels, [995, 0, 6_515, 0, 81, 2_215, 914, 914]);
   }
 }

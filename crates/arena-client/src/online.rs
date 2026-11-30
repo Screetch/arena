@@ -14,7 +14,8 @@
 //! that wounds the fighter of the player shows the red veil, and the death of that fighter keeps
 //! the name of its killer. The client keeps the players of its room as the server said them last,
 //! until the player goes back to the lobby, or until the creator of the room kicks him there, which
-//! the chat of the lobby tells him.
+//! the chat of the lobby tells him. The board of the scores of the room counts the fighters of the
+//! world that the client shows as the server decided it, never as the client predicts them.
 //! No code here waits for a message, reads a clock or starts a thread: the frames give the time,
 //! and the transport gives what came.
 
@@ -33,8 +34,8 @@ use std::collections::{BTreeMap, VecDeque};
 use std::mem;
 
 use arena_protocol::{
-  Answer, Change, Client, Declined, Error, Hello, Member, REPEATS, Refusal, Server, State, Steps,
-  VERSION, Welcome,
+  Answer, Change, Client, Declined, Error, Hello, Member, REPEATS, Refusal, Server, Settings,
+  State, Steps, VERSION, Welcome,
 };
 use arena_sim::clip::Clip;
 use arena_sim::map::FIRST;
@@ -51,6 +52,7 @@ use timeline::Timeline;
 
 use crate::feed::Feed;
 use crate::lobby::{Asked, Hall};
+use crate::scores::Board;
 use crate::veil::Veil;
 
 /// The steps of intents that wait for the server at most: a second. Past them, the client drops the
@@ -166,8 +168,9 @@ enum Arrival {
 }
 
 /// A player in a room, and his play of its world.
-#[derive(Default)]
 struct Playing {
+  /// The settings of the room, as the server gave them when the player entered it.
+  settings: Settings,
   /// The sequence of the last step of intents.
   sequence: u32,
   /// The intents of the last steps, the oldest first.
@@ -424,6 +427,17 @@ impl<T: Transport> Session<T> {
     Some(playing.seen.as_ref()?.scene(me))
   }
 
+  /// The board of the scores of the room of the player, from the first state that the client got
+  /// in it, with the fighters and their names of the world that the client shows as the server
+  /// decided it.
+  pub(crate) fn board(&self) -> Option<Board> {
+    let (me, playing) = self.room()?;
+    let seen = playing.seen.as_ref()?;
+    let world = seen.timeline.state();
+    let shown = (world.fighters(), &seen.names);
+    Some(Board::new(&playing.settings, world.state().step(), (me, &playing.roster), shown))
+  }
+
   /// The fighter of the player and his play, while he is in a room.
   fn room(&self) -> Option<(Id, &Playing)> {
     let Link::Joined(joined) = &self.link else { return None };
@@ -509,8 +523,8 @@ impl Joined {
         self.arrival = Arrival::Lobby;
         self.hall.kicked(room.settings.name);
       }
-      (Place::Asking | Place::Creating, Server::Entered(_)) => {
-        self.place = Place::Room(Box::default());
+      (Place::Asking | Place::Creating, Server::Entered(room)) => {
+        self.place = Place::Room(Box::new(Playing::new(room.settings)));
       }
       (Place::Creating, Server::Declined(declined)) => {
         self.refusal = Some(declined);
@@ -527,6 +541,12 @@ impl Joined {
 }
 
 impl Playing {
+  /// The play of a player who entered the room of `settings`, which waits for its first state.
+  fn new(settings: Settings) -> Self {
+    let (sequence, recent, pending) = (0, None, VecDeque::new());
+    Self { settings, sequence, recent, pending, seen: None, roster: Vec::new() }
+  }
+
   fn step(&mut self, me: Id, intents: Intents, transport: &mut impl Transport) {
     self.sequence += 1;
     let mut recent = self.recent.unwrap_or([intents; REPEATS]);

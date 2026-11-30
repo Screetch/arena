@@ -62,6 +62,7 @@ wgpu = { version = "30", features = ["webgl"] }
 # the GPU and the socket of the page on a timeout of the page, which a promise of js-sys gives.
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
 wasm-bindgen-test = "0.3"
+web-sys = { version = "0.3", features = ["Event", "EventTarget", "KeyboardEvent", "KeyboardEventInit"] }
 
 [lints]
 workspace = true

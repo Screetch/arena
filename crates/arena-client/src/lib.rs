@@ -21,6 +21,7 @@ pub mod paint;
 pub mod picture;
 pub mod play;
 mod sample;
+pub mod scores;
 pub mod screen;
 mod shapes;
 pub mod sprites;

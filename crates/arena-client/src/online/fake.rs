@@ -9,7 +9,8 @@ use std::mem;
 use std::rc::Rc;
 
 use arena_protocol::{
-  Answer, Client, Room, RoomId, STATE_EVERY, Server, Settings, Shared, Steps, VERSION, Welcome,
+  Answer, Client, Member, Room, RoomId, STATE_EVERY, Server, Settings, Shared, Steps, VERSION,
+  Welcome,
 };
 use arena_sim::map::FIRST;
 use arena_sim::moves::{Chance, Id, Intents, Seeded, Start, State, World};
@@ -113,6 +114,16 @@ impl Net {
   pub(crate) fn leave(&mut self, id: Id) {
     self.world.remove(id);
     self.names.remove(&id);
+  }
+
+  /// Tells each client in the room that its players are `members`, as the server tells them when a
+  /// player enters the room or leaves it.
+  pub(crate) fn roster(&mut self, members: &[Member]) {
+    let tick = self.world.state().step();
+    let roster = Server::Roster(members.to_vec()).encode();
+    for link in self.links.values_mut().filter(|link| link.joined) {
+      link.down.push((tick, Heard::Message(roster.clone())));
+    }
   }
 
   /// Plays one step: the server hears each message that is due, applies the next step of intents
