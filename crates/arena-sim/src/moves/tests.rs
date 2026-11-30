@@ -200,8 +200,12 @@ fn parts<'a>(line: &'a str, before: &[Vec<&'a str>]) -> Vec<Vec<&'a str>> {
 }
 
 /// What a record made: the step of each hit of a shot of its fighter on another fighter, a parried
-/// shot too, once for each hit, and each line of the log with the step that made it.
-type Played = (Vec<u32>, Vec<(u32, Line)>);
+/// shot too, once for each hit, each line of the log with the step that made it, and the kills,
+/// the deaths and the points of each fighter at its end.
+type Played = (Vec<u32>, Vec<(u32, Line)>, Vec<Tally>);
+
+/// The kills, the deaths and the points of a fighter.
+type Tally = (u32, u32, i64);
 
 /// Plays a record, and gives what it made. A line of a hit that a step of the record makes by hand
 /// counts in the next step, as the rules make it before that step plays.
@@ -264,7 +268,7 @@ fn play(name: &str, text: &str, records: &Records) -> Played {
     }
   }
   assert_eq!(lines.next(), None, "{name} gives more steps than it plays");
-  (struck, logged)
+  (struck, logged, tally(&world))
 }
 
 /// Plays a step that changes the world as a hand would: `hit:<a>,<b>,<damage>` hurts the fighter
@@ -333,7 +337,7 @@ fn each(records: &Records) -> BTreeMap<String, Played> {
 
 /// Says whether no record made a line of the log.
 fn silent(played: &BTreeMap<String, Played>) -> bool {
-  played.values().all(|(_, lines)| lines.is_empty())
+  played.values().all(|(_, lines, _)| lines.is_empty())
 }
 
 /// Each scene plays with one fighter, and each world that a copy of its state rebuilds every 50
@@ -409,7 +413,10 @@ fn fight(world: &World<Seeded>) -> Vec<Vec<Value>> {
 /// Each fight plays with its fighter and its three targets, with the same hits as the rules give,
 /// and each world that a copy of its state rebuilds every 50 steps gives the same state at each
 /// later step. The shots of the fighter of each fight of the reference strike a target, parried or
-/// not, at the steps of [`STRUCK`].
+/// not, at the steps of [`STRUCK`], and each hit gives the fighter a tenth of a point for each
+/// point of its damage: a parried hit gives none, since the shield takes its damage, and the
+/// shockwave of `hit-9`, which rings over its own fighter too, gives only the 6 points of damage
+/// of the target 1.
 #[test]
 fn each_fight_plays_to_the_state_that_it_records_at_each_step() {
   let played = each(&Records { folder: "fights", count: 13, setup: arena, state: fight });
@@ -417,6 +424,27 @@ fn each_fight_plays_to_the_state_that_it_records_at_each_step() {
   for (name, steps) in STRUCK {
     assert_eq!(played[name].0, steps, "{name}");
   }
+  let points: Vec<(&str, Vec<i64>)> = played
+    .iter()
+    .map(|(name, (_, _, tally))| (name.as_str(), tally.iter().map(|one| one.2).collect()))
+    .collect();
+  let only = |points: i64| vec![points, 0, 0, 0];
+  let wanted = [
+    ("double-sweep", only(58)),
+    ("front-parry", only(0)),
+    ("hit-1", only(72)),
+    ("hit-2", only(56)),
+    ("hit-3", only(7)),
+    ("hit-4", only(36)),
+    ("hit-5", only(60)),
+    ("hit-6", only(16)),
+    ("hit-7", only(62)),
+    ("hit-8", only(30)),
+    ("hit-9", only(6)),
+    ("parry", only(36)),
+    ("two-targets", only(29)),
+  ];
+  assert_eq!(points, wanted);
 }
 
 /// The steps at which a shot of the fighter of each fight of the reference strikes a target, a
@@ -475,10 +503,10 @@ fn each_death_plays_to_the_state_that_it_records_at_each_step() {
     none.into_iter().map(|name| (name, Vec::new())).collect();
   wanted.insert("a-target-killed", vec![17, 165, 225]);
   let struck: BTreeMap<&str, Vec<u32>> =
-    played.iter().map(|(name, (struck, _))| (name.as_str(), struck.clone())).collect();
+    played.iter().map(|(name, (struck, _, _))| (name.as_str(), struck.clone())).collect();
   assert_eq!(struck, wanted);
   let lines: Vec<(&str, &[(u32, Line)])> =
-    played.iter().map(|(name, (_, lines))| (name.as_str(), lines.as_slice())).collect();
+    played.iter().map(|(name, (_, lines, _))| (name.as_str(), lines.as_slice())).collect();
   let killed = |by, of| Line::Killed { by: Id(by), of: Id(of) };
   assert_eq!(
     lines,
@@ -554,6 +582,35 @@ fn a_fighter_with_no_life_takes_no_hit() {
   assert_eq!(lines(&started), []);
 }
 
+/// The kills, the deaths and the points of each fighter of `world`, in the order of the ids.
+fn tally(world: &World<Seeded>) -> Vec<Tally> {
+  world.fighters().values().map(|fighter| (fighter.kills, fighter.deaths, fighter.points)).collect()
+}
+
+/// The fighter strikes the target 1 with lightnings until its kill: each hit gives the fighter a
+/// tenth of a point for each point of its damage, and the kill gives the target one death and 5
+/// points less. A target with no life takes no hit and gives nothing.
+#[test]
+fn the_hits_of_a_shot_give_a_tenth_of_their_damage_and_a_death_takes_5_points() {
+  let (world, _) = struck(100);
+  assert_eq!(tally(&world), [(1, 0, 100), (0, 1, -50), (0, 0, 0), (0, 0, 0)]);
+  let (world, _) = struck(0);
+  assert_eq!(tally(&world), [(0, 0, 0); 4]);
+}
+
+/// The score of a fighter is its points truncated toward 0, under 0 too.
+#[test]
+fn the_score_truncates_the_points_toward_0() {
+  let mut world = World::new(FIRST, Seeded::new(1));
+  assert!(world.add(ME, 1));
+  let fighter = target(&mut world, ME);
+  let scores = [-50, -45, -9, 0, 9, 45, 50].map(|points| {
+    fighter.points = points;
+    fighter.score()
+  });
+  assert_eq!(scores, [-5, -4, 0, 0, 0, 4, 5]);
+}
+
 /// A step of a bout in which the fighter strikes the target 1 with lightnings: a hand puts that
 /// target back before the fighter with no protection at each of its rises, and puts the target 3
 /// out of the world at the step 1.
@@ -569,11 +626,11 @@ fn bout(world: &mut World<Seeded>, firing: Intents, step: u32) -> Vec<Start> {
   world.frame()
 }
 
-/// A bout to the end of its round: the step of the end, each line of the log with the kills of
-/// each fighter after its step, and what the step of the end started.
+/// A bout to the end of its round: the step of the end, each line of the log with the kills, the
+/// deaths and the points of each fighter after its step, and what the step of the end started.
 struct Round {
   step: u32,
-  lines: Vec<(Line, Vec<u32>)>,
+  lines: Vec<(Line, Vec<Tally>)>,
   started: Vec<Start>,
 }
 
@@ -592,10 +649,10 @@ fn round(world: &mut World<Seeded>, firing: Intents) -> Round {
     } else if step == 100 {
       copy = Some(World::from_state(FIRST, world.state().clone()));
     }
-    let kills: Vec<u32> = world.fighters().values().map(|fighter| fighter.kills).collect();
+    let counts = tally(world);
     for start in &started {
       if let Start::Line(line) = start {
-        lines.push((*line, kills.clone()));
+        lines.push((*line, counts.clone()));
       }
     }
     if started.contains(&Start::Line(Line::Won(ME))) {
@@ -619,13 +676,14 @@ fn a_round_ends_at_the_kill_that_brings_a_fighter_to_the_limit() {
   let firing = Intents { slot: 2, button: true, aim: [950.0, 1700.0], ..intents };
   let Round { step, lines, started } = round(&mut world, firing);
   let killed = Line::Killed { by: ME, of: Id(2) };
-  let none = vec![0; 4];
+  let fell = (0, 1, -50);
+  let none = vec![(0, 0, 0); 4];
   assert_eq!(
     lines,
     [
-      (Line::FellOffMap(Id(4)), none.clone()),
-      (killed, vec![1, 0, 0, 0]),
-      (killed, vec![2, 0, 0, 0]),
+      (Line::FellOffMap(Id(4)), vec![(0, 0, 0), (0, 0, 0), (0, 0, 0), fell]),
+      (killed, vec![(1, 0, 100), fell, (0, 0, 0), fell]),
+      (killed, vec![(2, 0, 200), (0, 2, -100), (0, 0, 0), fell]),
       (killed, none.clone()),
       (Line::Won(ME), none),
     ]
@@ -634,8 +692,8 @@ fn a_round_ends_at_the_kill_that_brings_a_fighter_to_the_limit() {
   let won = Line::Won(ME);
   assert_eq!((won.subject(), won.verb(), won.object()), (ME, "won the round", None));
   for fighter in world.fighters().values() {
-    let risen = (fighter.life, fighter.kills, fighter.down_time, fighter.safe, fighter.last_hit);
-    assert_eq!(risen, (fighter.most(), 0, 0, 10, None), "{fighter:?}");
+    let risen = (fighter.life, fighter.down_time, fighter.safe, fighter.last_hit);
+    assert_eq!((risen, fighter.score()), ((fighter.most(), 0, 10, None), 0), "{fighter:?}");
     assert!(SPAWNS.contains(&[fighter.x, fighter.y]), "{fighter:?}");
   }
   assert!(world.shots().is_empty() && world.state().bursts.is_empty());
@@ -692,12 +750,14 @@ fn a_change_of_the_map_or_of_the_mode_starts_a_new_round_at_once() {
       bout(&mut world, firing, step);
     }
     world.state.stuck.push(world.shots()[0].clone());
+    assert_eq!(tally(&world), [(1, 0, 100), (0, 1, -50), (0, 0, 0), (0, 1, -50)]);
     let mut copy = World::from_state(FIRST, world.state().clone());
     world.change(ME, change);
     copy.change(ME, change);
+    assert_eq!(tally(&world), [(0, 0, 0); 4]);
     for fighter in world.fighters().values() {
-      let risen = (fighter.life, fighter.kills, fighter.down_time, fighter.safe, fighter.last_hit);
-      assert_eq!(risen, (fighter.most(), 0, 0, 10, None), "{fighter:?}");
+      let risen = (fighter.life, fighter.down_time, fighter.safe, fighter.last_hit);
+      assert_eq!(risen, (fighter.most(), 0, 10, None), "{fighter:?}");
       assert!(SPAWNS.contains(&[fighter.x, fighter.y]), "{fighter:?}");
     }
     assert!(world.shots().is_empty() && world.state().bursts.is_empty());
@@ -716,7 +776,8 @@ fn a_change_of_the_map_or_of_the_mode_starts_a_new_round_at_once() {
 }
 
 /// In a world with the limit of 1 kill, a flight out of the top and a take of a pack of death log
-/// their lines and count for nobody: no fighter has a kill, and no round ends.
+/// their lines and count for nobody: no fighter has a kill, and no round ends. Each counts one
+/// death, and 5 points less, for the fighter that it puts at 0 life.
 #[test]
 fn a_flight_out_of_the_top_and_a_take_of_a_pack_of_death_count_for_nobody() {
   let mut world = World::new(FIRST, Seeded::new(1));
@@ -750,6 +811,7 @@ fn a_flight_out_of_the_top_and_a_take_of_a_pack_of_death_count_for_nobody() {
   (other.x, other.y) = (f64::from(pack.x), f64::from(pack.y) + 50.0);
   assert_eq!(play(&mut world), 2);
   assert_eq!(lines, [Line::FlewTooNearTheSun(ME), Line::Doomed(Id(2))]);
+  assert_eq!(tally(&world), [(0, 1, -50), (0, 1, -50)]);
 }
 
 /// A fighter that goes down with the button held throws no shot, takes no role and no weapon

@@ -6,7 +6,7 @@ crates: `crates/arena-sim`, the shared simulation, which holds the map of the wo
 effects, of the interface of the player and of the packs, the moves of the fighters and the hits of their shots, the
 death of a fighter at 0 life, which keeps the animation of its death until it rises, whatever keys its player holds, and
 its return after 100 steps at a point of the map, the packs of life and of death that the world places and that a
-fighter takes when he passes over one, the kills of each fighter in the round and the end of the round at the limit of
+fighter takes when he passes over one, the kills, the deaths and the points of each fighter in the round and the end of the round at the limit of
 kills of the world or at a change of its map or of its mode, and the lines of the log of the fights, which a step makes
 for each kill, each leave of the world, each take of a pack of death, each end of a round and each change of the map or
 of the mode; `crates/arena-protocol`, the messages between a client and the server and their codec;
@@ -25,16 +25,16 @@ with a free place, else a new room with the default settings of `Settings::new` 
 200 characters to the players of the lobby. A leave takes him back to the lobby. Each room runs one game on the map of
 its settings, in the mode DeathMatch, for at most its limit of players, with packs only when its settings ask for them,
 and ends a round at the kill that brings a fighter to its limit of kills. A kill counts for its killer, and a fall out
-of the world, a flight out of its top and a take of a pack of death count for nobody. The step of that kill logs `<name>
+of the world, a flight out of its top and a take of a pack of death count for nobody. Each fighter counts a death, and 5 points less, at each step where its life falls to 0, by any of these causes, and a tenth of a point for each point of damage of each hit of its shots on another fighter, a parried hit too, though a shield takes the damage of most shots. Its points can fall under 0, and its score, the one value that a client reads, is its points truncated toward 0. The step of that kill logs `<name>
 won the round`, with the name that the fighter had then, and each fighter then comes back at once at a point of the map
-with its full life and no kill, the shots, the effects and the drops in flight end, and the packs place again. The next
+with its full life and no kill, no death and no point, the shots, the effects and the drops in flight end, and the packs place again. The next
 round starts at the next step, with no pause. Its creator changes its map, to one of `MAPS`, or its mode: the room takes
 it in its settings, which the lobby lists at once, and its world starts a new round at once, as at the end of a round,
 also on the map or in the mode that it plays already, and the step of the change logs `<name> changed the map` or
 `<name> changed the mode` first, with the name that the creator had then, in place of `<name> won the round`. A new map
 leaves no mark of the old one: its stuck shots and its stains end. The server refuses a change from a player who is not
 the creator and a map out of `MAPS`, each with its reason, and changes nothing. The room sends the state of its world,
-which gives the kills of each fighter in the round, to its own players alone, goes to the player who entered it first
+which gives the kills, the deaths and the points of each fighter in the round and the step of the world, which counts from the start of the world and goes on across the rounds, to its own players alone, goes to the player who entered it first
 after its creator when the creator leaves, and ends with its last player. It tells each of its players who plays in it,
 each player with his id and his name, in the order in which they entered it, its creator first, when he enters it and
 each time a player enters it or leaves it, and a player finds himself there by the id of his sign-in. Its creator kicks

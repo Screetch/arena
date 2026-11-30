@@ -72,6 +72,18 @@ impl Line {
     }
   }
 
+  /// The fighter whose life the line puts at 0, if any: the one that a shot killed, that left the
+  /// world or that took a doom.
+  pub fn fallen(self) -> Option<Id> {
+    match self {
+      Self::Killed { of: id, .. }
+      | Self::FellOffMap(id)
+      | Self::FlewTooNearTheSun(id)
+      | Self::Doomed(id) => Some(id),
+      Self::Won(_) | Self::ChangedMap(_) | Self::ChangedMode(_) => None,
+    }
+  }
+
   /// Says whether the line ends the round, after which each fighter rises at once for the next.
   pub fn ends_round(self) -> bool {
     matches!(self, Self::Won(_) | Self::ChangedMap(_) | Self::ChangedMode(_))
