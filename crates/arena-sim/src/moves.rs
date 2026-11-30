@@ -238,6 +238,12 @@ pub struct Fighter {
   pub last_hit: Option<Id>,
   /// Its kills in the round: each line [`Line::Killed`] that names it as the killer.
   pub kills: u32,
+  /// Its deaths in the round: each line of the log that names it as [`Line::fallen`].
+  pub deaths: u32,
+  /// Its points in the round, in tenths of a point, which fall under 0 too: a tenth of a point for
+  /// each point of damage of each hit of its shots on another fighter, a parried hit too, and 5
+  /// points less for each death. [`Fighter::score`] gives its whole points.
+  pub points: i64,
   /// The steps until it can jump in the air again.
   pub air_jump_wait: u32,
   /// Its energy, from 0 to 100.
@@ -444,6 +450,8 @@ impl Fighter {
       safe: 0,
       last_hit: None,
       kills: 0,
+      deaths: 0,
+      points: 0,
       air_jump_wait: 0,
       energy: 100.0,
       thrusted: false,
@@ -494,6 +502,11 @@ impl Fighter {
   /// The opacity of the fighter: 0.5 while it is down, else 1.
   pub fn opacity(&self) -> f64 {
     if self.downed() { 0.5 } else { 1.0 }
+  }
+
+  /// Its score in the round: its [`Fighter::points`] truncated toward 0, so -45 tenths give -4.
+  pub fn score(&self) -> i64 {
+    self.points / 10
   }
 
   /// Takes `damage` from a shot of `by`, which becomes its last hitter, even with no damage. Says
@@ -882,7 +895,8 @@ impl<C: Chance> World<C> {
   }
 
   /// Moves each shot, the newest first, and hurts each fighter but its thrower that it touches, in
-  /// the order of the ids, unless the fighter has no life left or a protection.
+  /// the order of the ids, unless the fighter has no life left or a protection. Each hit gives its
+  /// thrower a tenth of a point for each point of its damage, as [`Fighter::points`] says.
   #[expect(clippy::expect_used, reason = "a fighter that leaves takes its shots in flight")]
   fn fly(&mut self) {
     let State { fighters, shots, stuck, bursts, .. } = &mut self.state;
@@ -902,6 +916,7 @@ impl<C: Chance> World<C> {
         if shot.spent {
           continue;
         }
+        let mut gained = 0;
         for (&id, target) in &mut *fighters {
           let (x, y) = (shot.clip.x, shot.clip.y);
           let shielded = target.life == 0 || target.safe != 0;
@@ -910,6 +925,7 @@ impl<C: Chance> World<C> {
           }
           let (cue, burst) = shot.hurt(id, target);
           let killed = target.hurt(shot.damage, shot.by);
+          gained += i64::from(shot.damage);
           self.effects.push(cue.spawn());
           self.started.push(Start::Effect(cue));
           if killed {
@@ -917,6 +933,10 @@ impl<C: Chance> World<C> {
           }
           bursts.extend(burst);
         }
+        fighters
+          .get_mut(&shot.by)
+          .expect("a fighter that leaves takes its shots in flight")
+          .points += gained;
       } else if shot.sticks() {
         shot.clip.dead = true;
         shot.clip.stop_at(At::Label("dead"));
