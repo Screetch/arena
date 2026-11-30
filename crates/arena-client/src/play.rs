@@ -16,6 +16,7 @@ use crate::lobby::{Asked, Hall};
 use crate::menu::{Quality, Roster};
 use crate::online::{Scene, Session, Transport};
 use crate::sample::mul;
+use crate::scores::{self, Scores};
 use crate::sprites::{Drawn, Frame, effect, figure, pack};
 use crate::view::View;
 
@@ -84,6 +85,10 @@ pub struct Shown {
   pub hit: Option<Hit>,
   /// The log of the fights and the message of the last kill of the player.
   pub feed: Feed,
+  /// The scores of the room, from the first state that the client got in it: the button, and the
+  /// board while the pointer of the window stands over the button or while the player holds Tab.
+  /// They lie over the log and under the pointer of the game.
+  pub scores: Option<Scores>,
   /// The pointer of the game, while the pointer of the window stands over the play.
   pub pointer: Option<Drawn>,
   /// The quality of the graphics of the frame, at which the screen draws the counter of the hits.
@@ -109,6 +114,8 @@ pub struct Play<T> {
   down: bool,
   /// The steps that the last frame played.
   stepped: u32,
+  /// Says whether the player holds Tab, which opens the board of the scores.
+  tab: bool,
 }
 
 impl<T: Transport> Play<T> {
@@ -128,6 +135,7 @@ impl<T: Transport> Play<T> {
       last: None,
       down: false,
       stepped: 0,
+      tab: false,
     }
   }
 
@@ -242,7 +250,8 @@ impl<T: Transport> Play<T> {
   /// keyboard has them: the places of W, A, S and D move, as the arrows do, 0 of the numpad plays
   /// the special of the role, as Space and Shift do, and 1, 2 and 3 of the row or of the numpad
   /// take a weapon. C takes the next role, and + and - zoom, by their character. The fighter heeds
-  /// each at its next step. Says whether the key is one of these.
+  /// each at its next step. Tab opens the board of the scores while the player holds it. Says
+  /// whether the key is one of these.
   pub fn key(&mut self, place: PhysicalKey, key: &Key, pressed: bool) -> bool {
     let moved = match place {
       PhysicalKey::Code(KeyCode::KeyW) => Move::Up,
@@ -273,6 +282,10 @@ impl<T: Transport> Play<T> {
       Key::Named(NamedKey::ArrowLeft) => Move::Left,
       Key::Named(NamedKey::ArrowRight) => Move::Right,
       Key::Named(NamedKey::Space | NamedKey::Shift) => Move::Special,
+      Key::Named(NamedKey::Tab) => {
+        self.tab = pressed;
+        return true;
+      }
       Key::Character(text) if text.eq_ignore_ascii_case("c") => {
         if pressed {
           self.choose(self.intents.role % 3 + 1);
@@ -313,12 +326,13 @@ impl<T: Transport> Play<T> {
     self.intents.button = pressed;
   }
 
-  /// Lets go each key and the button, as when the window loses the focus or stops to show, and
-  /// plays a step at once to send these intents, since a window that does not show may draw no
-  /// frame. That step is one that the time owes, so the next frame plays one step less. The pointer
-  /// keeps its place.
+  /// Lets go each key, Tab too, and the button, as when the window loses the focus or stops to
+  /// show, and plays a step at once to send these intents, since a window that does not show may
+  /// draw no frame. That step is one that the time owes, so the next frame plays one step less. The
+  /// pointer keeps its place.
   pub fn away(&mut self) {
     self.intents.keys = [false; 5];
+    self.tab = false;
     self.button(false);
     self.owed -= 1.0;
     self.step();
@@ -336,8 +350,8 @@ impl<T: Transport> Play<T> {
   /// fighters, of their shots, of their effects, of the drops and of the bar of the life of the
   /// player, in the order that they cover each other, the names of the fighters, the veil of the
   /// hits that wound the fighter, the screen of its death, the counter of the hits of its shots,
-  /// the log of the fights, and the pointer of the game, each at `quality`. With no server, it
-  /// gives the pointer alone.
+  /// the log of the fights, the scores of the room, and the pointer of the game, each at
+  /// `quality`. With no server, it gives the pointer alone.
   pub fn frame(&mut self, now: f64, quality: Quality) -> Shown {
     self.session.hear(self.intents.role);
     if let Some(last) = self.last {
@@ -369,7 +383,10 @@ impl<T: Transport> Play<T> {
       death.map(|death| Down { killer: death.killer.as_ref().map(|(_, name)| name.clone()) });
     let hit = scene.as_ref().and_then(|scene| self.hit(scene));
     let feed = scene.map(|scene| scene.feed.clone()).unwrap_or_default();
-    Shown { sprites, names, veil, down, hit, feed, pointer, quality }
+    let open = self.tab || self.over && scores::over(self.pixel, self.view.size());
+    let scores =
+      self.session.board().map(|board| if open { Scores::Open(board) } else { Scores::Shut });
+    Shown { sprites, names, veil, down, hit, feed, scores, pointer, quality }
   }
 
   /// The steps of the world that the last frame played.

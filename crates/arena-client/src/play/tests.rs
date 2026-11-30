@@ -2,10 +2,12 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-use arena_protocol::{Answer, Client, Room, RoomId, Server, Settings, VERSION, Welcome};
+use arena_protocol::{Answer, Client, Member, Room, RoomId, Server, Settings, VERSION, Welcome};
 use arena_sim::clip::Clip;
 use arena_sim::map::FIRST;
-use arena_sim::moves::{Burst, Fighter, Id, Intents, Key as Move, PackKind, Placing, START, Spray};
+use arena_sim::moves::{
+  Burst, Fighter, Id, Intents, Key as Move, PackKind, Placing, START, Spray, World,
+};
 use winit::keyboard::{Key, KeyCode, NamedKey, PhysicalKey};
 
 use super::{Play, Shown};
@@ -16,6 +18,7 @@ use crate::menu::Quality;
 use crate::online::fake::{End, Faults, Net, Script};
 use crate::online::{Heard, Transport};
 use crate::sample::mul;
+use crate::scores::Scores;
 use crate::sprites::{FIGURE, Frame, PACK};
 
 /// A frame of a window of 1600 by 1000 pixels at the best quality, as the bar of life draws it.
@@ -671,4 +674,106 @@ fn each_quality_measures_the_same_cells_of_a_busy_frame_at_fewer_points() {
     [scene.fighters.len(), scene.shots.len(), scene.effects.len(), scene.drops.live().len()];
   assert_eq!((counts, shown[0].sprites.len()), ([8, 3, 1, 8], 95));
   assert_eq!(shown.each_ref().map(measured), [16, 9, 4].map(|points| points * 51_013));
+}
+
+/// What the next frame of `play` shows of the scores: none, the button alone, or the board.
+fn scores(play: &mut Play<End>) -> Option<Scores> {
+  play.frame(play.last.unwrap_or(0.0) + 0.025, Quality::High).scores
+}
+
+/// Says whether the next frame of `play` shows the scores, and whether it shows their board.
+fn opened(play: &mut Play<End>) -> Option<bool> {
+  scores(play).map(|scores| scores != Scores::Shut)
+}
+
+/// The button of the scores shows from the first state of the room. The board shows in the next
+/// frame while the pointer stands over the button and while the player holds Tab, and shuts in the
+/// next frame once the pointer leaves the button or the window, once he lets Tab go, and once the
+/// window loses the focus. A press over the button plays as anywhere else in the view.
+#[test]
+fn the_board_shows_while_the_pointer_stands_on_the_button_or_while_tab_is_held() {
+  let (mut play, net) = online([2880, 1800]);
+  let mut seen = vec![opened(&mut play)];
+  play_steps(&mut play, &net, 3);
+  seen.push(opened(&mut play));
+  let tab = named(KeyCode::Tab, NamedKey::Tab);
+  for event in [
+    |play: &mut Play<End>| play.point([40.0, 40.0]),
+    |play: &mut Play<End>| play.point([80.0, 40.0]),
+    |play: &mut Play<End>| play.point([40.0, 40.0]),
+    |play: &mut Play<End>| play.leave_window(),
+  ] {
+    event(&mut play);
+    seen.push(opened(&mut play));
+  }
+  assert!(give(&mut play, &tab, true));
+  seen.push(opened(&mut play));
+  assert!(give(&mut play, &tab, false));
+  seen.push(opened(&mut play));
+  give(&mut play, &tab, true);
+  play.away();
+  seen.push(opened(&mut play));
+  let (shut, open) = (Some(false), Some(true));
+  assert_eq!(seen, [None, shut, open, shut, open, shut, open, shut, shut]);
+  play.point([40.0, 40.0]);
+  play.button(true);
+  play_steps(&mut play, &net, 2);
+  assert!(fighter(&play).pressed, "a press over the button presses the button of the fighter");
+}
+
+/// The name of a player of a room, and the role, the kills, the deaths, the score and the fall of
+/// his fighter.
+type Counted = (String, u8, u32, u32, i64, bool);
+
+/// A fighter of the server strikes the fighter of the player with lightnings until it dies. At
+/// each frame, the board shows the role, the kills, the deaths, the score and the fall of each
+/// player of the roster as the state of the server at the shown step holds them, the most kills
+/// first, and never as the prediction of the fighter of the player, which runs ahead of them.
+#[test]
+fn the_rows_of_the_board_follow_the_shown_state_of_the_server_and_not_the_prediction() {
+  const OTHER: Id = Id(9);
+  let (mut play, net) = joined([2880, 1800]);
+  net.borrow_mut().name(OTHER, "Other");
+  assert!(net.borrow_mut().world().add(OTHER, 3));
+  let members = [
+    Member { id: Id(1), name: "Player".to_owned() },
+    Member { id: OTHER, name: "Other".to_owned() },
+  ];
+  net.borrow_mut().roster(&members);
+  let aim = [START[0] + 100.0, START[1] - 60.0];
+  let firing = Intents { keys: [false; 5], aim, button: true, slot: 2, role: 3 };
+  assert!(net.borrow_mut().world().intend(OTHER, firing));
+  give(&mut play, &named(KeyCode::Tab, NamedKey::Tab), true);
+  let (mut ahead, mut last): (bool, Vec<Counted>) = (false, Vec::new());
+  for _ in 0..120 {
+    let open = |scores| if let Some(Scores::Open(board)) = scores { Some(board) } else { None };
+    let board = open(scores(&mut play)).expect("the board shows while Tab is held");
+    let step = usize::try_from(board.step).expect("a step of a test");
+    let world = World::from_state(FIRST, net.borrow().played[step - 1].state.clone());
+    let mut decided: Vec<Counted> = members
+      .iter()
+      .map(|member| match world.fighters().get(&member.id) {
+        Some(fighter) => {
+          let (role, kills, deaths) = (fighter.role, fighter.kills, fighter.deaths);
+          (member.name.clone(), role, kills, deaths, fighter.score(), fighter.downed())
+        }
+        None => (member.name.clone(), 0, 0, 0, 0, false),
+      })
+      .collect();
+    decided.sort_by_key(|row| std::cmp::Reverse(row.2));
+    let rows: Vec<Counted> = board
+      .rows
+      .iter()
+      .map(|row| (row.name.clone(), row.role, row.kills, row.deaths, row.score, row.dead))
+      .collect();
+    assert_eq!(rows, decided, "step {step}");
+    let mine = rows.iter().find(|row| row.0 == "Player").map_or(0, |row| row.3);
+    ahead |= fighter(&play).deaths > mine;
+    last = rows;
+    net.borrow_mut().step();
+  }
+  assert!(ahead, "the prediction counts the death before the shown step");
+  let counted: Vec<(&str, u32, u32, bool)> =
+    last.iter().map(|row| (row.0.as_str(), row.2, row.3, row.5)).collect();
+  assert_eq!(counted, [("Other", 1, 0, false), ("Player", 0, 1, true)]);
 }

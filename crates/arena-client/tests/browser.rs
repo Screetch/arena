@@ -1,7 +1,8 @@
 //! What differs in a browser, run in a headless browser by `sh script/web.sh test`: the glyphs
 //! that the 2D text of a canvas draws, the drawing of the client, of its lobby, of its screen
-//! that creates a room and of its menu on the WebGL2 of the page, with the texts of the browser
-//! on their baselines, and the WebSocket of the page, which joins the server of arena that
+//! that creates a room, of its menu and of the board of its scores on the WebGL2 of the page, with
+//! the texts of the browser on their baselines, Tab on the canvas of its window, which stays in
+//! the page, and the WebSocket of the page, which joins the server of arena that
 //! listens at the port of the protocol on the host of the page, and answers its pings. The other
 //! tests of the client build only for a system, so these stand apart from their modules.
 #![cfg(target_arch = "wasm32")]
@@ -10,7 +11,7 @@
   reason = "a test fails at once when the page gives no canvas, no graphics adapter or no server"
 )]
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::ops::Range;
 use std::rc::Rc;
 
@@ -22,6 +23,7 @@ use arena_client::menu::{Menu, Options, Quality, Roster};
 use arena_client::online::{Heard, Socket, Transport};
 use arena_client::paint::{Painter, Plan};
 use arena_client::play::Shown;
+use arena_client::scores::{Board, Row, Scores};
 use arena_client::screen::Screen;
 use arena_client::sprites::{Frame, figure};
 use arena_client::view::View;
@@ -32,6 +34,12 @@ use arena_sim::moves::{Id, World};
 use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::JsFuture;
 use wasm_bindgen_test::{wasm_bindgen_test, wasm_bindgen_test_configure};
+use winit::application::ApplicationHandler;
+use winit::event::WindowEvent;
+use winit::event_loop::{ActiveEventLoop, EventLoop};
+use winit::keyboard::{Key, NamedKey};
+use winit::platform::web::{EventLoopExtWebSys, WindowAttributesExtWebSys, WindowExtWebSys};
+use winit::window::{Window, WindowId};
 
 wasm_bindgen_test_configure!(run_in_browser);
 
@@ -202,6 +210,89 @@ async fn the_webgl2_of_the_page_draws_the_menu_over_the_world_with_its_texts_on_
     rows.flat_map(|y| (42..150).map(move |x| (x, y))).filter(|&(x, y)| at(x, y)[0] > 128).count()
   };
   assert!(ink(30..44) > 50 && ink(46..52) == 0, "{} {}", ink(30..44), ink(46..52));
+}
+
+/// The board of the scores draws over the world: its veil darkens the world out of the board, and
+/// its title shows with the glyphs of the browser on its baseline.
+#[wasm_bindgen_test]
+async fn the_webgl2_of_the_page_draws_the_board_of_the_scores_over_its_veil() {
+  let (device, queue) = webgl().await;
+  let font = CanvasFont::new().expect("the page gives a canvas with a 2D context");
+  let map = Map { blocks: &[], ramps: &[], ..FIRST };
+  let mut screen = Screen::new(Painter::new(device.clone(), queue.clone(), FORMAT, font), map);
+  let row =
+    Row { me: true, dead: false, name: "Hello".to_owned(), role: 1, kills: 2, deaths: 1, score: 3 };
+  let heading = "DeathMatch \u{b7} Grey map".to_owned();
+  let board = Board { heading, room: "Quiet Harbor".to_owned(), step: 280, rows: vec![row] };
+  let shown = Shown { scores: Some(Scores::Open(board)), ..Shown::default() };
+  let view = View::new(&FIRST, [700, 500]);
+  let pixels =
+    painted(&device, &queue, [700, 500], |target| screen.draw(&view, &shown, target)).await;
+  let at = |x: usize, y: usize| pixels[y * 700 + x];
+  let veiled = at(20, 250);
+  let near =
+    veiled.iter().zip([28, 31, 38, 255]).all(|(&got, want): (&u8, u8)| got.abs_diff(want) <= 1);
+  assert!(near, "{veiled:?}");
+  let ink = |rows: Range<usize>| {
+    rows.flat_map(|y| (76..160).map(move |x| (x, y))).filter(|&(x, y)| at(x, y)[0] > 128).count()
+  };
+  assert!(ink(47..67) > 50 && ink(68..74) == 0, "{} {}", ink(47..67), ink(68..74));
+}
+
+/// The window of winit in the page, as the client opens it, and each key that it heard.
+struct Keyed {
+  window: Rc<RefCell<Option<Window>>>,
+  keys: Rc<RefCell<Vec<Key>>>,
+}
+
+impl ApplicationHandler for Keyed {
+  fn resumed(&mut self, events: &ActiveEventLoop) {
+    let window = events.create_window(Window::default_attributes().with_append(true));
+    *self.window.borrow_mut() = Some(window.expect("the page opens the canvas of a window"));
+  }
+
+  fn window_event(&mut self, _: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
+    if let WindowEvent::KeyboardInput { event, .. } = event {
+      self.keys.borrow_mut().push(event.logical_key);
+    }
+  }
+}
+
+/// Tab on the canvas of the window reaches the client, which opens the board of the scores with
+/// it, and the canvas keeps the focus: the window cancels what the browser does with Tab, which
+/// is to move the focus out of the canvas.
+#[wasm_bindgen_test]
+async fn tab_on_the_canvas_reaches_the_client_and_keeps_the_focus_in_the_canvas() {
+  let clock = web_sys::window().and_then(|window| window.performance()).expect("a clock");
+  let end = clock.now() + LIMIT;
+  let (window, keys) = (Rc::new(RefCell::new(None)), Rc::new(RefCell::new(Vec::new())));
+  let events = EventLoop::new().expect("the page runs the loop of the events of a window");
+  events.spawn_app(Keyed { window: Rc::clone(&window), keys: Rc::clone(&keys) });
+  let canvas = loop {
+    if let Some(canvas) = window.borrow().as_ref().and_then(WindowExtWebSys::canvas) {
+      break canvas;
+    }
+    assert!(clock.now() < end, "the window opens in time");
+    later().await;
+  };
+  canvas.focus().expect("the canvas takes the focus");
+  let init = web_sys::KeyboardEventInit::new();
+  init.set_key("Tab");
+  init.set_code("Tab");
+  init.set_bubbles(true);
+  init.set_cancelable(true);
+  let tab = web_sys::KeyboardEvent::new_with_keyboard_event_init_dict("keydown", &init)
+    .expect("the page makes a key event");
+  let went = canvas.dispatch_event(&tab).expect("the canvas takes the key");
+  assert!(!went && tab.default_prevented(), "the window cancels what Tab does");
+  let document = web_sys::window().and_then(|window| window.document()).expect("a document");
+  let focused = document.active_element().expect("an element holds the focus");
+  assert!(focused.is_same_node(Some(&canvas)), "the canvas keeps the focus");
+  while keys.borrow().is_empty() {
+    assert!(clock.now() < end, "the client hears the key in time");
+    later().await;
+  }
+  assert_eq!(keys.borrow()[0], Key::Named(NamedKey::Tab));
 }
 
 #[wasm_bindgen_test]

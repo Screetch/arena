@@ -243,9 +243,9 @@ impl<T: Transport> Stage<T> {
   /// Plays the frame at `now` seconds, and gives what the play shows at the quality of the graphics
   /// that the player chose. A play that ends shows the sign-in screen with its reason, and a name
   /// that the server changed shows there as a fault. The figures of the lit cards of the menu move
-  /// at each step that the frame plays.
+  /// at each step that the frame plays. The menu hides the scores of the room.
   pub fn frame(&mut self, now: f64) -> Shown {
-    let shown = self.play.frame(now, self.options.quality);
+    let mut shown = self.play.frame(now, self.options.quality);
     if let Some(why) = self.play.ended() {
       self.signing = true;
       self.login.show(Fault::Server(sentence(&why)));
@@ -288,6 +288,9 @@ impl<T: Transport> Stage<T> {
         Some(creation) => creation.tick(),
         None => self.lobby.tick(),
       }
+    }
+    if self.menu.is_some() {
+      shown.scores = None;
     }
     shown
   }
