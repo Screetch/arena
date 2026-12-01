@@ -21,6 +21,7 @@ const RED: [u8; 3] = [0xe0, 0x31, 0x31];
 const START: [f64; 2] = [428.95, 28.0];
 const CANCEL: [f64; 2] = [601.95, 28.0];
 const PLAYERS: [f64; 2] = [200.0, 115.0];
+const MODE: [f64; 2] = [500.0, 115.0];
 
 fn text(words: &str, at: [f64; 2], size: f64, colour: [u8; 3], anchor: Anchor) -> Mark {
   let font = Family::Arial.into();
@@ -87,7 +88,13 @@ fn ground() -> Part {
     head("Map:", [372.0, 155.0], 13.5),
     head("Commands:", [372.0, 191.0], 13.5),
     text("Escape menu", [475.0, 191.0], 13.0, WHITE, Anchor::Baseline),
-    text("One mode and one map for now.", [28.25, 262.0], 12.0, NOTE, Anchor::Baseline),
+    text(
+      "One map for now. The team modes split the room in two halves, blue and red.",
+      [28.25, 262.0],
+      12.0,
+      NOTE,
+      Anchor::Baseline,
+    ),
     head("Your room in the list:", [28.25, 320.0], 13.5),
     head("Room name:", [28.25, 345.0], 13.5),
     head("Type:", [408.65, 345.0], 13.5),
@@ -119,9 +126,9 @@ fn cancel(top: [u8; 3], bottom: [u8; 3]) -> Part {
   Part { rect, marks }
 }
 
-/// The parts of a row of the preview at the height `top`: its back of `back`, its name, its mode,
-/// its count and its map.
-fn row(top: f64, back: Vec<Mark>, [name, count]: [&str; 2]) -> Vec<Part> {
+/// The parts of a row of the preview at the height `top`: its back of `back`, its name, the code of
+/// its mode, its count and its map.
+fn row(top: f64, back: Vec<Mark>, [name, code, count]: [&str; 3]) -> Vec<Part> {
   let white =
     |words: &str, x: f64, down: f64| text(words, [x, top + down], 12.0, WHITE, Anchor::Baseline);
   let clipped = |right: f64, mark: Mark| {
@@ -131,7 +138,7 @@ fn row(top: f64, back: Vec<Mark>, [name, count]: [&str; 2]) -> Vec<Part> {
   vec![
     Part { rect: [24.0, top, 647.95, 23.0], marks: back },
     clipped(406.95, white(name, 32.0, 14.9)),
-    Part { rect: [436.95, top, 54.0, 23.0], marks: vec![white("DM", 436.95, 13.4)] },
+    Part { rect: [436.95, top, 54.0, 23.0], marks: vec![white(code, 436.95, 13.4)] },
     Part {
       rect: [490.95, top, 80.000_000_000_000_06, 23.0],
       marks: vec![white(count, 490.95, 13.4)],
@@ -140,8 +147,14 @@ fn row(top: f64, back: Vec<Mark>, [name, count]: [&str; 2]) -> Vec<Part> {
   ]
 }
 
-/// The row of the room of the player, with `name` and a limit of `limit` players.
+/// The row of the room of the player in the first mode, with `name` and a limit of `limit` players.
 fn mine(name: &str, limit: &str) -> Vec<Part> {
+  mine_in(name, "DM", limit)
+}
+
+/// The row of the room of the player, with `name`, the `code` of its mode and a limit of `limit`
+/// players.
+fn mine_in(name: &str, code: &str, limit: &str) -> Vec<Part> {
   let back = vec![
     Mark::Round { rect: [24.0, 352.0, 647.95, 23.0], radius: 3.0, colour: [0x80, 0x55, 0x55] },
     Mark::Stroke {
@@ -150,7 +163,7 @@ fn mine(name: &str, limit: &str) -> Vec<Part> {
       colour: [0xa8, 0x6a, 0x6a],
     },
   ];
-  row(352.0, back, [name, &format!("1/{limit}")])
+  row(352.0, back, [name, code, &format!("1/{limit}")])
 }
 
 /// The row of a room of the server under the row of the player.
@@ -160,7 +173,7 @@ fn other(name: &str, count: &str) -> Vec<Part> {
     radius: 3.0,
     colour: [0x76, 0x34, 0x34],
   }];
-  row(377.0, back, [name, count])
+  row(377.0, back, [name, "DM", count])
 }
 
 /// The field with `name`, framed in red when `empty`, and its caret at `caret`, when it shows.
@@ -219,22 +232,27 @@ const UP: (f64, [u8; 3]) = (1.0, EDGE);
 const OVER: (f64, [u8; 3]) = (1.5, [0x80, 0x55, 0x55]);
 const DOWN: (f64, [u8; 3]) = (1.5, [0x76, 0x34, 0x34]);
 
-/// The five lists with their values, in the looks of `looks`.
-fn lists(values: [&str; 3], looks: [(f64, [u8; 3]); 3]) -> Vec<Part> {
+/// The five lists with the values of the first four, in the looks of `looks`.
+fn lists(values: [&str; 4], looks: [(f64, [u8; 3]); 4]) -> Vec<Part> {
   [
     list([130.0, 104.0, 150.0, 22.0], values[0], false, looks[0]),
     list([130.0, 140.0, 150.0, 22.0], values[1], false, looks[1]),
     list([130.0, 176.0, 150.0, 22.0], values[2], false, looks[2]),
-    list([475.0, 104.0, 200.0, 22.0], "DeathMatch", true, UP),
+    list([475.0, 104.0, 200.0, 22.0], values[3], false, looks[3]),
     list([475.0, 140.0, 200.0, 22.0], "Grey map", true, UP),
   ]
   .concat()
 }
 
+/// The values of the first four lists by default.
+const CHOSEN: [&str; 4] = ["10", "20", "Health packs", "DeathMatch"];
+
 const NAME: &str = "Come and join my room !";
 const RULE: [f64; 2] = [28.25, 240.0];
 const SUMMARY: [f64; 2] = [28.25, 428.0];
 const HELP: [f64; 2] = [28.25, 450.0];
+const SUMMARY_LINE: &str =
+  "Players 10   ·   Kills 20   ·   Health packs yes   ·   DeathMatch   ·   Grey map";
 const HELP_LINE: &str = "START creates the room and puts you in it. Cancel goes back to the lobby.";
 const GREEN_UP: [[u8; 3]; 2] = [[0x8c, 0xad, 0x62], [0x6c, 0x8d, 0x42]];
 const GREY_UP: [[u8; 3]; 2] = [[0x9d; 3], [0x6a; 3]];
@@ -242,8 +260,8 @@ const GREY_UP: [[u8; 3]; 2] = [[0x9d; 3], [0x6a; 3]];
 /// The parts of the screen with its defaults and the room "Cibles (local)" of the server, which
 /// holds 4 players of 10, as the drawing that the expected values come from draws them.
 fn defaults() -> Vec<Part> {
-  let rule = "DeathMatch: the first fighter to 20 kills wins the round.";
-  let summary = "Players 10   ·   Kills 20   ·   Health packs yes   ·   Grey map";
+  let rule = "DeathMatch: each fighter plays alone, and the first to 20 kills wins the round.";
+  let summary = SUMMARY_LINE;
   let mut parts = vec![
     ground(),
     start(GREEN_UP[0], GREEN_UP[1]),
@@ -254,7 +272,7 @@ fn defaults() -> Vec<Part> {
   parts.extend(other("Cibles (local)", "4/10"));
   parts.extend([alone(summary, SUMMARY, 12.0, HEAD), alone(HELP_LINE, HELP, 12.0, NOTE)]);
   parts.extend(field(NAME, false, Some(295.0)));
-  parts.extend(lists(["10", "20", "Health packs"], [UP; 3]));
+  parts.extend(lists(CHOSEN, [UP; 4]));
   parts
 }
 
@@ -273,7 +291,7 @@ fn the_defaults_draw_each_mark_of_the_screen_at_its_place_size_and_colour() {
 #[test]
 fn the_preview_shows_the_room_of_the_player_then_the_first_room_of_the_server() {
   let creation = Creation::default();
-  let summary = "Players 10   ·   Kills 20   ·   Health packs yes   ·   Grey map";
+  let summary = SUMMARY_LINE;
   let empty = parts(&creation, &hall(Vec::new()));
   let mut alone_mine = mine(NAME, "10");
   alone_mine.push(alone(summary, SUMMARY, 12.0, HEAD));
@@ -346,20 +364,28 @@ fn values(rect: [f64; 4], shown: &[&str], chosen: usize, lit: usize) -> Vec<Part
 const LIMITS: [&str; 7] = ["4", "6", "8", "10", "12", "14", "16"];
 const KILLS: [&str; 6] = ["10", "20", "40", "60", "80", "100"];
 const PACKS: [&str; 2] = ["Health packs", "No"];
+const MODES: [&str; 5] = [
+  "DeathMatch",
+  "Team DeathMatch",
+  "Team DeathMatch w/ no respawn",
+  "Capture The Flag",
+  "Last Man Standing",
+];
 
 #[test]
 fn each_list_opens_its_values_under_it_with_its_chosen_value_lit_over_the_other_parts() {
   for (at, looks, rect, shown, chosen) in [
-    (PLAYERS, [DOWN, UP, UP], [130.0, 126.0, 150.0, 140.0], &LIMITS[..], 3),
-    ([200.0, 150.0], [UP, DOWN, UP], [130.0, 162.0, 150.0, 120.0], &KILLS[..], 1),
-    ([200.0, 190.0], [UP, UP, DOWN], [130.0, 198.0, 150.0, 40.0], &PACKS[..], 0),
+    (PLAYERS, [DOWN, UP, UP, UP], [130.0, 126.0, 150.0, 140.0], &LIMITS[..], 3),
+    ([200.0, 150.0], [UP, DOWN, UP, UP], [130.0, 162.0, 150.0, 120.0], &KILLS[..], 1),
+    ([200.0, 190.0], [UP, UP, DOWN, UP], [130.0, 198.0, 150.0, 40.0], &PACKS[..], 0),
+    (MODE, [UP, UP, UP, DOWN], [475.0, 126.0, 200.0, 100.0], &MODES[..], 0),
   ] {
     let mut creation = Creation::default();
     assert_eq!(click(&mut creation, at), None);
     creation.point([0.0, 0.0]);
     let mut expected = defaults();
     expected.truncate(19);
-    expected.extend(lists(["10", "20", "Health packs"], looks));
+    expected.extend(lists(CHOSEN, looks));
     expected.extend(values(rect, shown, chosen, chosen));
     assert_eq!(parts(&creation, &cibles()), expected);
   }
@@ -391,15 +417,15 @@ fn the_pointer_and_the_arrows_light_a_value_and_a_click_or_enter_chooses_it() {
   click(&mut creation, [200.0, 230.0]);
   let settings = creation.settings();
   assert_eq!((settings.kills, settings.packs), (80, false));
-  let summary = "Players 16   ·   Kills 80   ·   Health packs no   ·   Grey map";
-  let rule = "DeathMatch: the first fighter to 80 kills wins the round.";
+  let summary = "Players 16   ·   Kills 80   ·   Health packs no   ·   DeathMatch   ·   Grey map";
+  let rule = "DeathMatch: each fighter plays alone, and the first to 80 kills wins the round.";
   let shown = parts(&creation, &cibles());
   assert_eq!(
     [&shown[3], &shown[14]],
     [&alone(rule, RULE, 13.0, WHITE), &alone(summary, SUMMARY, 12.0, HEAD)]
   );
   assert_eq!(shown[4..9], mine(NAME, "16"));
-  assert_eq!(shown[19..28], lists(["16", "80", "No"], [UP; 3])[..9]);
+  assert_eq!(shown[19..28], lists(["16", "80", "No", "DeathMatch"], [UP; 4])[..9]);
 }
 
 #[test]
@@ -423,11 +449,10 @@ fn a_list_closes_on_escape_on_a_second_click_or_on_a_click_out_of_it_and_the_fix
   creation.press([200.0, 150.0]);
   creation.release([10.0, 480.0]);
   assert!(creation.open.is_none());
-  for fixed in [[500.0, 115.0], [500.0, 150.0]] {
-    click(&mut creation, fixed);
-    creation.point(fixed);
-    assert_eq!((creation.open, creation.cursor()), (None, Cursor::Default));
-  }
+  let fixed = [500.0, 150.0];
+  click(&mut creation, fixed);
+  creation.point(fixed);
+  assert_eq!((creation.open, creation.cursor()), (None, Cursor::Default));
   creation.press([200.0, 150.0]);
   assert_eq!(creation.release(PLAYERS), None);
   assert!(creation.open.is_none());
@@ -462,17 +487,11 @@ fn each_button_and_list_shows_its_look_up_over_and_down_and_the_pointer_of_its_p
   creation.press(CANCEL);
   assert_eq!(parts(&creation, &cibles())[2], cancel([0x6a; 3], [0xbb; 3]));
   creation.point(PLAYERS);
-  assert_eq!(
-    parts(&creation, &cibles())[19..28],
-    lists(["10", "20", "Health packs"], [OVER, UP, UP])[..9]
-  );
+  assert_eq!(parts(&creation, &cibles())[19..28], lists(CHOSEN, [OVER, UP, UP, UP])[..9]);
   assert_eq!(creation.release(PLAYERS), None);
   creation.press(PLAYERS);
   creation.point(PLAYERS);
-  assert_eq!(
-    parts(&creation, &cibles())[19..28],
-    lists(["10", "20", "Health packs"], [DOWN, UP, UP])[..9]
-  );
+  assert_eq!(parts(&creation, &cibles())[19..28], lists(CHOSEN, [DOWN, UP, UP, UP])[..9]);
   creation.point([140.0, 75.0]);
   assert_eq!(creation.cursor(), Cursor::Text);
   creation.point([20.0, 480.0]);
@@ -537,7 +556,7 @@ fn a_refusal_shows_its_reason_in_place_of_the_help_until_a_setting_changes() {
   ] {
     creation.refuse(Declined::Full);
     assert_eq!(parts(&creation, &cibles())[15], reason);
-    click(&mut creation, [500.0, 115.0]);
+    click(&mut creation, [500.0, 150.0]);
     assert_eq!(parts(&creation, &cibles())[15], reason);
     change(&mut creation);
     assert_eq!(parts(&creation, &cibles())[15], alone(HELP_LINE, HELP, 12.0, NOTE));
@@ -558,7 +577,7 @@ fn the_glow_of_start_reaches_6_pixels_at_each_scale() {
 fn the_values_of_the_lists_follow_the_doors_of_the_protocol_and_of_the_game() {
   assert_eq!(List::Players.values(), LIMITS);
   assert_eq!(List::Kills.values(), KILLS);
-  assert_eq!(List::Mode.values(), ["DeathMatch"]);
+  assert_eq!(List::Mode.values(), MODES);
   assert_eq!(List::Map.values(), ["Grey map"]);
   let settings = Settings {
     mode: Mode::DeathMatch,
@@ -567,4 +586,49 @@ fn the_values_of_the_lists_follow_the_doors_of_the_protocol_and_of_the_game() {
     ..Settings::new(String::new())
   };
   assert_eq!([List::Packs.shown(&settings), List::Map.shown(&settings)], ["No", ""]);
+}
+
+/// The rule, the code of the preview, the summary and the value of the list of each mode, at a
+/// limit of 40 kills, as the drawing that the expected values come from draws them.
+const RULES: [(&str, &str); 5] = [
+  ("DeathMatch: each fighter plays alone, and the first to 40 kills wins the round.", "DM"),
+  (
+    "Team DeathMatch: blue against red, 10 points a kill; the first team to 400 points wins.",
+    "TDM",
+  ),
+  (
+    "Team DeathMatch w/ no respawn: the dead wait for the next round; the last team standing wins.",
+    "TDMNR",
+  ),
+  (
+    "Capture The Flag: bring the flag of the other team to your base; each capture is a point.",
+    "CTF",
+  ),
+  (
+    "Last Man Standing: each fighter alone, with no respawn; the last one alive ends the round.",
+    "LMS",
+  ),
+];
+
+#[test]
+fn each_mode_shows_its_rule_its_code_in_the_preview_and_its_name_and_the_server_takes_it() {
+  for (index, ((rule, code), name)) in RULES.into_iter().zip(MODES).enumerate() {
+    let mut creation = Creation::default();
+    click(&mut creation, [200.0, 150.0]);
+    click(&mut creation, [200.0, 205.0]);
+    click(&mut creation, MODE);
+    let row = 126.0 + 20.0 * f64::from(u8::try_from(index).expect("five modes"));
+    assert_eq!(click(&mut creation, [500.0, row + 10.0]), None);
+    let summary =
+      format!("Players 10   ·   Kills 40   ·   Health packs yes   ·   {name}   ·   Grey map");
+    let shown = parts(&creation, &cibles());
+    assert_eq!(shown[3], alone(rule, RULE, 13.0, WHITE));
+    assert_eq!(shown[4..9], mine_in(NAME, code, "10"));
+    assert_eq!(shown[14], alone(&summary, SUMMARY, 12.0, HEAD));
+    assert_eq!(shown[19..34], lists(["10", "40", "Health packs", name], [UP; 4])[..]);
+    let Some(Choice::Ask(Asked::Create(settings))) = click(&mut creation, START) else {
+      panic!("START asks the server for the room");
+    };
+    assert_eq!(settings.mode.name(), name);
+  }
 }

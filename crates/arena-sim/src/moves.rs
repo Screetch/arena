@@ -34,7 +34,7 @@ pub use log::Line;
 pub use modes::{Mode, Team, TeamPoints};
 pub use packs::{Pack, PackKind, Placing, Take, Taking};
 use packs::{Packs, SYNC};
-pub use round::Change;
+pub use round::{Change, PER_KILL};
 use shot::{HOLD, Kind, Launch, Recoil};
 pub use shot::{Impact, Shot};
 pub use spectators::Spectator;
@@ -719,6 +719,11 @@ impl<C> State<C> {
   /// The step of the state: the steps that its world played.
   pub fn step(&self) -> u64 {
     self.tick
+  }
+
+  /// The mode whose rules the state plays.
+  pub fn mode(&self) -> Mode {
+    self.mode
   }
 
   /// The points of each team, as [`World::end_rounds_at`] says.

@@ -7,12 +7,15 @@
 
 use std::f64::consts::TAU;
 
-use arena_protocol::{Change, Declined, Member};
+use arena_protocol::{Change, Declined, Member, Mode};
 use arena_sim::clip::Clip;
 use arena_sim::moves::Id;
 use winit::keyboard::{Key, KeyCode, NamedKey, PhysicalKey};
 
-use crate::creation::{LIST_EDGE, MODES, alone, combo, maps, said};
+use crate::creation::{
+  LIST_DOWN, LIST_EDGE, LIST_OVER, MODES, Shade, Steer, alone, combo, maps, said, steer, under,
+  values,
+};
 use crate::font::{Family, Font};
 use crate::lobby::{Cursor, GREEN, bars, dim, glowing, label, text};
 use crate::login::{GREY, Looks, look};
@@ -209,6 +212,8 @@ pub struct Roster<'a> {
   /// The role that the player asked last, from 1 to 3, which his fighter takes at its next rise,
   /// or 0, the spectator, while he asked none or asked the spectator.
   pub role: u8,
+  /// The mode of the room.
+  pub mode: Mode,
 }
 
 impl Roster<'_> {
@@ -272,14 +277,19 @@ impl Posed {
   }
 }
 
-/// The menu: the row that the player chose, the parts of it under the pointer, the slider that he
-/// drags with the value under the pointer, the refusal that the note shows with the frames for
-/// which it still shows, and the figures of the cards of the roles 1 to 3.
+/// The menu: the row that the player chose, the mode that the creator chose, the lit value of the
+/// list of the modes while it is open, the parts of it under the pointer, the slider that he drags
+/// with the value under the pointer, the refusal that the note shows with the frames for which it
+/// still shows, and the figures of the cards of the roles 1 to 3.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Menu {
   /// The player of the chosen row, or none for the first row. A row whose player leaves gives the
   /// choice back to the first row.
   chosen: Option<Id>,
+  /// The mode that the creator chose in the list of the modes, or none while he chose none, so
+  /// that the list shows the mode of the room.
+  mode: Option<Mode>,
+  open: Option<usize>,
   hover: Option<Target>,
   pressed: Option<Target>,
   drag: Option<(Slider, u8)>,
@@ -289,8 +299,10 @@ pub struct Menu {
 
 impl Default for Menu {
   fn default() -> Self {
-    let (chosen, hover, pressed, drag, note) = (None, None, None, None, None);
-    Self { chosen, hover, pressed, drag, note, figures: [1, 2, 3].map(Posed::new) }
+    let (chosen, mode, open, hover, pressed, drag, note) =
+      (None, None, None, None, None, None, None);
+    let figures = [1, 2, 3].map(Posed::new);
+    Self { chosen, mode, open, hover, pressed, drag, note, figures }
   }
 }
 
@@ -309,6 +321,8 @@ enum Target {
   MapList,
   ChangeMap,
   ModeList,
+  /// The value of the index in the open list of the modes.
+  ModeValue(usize),
   ChangeMode,
 }
 
@@ -322,10 +336,23 @@ enum Slider {
 }
 
 impl Menu {
-  /// Takes a key that the window gives at `place` on the keyboard as `key`: Escape closes the
-  /// menu, and 1, 2 and 3 of the row or of the numpad take the role of their card, by their place,
-  /// as they take a weapon in the play. The menu keeps each key from the play.
-  pub fn key(&self, place: PhysicalKey, key: &Key) -> Option<Picked> {
+  /// Takes a key that the window gives at `place` on the keyboard as `key`. While the list of the
+  /// modes is open, the arrows move its light, Enter chooses the lit mode and Escape closes the
+  /// list. Else Escape closes the menu, and 1, 2 and 3 of the row or of the numpad take the role of
+  /// their card, by their place, as they take a weapon in the play. The menu keeps each key from
+  /// the play.
+  pub fn key(&mut self, place: PhysicalKey, key: &Key) -> Option<Picked> {
+    if let Some(light) = self.open {
+      self.open = match steer(key, light, MODES.len()) {
+        Steer::Close => None,
+        Steer::Light(light) => Some(light),
+        Steer::Choose(value) => {
+          self.mode = Some(MODES[value]);
+          None
+        }
+      };
+      return None;
+    }
     if *key == Key::Named(NamedKey::Escape) {
       return Some(Picked::Continue);
     }
@@ -343,12 +370,15 @@ impl Menu {
     if let Some((slider, _)) = self.drag {
       self.drag = Some((slider, slider.value(at[0])));
     }
-    self.hover = target(at, roster);
+    self.hover = self.target(at, roster);
+    if let Some(Target::ModeValue(value)) = self.hover {
+      self.open = Some(value);
+    }
   }
 
   /// Presses the button of the pointer at `at`: a press on a slider drags it.
   pub fn press(&mut self, at: [f64; 2], roster: Roster<'_>) {
-    self.hover = target(at, roster);
+    self.hover = self.target(at, roster);
     self.pressed = self.hover;
     if let Some(Target::Slider(slider)) = self.pressed {
       self.drag = Some((slider, slider.value(at[0])));
@@ -359,20 +389,26 @@ impl Menu {
   /// `options`, and a press and a release on the same part do what it does. A part that only the
   /// creator rules shows the note to a player who is not the creator, and sends nothing. Kick picks
   /// the player of the chosen row, and Change map and Change mode the value that their list holds.
+  /// The list of the modes opens at a press on it, and each other press, or a release out of each
+  /// part, closes it.
   pub fn release(
     &mut self,
     at: [f64; 2],
     roster: Roster<'_>,
     options: &mut Options,
   ) -> Option<Picked> {
-    let target = target(at, roster);
+    let target = self.target(at, roster);
     let pressed = self.pressed.take();
     self.hover = target;
     if let Some((slider, _)) = self.drag.take() {
       slider.set(options, slider.value(at[0]));
       return None;
     }
+    if target.is_none() {
+      self.open = None;
+    }
     let hit = pressed.filter(|&pressed| Some(pressed) == target)?;
+    let was = self.open.take();
     if self.dead(hit, roster) {
       if !roster.host() {
         self.refuse(Declined::NotCreator);
@@ -384,13 +420,28 @@ impl Menu {
       Target::Exit => return Some(Picked::Exit),
       Target::Kick => return roster.players.get(self.row(roster)).map(|row| Picked::Kick(row.id)),
       Target::ChangeMap => return Some(Picked::Change(Change::Map(maps()[0].0))),
-      Target::ChangeMode => return Some(Picked::Change(Change::Mode(MODES[0]))),
+      Target::ChangeMode => return Some(Picked::Change(Change::Mode(self.mode(roster)))),
       Target::Card(role) => return Some(Picked::Role(role)),
       Target::Mute => options.volume = if options.volume == 0 { 100 } else { 0 },
       Target::Player(row) => self.chosen = roster.players.get(row).map(|player| player.id),
+      Target::ModeList if was.is_none() => self.open = Some(rank(self.mode(roster))),
+      Target::ModeValue(value) => self.mode = Some(MODES[value]),
       Target::Slider(_) | Target::MapList | Target::ModeList => {}
     }
     None
+  }
+
+  /// The mode that the list of the modes shows: the one that the creator chose, else the mode of
+  /// the room.
+  fn mode(&self, roster: Roster<'_>) -> Mode {
+    self.mode.unwrap_or(roster.mode)
+  }
+
+  /// The part of the menu under `at` for `roster`: the value of the open list of the modes, else
+  /// the part that [`target`] gives.
+  fn target(&self, at: [f64; 2], roster: Roster<'_>) -> Option<Target> {
+    let value = self.open.and_then(|_| under(MODE, MODES.len(), at));
+    value.map(Target::ModeValue).or_else(|| target(at, roster))
   }
 
   /// Shows why the server refused a kick or a change of the player in the note.
@@ -448,8 +499,8 @@ impl Menu {
   /// buttons of the bar, the button of the sound with its speaker, the thumbs of the sliders, the
   /// cards of the classes, the box of the powers, the title of the room and the heads of its
   /// lists, the rows of the players, the button Kick, the lists of the map and of the mode with
-  /// their buttons, and the note while it shows. `scale` gives the pixels of a unit, and `width`
-  /// the advance in units of a text in a font and a size in units.
+  /// their buttons, the open list of the modes, and the note while it shows. `scale` gives the
+  /// pixels of a unit, and `width` the advance in units of a text in a font and a size in units.
   pub fn parts(
     &self,
     roster: Roster<'_>,
@@ -475,12 +526,25 @@ impl Menu {
     }
     parts.extend(self.rows(roster, &width));
     parts.push(self.button(Target::Kick, roster));
-    let lists =
-      [(MAP, maps()[0].1, Target::ChangeMap), (MODE, MODES[0].name(), Target::ChangeMode)];
-    for (rect, value, change) in lists {
-      let list = combo(rect, value, true, (1.0, LIST_EDGE));
+    let mode = self.mode(roster);
+    let looked = if self.open.is_some() {
+      (1.5, LIST_DOWN)
+    } else if host && self.hover == Some(Target::ModeList) {
+      (1.5, LIST_OVER)
+    } else {
+      (1.0, LIST_EDGE)
+    };
+    let lists = [
+      (MAP, maps()[0].1, (true, (1.0, LIST_EDGE)), Target::ChangeMap),
+      (MODE, mode.name(), (!host, looked), Target::ChangeMode),
+    ];
+    for (rect, value, (fixed, edge), change) in lists {
+      let list = combo(rect, value, Shade { faded: true, fixed, edge });
       parts.extend(list.map(|part| guest(part, host)));
       parts.push(self.button(change, roster));
+    }
+    if let Some(light) = self.open {
+      parts.extend(values(MODE, &MODES.map(|one| one.name().to_owned()), rank(mode), light));
     }
     if let Some((declined, frames)) = self.note {
       parts.push(note(declined, frames));
@@ -512,6 +576,7 @@ impl Menu {
       | Target::MapList
       | Target::ChangeMap
       | Target::ModeList
+      | Target::ModeValue(_)
       | Target::ChangeMode => !roster.host(),
     }
   }
@@ -782,6 +847,11 @@ fn target(at: [f64; 2], roster: Roster<'_>) -> Option<Target> {
   ];
   let mut all = bar.into_iter().chain(cards).chain(fixed).chain(row).chain(room);
   all.find(|&(_, rect)| inside(rect)).map(|(target, _)| target)
+}
+
+/// The index of `mode` in [`MODES`].
+fn rank(mode: Mode) -> usize {
+  MODES.iter().position(|&one| one == mode).unwrap_or_default()
 }
 
 /// `part`, at the opacity of the part of the room for a player who is not its creator, unless the

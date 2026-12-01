@@ -800,3 +800,62 @@ fn a_player_enters_a_room_as_a_spectator_on_the_menu() {
   assert_eq!((stage.cursor(), shown.pointer), (Some(Cursor::Default), None));
   assert!(net.borrow_mut().world().spectators().contains_key(&Id(1)));
 }
+
+/// A room that the player creates in each mode plays that mode: the menu that opens at the entry
+/// shows its name. Its creator then chooses Last Man Standing in the list of the modes of the menu,
+/// and Change mode sends it: the world of the server plays it, and the menu shows it once it
+/// opens again.
+#[test]
+fn a_room_created_in_each_mode_plays_it_and_its_creator_changes_the_mode_from_the_menu() {
+  use arena_protocol::{Member, Mode};
+  let modes = [
+    Mode::DeathMatch,
+    Mode::TeamDeathMatch,
+    Mode::TeamDeathMatchNoRespawn,
+    Mode::CaptureTheFlag,
+    Mode::LastManStanding,
+  ];
+  for (mode, row) in modes.into_iter().zip(0_u32..) {
+    let net = Net::new(Faults::default());
+    (net.borrow_mut().lobby, net.borrow_mut().seat) = (true, None);
+    let mut stage = Stage::new([700, 500], Net::end(&net), None);
+    for key in [letter(KeyCode::KeyH, "H"), letter(KeyCode::KeyI, "i"), enter()] {
+      press(&mut stage, &key);
+    }
+    let mut now = 0.0;
+    let mut step = |stage: &mut Stage<End>| {
+      now += 0.025;
+      stage.frame(now);
+      net.borrow_mut().step();
+    };
+    assert!((1..20).any(|_| {
+      step(&mut stage);
+      stage.play().lobby().is_some()
+    }));
+    click(&mut stage, [601.95, 28.0]);
+    click(&mut stage, [575.0, 115.0]);
+    click(&mut stage, [575.0, 136.0 + 20.0 * f64::from(row)]);
+    click(&mut stage, [428.95, 28.0]);
+    assert!((1..20).any(|_| {
+      step(&mut stage);
+      stage.play().playing()
+    }));
+    net.borrow_mut().roster(&[Member { id: Id(1), name: "Hi".to_owned() }]);
+    for _ in 0..4 {
+      step(&mut stage);
+    }
+    let Showing::Menu(_, roster, _) = stage.showing() else { panic!("the menu shows") };
+    assert_eq!(roster.mode, mode);
+    assert!(menu_shows(&stage, mode.name()), "{mode:?}");
+    click(&mut stage, [400.0, 241.0]);
+    click(&mut stage, [400.0, 342.0]);
+    click(&mut stage, [600.0, 241.0]);
+    assert!(matches!(stage.showing(), Showing::Play));
+    for _ in 0..16 {
+      step(&mut stage);
+    }
+    assert_eq!(net.borrow_mut().world().state().mode(), Mode::LastManStanding);
+    press(&mut stage, &named(KeyCode::Escape, NamedKey::Escape));
+    assert!(menu_shows(&stage, "Last Man Standing"));
+  }
+}

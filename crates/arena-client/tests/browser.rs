@@ -27,7 +27,7 @@ use arena_client::scores::{Board, Row, Scores};
 use arena_client::screen::Screen;
 use arena_client::sprites::{Frame, figure};
 use arena_client::view::View;
-use arena_protocol::{Answer, Client, Hello, Member, Server, VERSION, Welcome};
+use arena_protocol::{Answer, Client, Hello, Member, Mode, Server, VERSION, Welcome};
 use arena_sim::clip::Clip;
 use arena_sim::map::{FIRST, Map};
 use arena_sim::moves::{Id, World};
@@ -194,7 +194,7 @@ async fn the_webgl2_of_the_page_draws_the_menu_over_the_world_with_its_texts_on_
   let map = Map { blocks: &[], ramps: &[], ..FIRST };
   let mut screen = Screen::new(Painter::new(device.clone(), queue.clone(), FORMAT, font), map);
   let players = [Member { id: Id(1), name: "Hello".to_owned() }];
-  let roster = Roster { me: Id(1), players: &players, role: 1 };
+  let roster = Roster { me: Id(1), players: &players, role: 1, mode: Mode::DeathMatch };
   let (menu, view, shown) = (Menu::default(), View::new(&FIRST, [700, 500]), Shown::default());
   let pixels = painted(&device, &queue, [700, 500], |target| {
     screen.menu(&view, &shown, &menu, (roster, Options::default()), target);
@@ -487,4 +487,34 @@ async fn later() {
       .expect("the page sets a timeout");
   });
   JsFuture::from(tick).await.expect("a timeout of the page resolves");
+}
+
+/// The open list of the modes of the menu draws over the help of the keys on the WebGL2 of the
+/// page: the back of the lit mode in red, the chosen mode in grey, and the name of each mode with
+/// the glyphs of the browser in its row.
+#[wasm_bindgen_test]
+async fn the_webgl2_of_the_page_draws_the_open_list_of_the_modes_of_the_menu() {
+  let (device, queue) = webgl().await;
+  let font = CanvasFont::new().expect("the page gives a canvas with a 2D context");
+  let map = Map { blocks: &[], ramps: &[], ..FIRST };
+  let mut screen = Screen::new(Painter::new(device.clone(), queue.clone(), FORMAT, font), map);
+  let players = [Member { id: Id(1), name: "Hello".to_owned() }];
+  let roster = Roster { me: Id(1), players: &players, role: 1, mode: Mode::DeathMatch };
+  let mut menu = Menu::default();
+  let at = [400.0, 241.0];
+  menu.press(at, roster);
+  menu.release(at, roster, &mut Options::default());
+  menu.key(PhysicalKey::Code(KeyCode::ArrowDown), &Key::Named(NamedKey::ArrowDown));
+  let (view, shown) = (View::new(&FIRST, [700, 500]), Shown::default());
+  let pixels = painted(&device, &queue, [700, 500], |target| {
+    screen.menu(&view, &shown, &menu, (roster, Options::default()), target);
+  })
+  .await;
+  let at = |x: usize, y: usize| pixels[y * 700 + x];
+  assert_eq!(at(530, 280), [0x76, 0x34, 0x34, 255]);
+  assert_eq!(at(530, 261), [0x2c, 0x2c, 0x2c, 255]);
+  for top in [252, 271, 290, 309, 328] {
+    let ink = (top..top + 17).flat_map(|y| (318..420).map(move |x| (x, y)));
+    assert!(ink.filter(|&(x, y)| at(x, y)[0] > 200).count() > 20, "the row at {top}");
+  }
 }

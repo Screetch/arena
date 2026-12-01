@@ -34,7 +34,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::mem;
 
 use arena_protocol::{
-  Answer, Change, Client, Declined, Error, Hello, Member, REPEATS, Refusal, Server, Settings,
+  Answer, Change, Client, Declined, Error, Hello, Member, Mode, REPEATS, Refusal, Server, Settings,
   State, Steps, VERSION, Welcome,
 };
 use arena_sim::clip::Clip;
@@ -383,6 +383,14 @@ impl<T: Transport> Session<T> {
   pub(crate) fn roster(&self) -> Option<(Id, &[Member])> {
     let (me, playing) = self.room()?;
     Some((me, &playing.roster))
+  }
+
+  /// The mode of the room of the player, while he is in it: the mode of the last state that the
+  /// client shows as the server decided it, or of the settings of the room before its first state.
+  pub(crate) fn mode(&self) -> Option<Mode> {
+    let (_, playing) = self.room()?;
+    let shown = playing.seen.as_ref().map(|seen| seen.timeline.state().state().mode());
+    Some(shown.unwrap_or(playing.settings.mode))
   }
 
   /// Says whether the player is in a room.

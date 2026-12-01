@@ -219,11 +219,12 @@ impl<T: Transport> Play<T> {
     self.session.back();
   }
 
-  /// The players of the room of the player, its creator first, with the player and the role that
-  /// he asked last, while he is in a room.
+  /// The players of the room of the player, its creator first, with the player, the role that he
+  /// asked last and the mode of the room, while he is in a room.
   pub fn roster(&self) -> Option<Roster<'_>> {
     let role = self.intents.role;
-    self.session.roster().map(|(me, players)| Roster { me, players, role })
+    let seat = self.session.roster().zip(self.session.mode());
+    seat.map(|((me, players), mode)| Roster { me, players, role, mode })
   }
 
   /// Ends the connection to the server.
