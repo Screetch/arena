@@ -41,9 +41,20 @@ the round, else the death after which the blue team has none gives 1 point to th
 wins when the last fighters of both teams die at the same step. In Last Man Standing, the death after which at most one
 fighter is alive ends the round: when a shot killed the fighter that entered the room first among those that died at
 that step, its killer gets 100 points of its own, and the fighter alive wins the round, else that killer, else nobody.
-A round of Capture The Flag ends only at a change of its map. The points of each team are one value of
-the state of the world for each team, which travels to each client: only Team DeathMatch and Team DeathMatch w/ no
-respawn give points to a team yet. The mode is a part of the state of the world, so the shared simulation runs its rules on the server and in the prediction of the client. In Team DeathMatch,
+A round of Capture The Flag ends only at a change of its map. Capture The Flag alone has flags: the blue flag stands at
+its spot at the left of the map, and the red flag at its spot at the right. A fighter alive that comes near the spot of
+the flag of the other team takes that flag, which then shows on its back. No fighter takes the flag of its own team, and a
+spectator or a fighter that is down takes none. A fighter alive that carries the flag of the other team captures it when
+it stands in the base of its own team, around the spot of its own flag: its team gets 1 point, and the flag goes back to
+its spot. A flag also goes back to its spot when its carrier dies or leaves the room, and both flags go back to their
+spots with no carrier at each change of the map or of the mode and at the start of each round. A carrier that asks
+another class keeps the flag, since the class changes only at its next rise, after the death that returned the flag. No
+flag moves during a pause. The flags, their spots and their carriers are part of the state of the world, and each take,
+return and capture of a flag reaches each client of the room with the step that made it, as the lines of the log do,
+though the log of the fights does not show it. The client predicts a take of a flag by its own fighter, and ends it when
+the server did not make it. The points of each team are one value of the state of the world for each team, which
+travels to each client: a kill in Team DeathMatch, a round won in Team DeathMatch w/ no respawn and a capture of a flag
+in Capture The Flag give points to a team. The mode is a part of the state of the world, so the shared simulation runs its rules on the server and in the prediction of the client. In Team DeathMatch,
 Team DeathMatch w/ no respawn and Capture The Flag, each fighter is in the blue team or in the red team, which the state
 of its fighter carries to each client. A world that starts in one of these modes, or that changes to one, splits its
 fighters in the order in which they entered it: the first half, rounded down, is red, and the rest is blue. A fighter
