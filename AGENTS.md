@@ -171,7 +171,10 @@ asks a role on the menu, by its card or by 1, 2 or 3, his fighter enters the wor
 its first weapon, its full life and no death counted, at a spawn of its team, which the team with fewer fighters gives,
 or at one of the spawns of the map with no team. In Team DeathMatch w/ no respawn and Last Man Standing while a round
 plays, and in each mode during the pause at the end of a round, he stays a spectator, and his fighter enters at the start
-of the next round. In these two modes, a fighter that dies stays down on the pose of its death for the 100 steps that a
+of the next round. A round of these two modes plays while a death can still end it, as while a fighter of each team
+is alive or two fighters are: with fewer, no next round would come, so his fighter enters at the next step. A change of
+the mode or of the map starts no round, so he waits through it while the mode that plays then, or its pause, holds him.
+In these two modes, a fighter that dies stays down on the pose of its death for the 100 steps that a
 fighter waits before it rises, then its player becomes a spectator with the kills, the deaths and the points of his
 fighter until the next round, at which his fighter rises in the role that he asked last.
 In a room, the button
