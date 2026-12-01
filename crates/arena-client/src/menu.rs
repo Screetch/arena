@@ -323,13 +323,15 @@ enum Slider {
 
 impl Menu {
   /// Takes a key that the window gives at `place` on the keyboard as `key`: Escape closes the
-  /// menu, and 1, 2 and 3 of the row or of the numpad take the role of their card, by their place,
-  /// as they take a weapon in the play. The menu keeps each key from the play.
+  /// menu, and 0, 1, 2 and 3 of the row or of the numpad take the role of their card, by their
+  /// place, 0 for the spectator, as 1, 2 and 3 take a weapon in the play. The menu keeps each key
+  /// from the play.
   pub fn key(&self, place: PhysicalKey, key: &Key) -> Option<Picked> {
     if *key == Key::Named(NamedKey::Escape) {
       return Some(Picked::Continue);
     }
     match place {
+      PhysicalKey::Code(KeyCode::Digit0 | KeyCode::Numpad0) => Some(Picked::Role(0)),
       PhysicalKey::Code(KeyCode::Digit1 | KeyCode::Numpad1) => Some(Picked::Role(1)),
       PhysicalKey::Code(KeyCode::Digit2 | KeyCode::Numpad2) => Some(Picked::Role(2)),
       PhysicalKey::Code(KeyCode::Digit3 | KeyCode::Numpad3) => Some(Picked::Role(3)),
