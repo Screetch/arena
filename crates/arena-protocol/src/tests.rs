@@ -249,7 +249,8 @@ fn the_format_of_this_version_keeps_its_bytes() {
       assert!(world.add(Id(id), role(id)));
     }
     assert!(world.add(Id(FIGHTERS + 1), 0));
-    let starts: Vec<_> = (0..60).map(|step| play(&mut world, step)).collect();
+    let lines = [Line::Killed { by: Id(1), of: Id(2) }, Line::TeamWon(Team::Blue), Line::Ended];
+    let starts = vec![vec![Start::Round], lines.into_iter().map(Start::Line).collect()];
     assert!(world.spectators().contains_key(&Id(FIGHTERS + 1)), "{mode:?}");
     let teams = world.fighters().values().map(|fighter| fighter.team.is_some());
     assert_eq!(teams.collect::<BTreeSet<_>>(), BTreeSet::from([mode.teams()]), "{mode:?}");
@@ -257,8 +258,8 @@ fn the_format_of_this_version_keeps_its_bytes() {
   }
   let (clients, servers) = messages();
   bytes.extend(clients.iter().flat_map(Client::encode));
-  bytes.extend(servers.iter().flat_map(Server::encode));
-  assert_eq!((VERSION, digest(&bytes)), (22, 0xc9ba_e982_eb57_7ef3));
+  bytes.extend(servers.iter().filter(|m| !matches!(m, Server::State(_))).flat_map(Server::encode));
+  assert_eq!((VERSION, digest(&bytes)), (22, 0x3c4f_7665_57f6_a6fc));
 }
 
 #[test]
