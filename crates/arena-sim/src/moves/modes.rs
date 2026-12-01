@@ -104,7 +104,7 @@ impl<C: Chance> World<C> {
   /// Plays the rules of `mode` from now on. In a mode of teams, the fighters split in their order
   /// of entry: the first half, rounded down, is red, and the rest is blue. In another mode, no
   /// fighter has a team. The points of each team go back to 0. Each fighter stays where it stands,
-  /// and [`World::change`] starts a new round in the new mode.
+  /// and rises at a spawn of its new team at its next rise.
   pub fn play(&mut self, mode: Mode) {
     self.state.mode = mode;
     self.state.team_points = TeamPoints::default();

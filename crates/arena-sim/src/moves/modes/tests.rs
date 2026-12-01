@@ -1,7 +1,10 @@
 //! The modes of a world and the teams of its fighters, with the values of the rules as plain
 //! numbers, which the reference gives with the same steps and the same chance.
 
+use std::collections::BTreeMap;
+
 use super::{Mode, Team, TeamPoints};
+use crate::clip::FPS;
 use crate::map::FIRST;
 use crate::moves::{
   Change, Fighter, Id, Intents, Key, Line, PackKind, Placing, SPAWNS, START, Seeded, Start, World,
@@ -64,32 +67,6 @@ fn a_change_to_a_mode_of_teams_splits_the_fighters_in_their_order_of_entry() {
   world.change(Id(3), Change::Mode(Mode::LastManStanding));
   assert!(world.add(Id(9), 1));
   assert_eq!(world.fighters()[&Id(9)].team, None);
-}
-
-/// A change to a mode of teams starts a new round in which each fighter rises at a spawn of its
-/// team, in the order of the ids, at the points that the reference gives.
-#[test]
-fn a_change_to_a_mode_of_teams_puts_each_fighter_at_a_spawn_of_its_team() {
-  let mut world = World::new(FIRST, Seeded::new(1));
-  for (id, role) in [(1, 1), (2, 2), (3, 3), (4, 1)] {
-    assert!(world.add(Id(id), role));
-  }
-  for _ in 0..10 {
-    world.frame();
-  }
-  world.change(ME, Change::Mode(Mode::TeamDeathMatch));
-  let risen: Vec<_> = world
-    .fighters()
-    .values()
-    .map(|fighter| (fighter.team, fighter.x, fighter.y, fighter.life))
-    .collect();
-  let wanted = [
-    (RED, 3400.0, 1799.0, 100),
-    (RED, 3250.0, 949.0, 150),
-    (BLUE, 1140.0, 949.0, 100),
-    (BLUE, 1800.0, 1219.0, 100),
-  ];
-  assert_eq!(risen, wanted);
 }
 
 /// The fighter of the role 3 strikes with lightnings for 60 steps toward a fighter that stands
@@ -402,59 +379,100 @@ fn a_kill_by_a_red_fighter_wins_the_round_for_the_red_team() {
 /// A bout of `steps` steps in `mode`, with no limit of kills, between one fighter of each of
 /// `teams` in the order of the ids: the fighter 1, of the role 3, strikes with lightnings the
 /// fighter 2 before it, which a hand puts back before it at each of its rises, the others stand far
-/// away, and each `(step, id)` of `falls` puts the fighter `id` out of the world through its bottom
-/// at that step. Gives each line of the log as [`bout`] does, and each rise of a fighter that was
-/// down, with its step and its id. A world from a copy of the state at the middle of the bout gives
-/// the same steps and the same state.
+/// away, each `(step, id)` of `falls` puts the fighter `id` out of the world through its bottom at
+/// that step, and the fighter 1 makes each `(step, change)` of `changes` before that step.
+struct Bout<'a> {
+  mode: Mode,
+  teams: &'a [Option<Team>],
+  falls: &'a [(u32, u32)],
+  changes: &'a [(u32, Change)],
+  steps: u32,
+}
+
+/// A rise of a fighter that was down: its step, its id and its point.
+type Rise = (u32, u32, [f64; 2]);
+
+/// Says whether each rise stands at a spawn of the team that `teams` gives to its fighter, by the
+/// order of the ids, else at one of the [`SPAWNS`].
+fn spawned(rises: &[Rise], teams: [Option<Team>; 4]) -> bool {
+  let at = |id: u32| teams[usize::try_from(id - 1).expect("an id from 1 to 4")];
+  rises.iter().all(|&(_, id, point)| at(id).map_or(&SPAWNS[..], Team::spawns).contains(&point))
+}
+
+impl Bout<'_> {
+  /// Plays the bout, and gives each step and the world after it to `seen`. Gives each line of the
+  /// log as [`bout`] does, and each rise of a fighter that was down. A change moves no fighter
+  /// and keeps its life and its counts, and a change of the mode keeps the pause. A world from a
+  /// copy of the state at the middle of the bout gives the same steps and the same state.
+  fn play(&self, mut seen: impl FnMut(u32, &World<Seeded>)) -> (Vec<Logged>, Vec<Rise>) {
+    let mut world = World::new(FIRST, Seeded::new(1));
+    world.play(self.mode);
+    let places = [[820.0, 1750.0], [900.0, 1749.0], [4450.0, 1569.0], [4450.0, 1569.0]];
+    for ((id, &team), place) in (1..).zip(self.teams).zip(places) {
+      assert!(world.add(Id(id), if id == 1 { 3 } else { 1 }));
+      placed(&mut world, Id(id), place).team = team;
+    }
+    let me = world.state.fighters.get_mut(&ME).expect("the fighter 1 stands");
+    me.intents = Intents { slot: 2, button: true, aim: [950.0, 1700.0], ..me.intents };
+    let play = |world: &mut World<Seeded>, step: u32| {
+      for &(_, change) in self.changes.iter().filter(|&&(at, _)| at == step) {
+        let (fighters, seconds) = (world.fighters().clone(), world.state().seconds_left());
+        world.change(ME, change);
+        let teamed = fighters.into_iter().map(|(id, one)| {
+          let team = world.fighters()[&id].team;
+          (id, Fighter { team, ..one })
+        });
+        assert_eq!(&teamed.collect::<BTreeMap<_, _>>(), world.fighters(), "step {step}");
+        if let Change::Mode(_) = change {
+          assert_eq!(world.state().seconds_left(), seconds, "step {step}");
+        }
+      }
+      for &(_, id) in self.falls.iter().filter(|&&(at, _)| at == step) {
+        world.state.fighters.get_mut(&Id(id)).expect("the fighter stands").y = 99_999.0;
+      }
+      let foe = world.state.fighters.get_mut(&Id(2)).expect("the foe stands");
+      if foe.safe != 0 {
+        (foe.x, foe.y, foe.safe) = (900.0, 1749.0, 0);
+      }
+      world.frame()
+    };
+    let (mut copy, mut logged, mut rises) = (None::<World<Seeded>>, Vec::new(), Vec::new());
+    for step in 1..=self.steps {
+      let down: Vec<bool> = world.fighters().values().map(Fighter::downed).collect();
+      let started = play(&mut world, step);
+      if let Some(copy) = &mut copy {
+        assert_eq!(play(copy, step), started, "step {step}");
+        assert_eq!(copy.state(), world.state(), "step {step}");
+      } else if step == self.steps / 2 {
+        copy = Some(World::from_state(FIRST, world.state().clone()));
+      }
+      let TeamPoints { blue, red } = world.state().team_points();
+      for start in started {
+        if let Start::Line(line) = start {
+          logged.push(Logged { step, line, teams: [blue, red], tally: tally(&world) });
+        }
+      }
+      for ((id, fighter), was) in world.fighters().iter().zip(down) {
+        if was && !fighter.downed() {
+          rises.push((step, id.0, [fighter.x, fighter.y]));
+        }
+      }
+      seen(step, &world);
+    }
+    assert!(copy.is_some());
+    (logged, rises)
+  }
+}
+
+/// A [`Bout`] with no change, which gives the step and the id of each rise.
 fn last_standing(
   mode: Mode,
   teams: &[Option<Team>],
   falls: &[(u32, u32)],
   steps: u32,
 ) -> (Vec<Logged>, Vec<(u32, u32)>) {
-  let mut world = World::new(FIRST, Seeded::new(1));
-  world.play(mode);
-  let places = [[820.0, 1750.0], [900.0, 1749.0], [4450.0, 1569.0], [4450.0, 1569.0]];
-  for ((id, &team), place) in (1..).zip(teams).zip(places) {
-    assert!(world.add(Id(id), if id == 1 { 3 } else { 1 }));
-    placed(&mut world, Id(id), place).team = team;
-  }
-  let me = world.state.fighters.get_mut(&ME).expect("the fighter 1 stands");
-  me.intents = Intents { slot: 2, button: true, aim: [950.0, 1700.0], ..me.intents };
-  let play = |world: &mut World<Seeded>, step: u32| {
-    for &(_, id) in falls.iter().filter(|&&(at, _)| at == step) {
-      world.state.fighters.get_mut(&Id(id)).expect("the fighter stands").y = 99_999.0;
-    }
-    let foe = world.state.fighters.get_mut(&Id(2)).expect("the foe stands");
-    if foe.safe != 0 {
-      (foe.x, foe.y, foe.safe) = (900.0, 1749.0, 0);
-    }
-    world.frame()
-  };
-  let (mut copy, mut logged, mut rises) = (None::<World<Seeded>>, Vec::new(), Vec::new());
-  for step in 1..=steps {
-    let down: Vec<bool> = world.fighters().values().map(Fighter::downed).collect();
-    let started = play(&mut world, step);
-    if let Some(copy) = &mut copy {
-      assert_eq!(play(copy, step), started, "step {step}");
-      assert_eq!(copy.state(), world.state(), "step {step}");
-    } else if step == steps / 2 {
-      copy = Some(World::from_state(FIRST, world.state().clone()));
-    }
-    let TeamPoints { blue, red } = world.state().team_points();
-    for start in started {
-      if let Start::Line(line) = start {
-        logged.push(Logged { step, line, teams: [blue, red], tally: tally(&world) });
-      }
-    }
-    for ((id, fighter), was) in world.fighters().iter().zip(down) {
-      if was && !fighter.downed() {
-        rises.push((step, id.0));
-      }
-    }
-  }
-  assert!(copy.is_some());
-  (logged, rises)
+  let (logged, rises) = Bout { mode, teams, falls, changes: &[], steps }.play(|_, _| {});
+  (logged, rises.into_iter().map(|(step, id, _)| (step, id)).collect())
 }
 
 /// A line of the log at its step, with the points of the teams and the tally after that step.
@@ -464,8 +482,9 @@ fn row(step: u32, line: Line, teams: [u32; 2], tally: &[(u32, u32, i64)]) -> Log
 
 /// In each mode with no respawn, a fighter that dies stays down, with no life, past the 100 steps
 /// of a rise, and a change of its role while it is down takes nothing then. The next round, which
-/// a change of the map starts here, makes it rise with the role and the full life that it had, and
-/// it takes the role that it asked at the step after, as a fighter that rises does.
+/// the end of the pause of a change of the map starts here, makes it rise with the role and the
+/// full life that it had, and it takes the role that it asked at the step after, as a fighter that
+/// rises does.
 #[test]
 fn a_fighter_that_dies_in_a_mode_with_no_respawn_stays_down_until_the_next_round() {
   for mode in [Mode::TeamDeathMatchNoRespawn, Mode::LastManStanding] {
@@ -485,6 +504,12 @@ fn a_fighter_that_dies_in_a_mode_with_no_respawn_stays_down_until_the_next_round
     let down = &world.fighters()[&Id(4)];
     assert_eq!((down.life, down.down_time, down.role), (0, 100, 1), "{mode:?}");
     world.change(ME, Change::Map(FIRST));
+    for _ in 1..20 * FPS {
+      world.frame();
+    }
+    let still = &world.fighters()[&Id(4)];
+    assert_eq!((still.life, still.down_time, still.role), (0, 100, 1), "{mode:?}");
+    world.frame();
     let risen = &world.fighters()[&Id(4)];
     assert_eq!((risen.life, risen.down_time, risen.role), (100, 0, 1), "{mode:?}");
     world.frame();
@@ -768,4 +793,149 @@ fn a_kill_after_the_win_of_its_step_counts_for_no_mode() {
     row(41, Line::TeamWon(Team::Blue), [10, 0], &both),
   ];
   assert_eq!(logged, wanted);
+}
+
+/// The modes in the order of their codes.
+const MODES: [Mode; 5] = [
+  Mode::DeathMatch,
+  Mode::TeamDeathMatch,
+  Mode::TeamDeathMatchNoRespawn,
+  Mode::CaptureTheFlag,
+  Mode::LastManStanding,
+];
+
+/// The teams of the four fighters of a bout in `mode`: blue, red, blue and red in a mode of teams.
+fn sides(mode: Mode) -> [Option<Team>; 4] {
+  if mode.teams() { [BLUE, RED, BLUE, RED] } else { [None; 4] }
+}
+
+/// The teams of the four fighters after a change to `mode`: the first half red and the rest blue
+/// in a mode of teams.
+fn new_teams(mode: Mode) -> [Option<Team>; 4] {
+  if mode.teams() { [RED, RED, BLUE, BLUE] } else { [None; 4] }
+}
+
+/// After a step, the seconds left of the pause, the points of the teams, the team, the life and
+/// the steps down of each fighter, and its point when it stands.
+#[derive(Debug, PartialEq)]
+struct Split {
+  step: u32,
+  seconds: u32,
+  teams: [u32; 2],
+  fighters: Vec<(Option<Team>, u32, u32)>,
+}
+
+fn split(step: u32, world: &World<Seeded>) -> Split {
+  let TeamPoints { blue, red } = world.state().team_points();
+  let fighters = world.fighters().values().map(|one| (one.team, one.life, one.down_time));
+  Split {
+    step,
+    seconds: world.state().seconds_left(),
+    teams: [blue, red],
+    fighters: fighters.collect(),
+  }
+}
+
+/// In each mode, the fighter 1 kills the fighter 2 at the step 41, after the fall of the fighter 4
+/// at the step 1, which wins the round for the blue team in [`Mode::TeamDeathMatchNoRespawn`], and
+/// changes the map at the step 60, also during the pause of that win. The change moves no fighter
+/// and keeps the counts, the fighters split again in teams, the first half red, and the points of
+/// the teams go back to 0, and a pause of 20 seconds with no winner starts, in each mode. At its
+/// last step, the step 859, the next round starts as after a win: each fighter rises at a spawn
+/// of its team, and the kills and the deaths go back to 0 in [`Mode::DeathMatch`] and
+/// [`Mode::LastManStanding`] alone, at the steps and the values that the reference gives. The
+/// reference draws its chance also for what only shows, so the spawn that each fighter takes is
+/// not one of its values.
+#[test]
+fn a_change_of_the_map_pauses_20_seconds_with_no_winner_and_the_next_round_starts_at_its_end() {
+  for mode in MODES {
+    let teams = sides(mode);
+    let changes = [(60, Change::Map(FIRST))];
+    let bout = Bout { mode, teams: &teams, falls: &[(1, 4)], changes: &changes, steps: 900 };
+    let (mut seen, mut rounds) = (Vec::new(), Vec::new());
+    let (logged, rises) = bout.play(|step, world| {
+      if [60, 858].contains(&step) {
+        seen.push(split(step, world));
+      }
+      if step == 859 {
+        let risen = world.fighters().iter().map(|(id, one)| (859, id.0, [one.x, one.y]));
+        rounds.push((spawned(&risen.collect::<Vec<_>>(), new_teams(mode)), tally(world)));
+      }
+    });
+    let won = mode == Mode::TeamDeathMatchNoRespawn;
+    let mut lines = vec![(1, Line::FellOffMap(Id(4))), (41, Line::Killed { by: ME, of: Id(2) })];
+    lines.extend(won.then_some((41, Line::TeamWon(Team::Blue))));
+    lines.push((60, Line::ChangedMap(ME)));
+    let said: Vec<_> = logged.iter().map(|logged| (logged.step, logged.line)).collect();
+    assert_eq!(said, lines, "{mode:?}");
+    let new = new_teams(mode);
+    let down = if won { [2, 41] } else { [20, 59] };
+    let fighters =
+      vec![(new[0], 100, 0), (new[1], 0, down[0]), (new[2], 100, 0), (new[3], 0, down[1])];
+    let paused = |step, seconds| Split { step, seconds, teams: [0, 0], fighters: fighters.clone() };
+    assert_eq!(seen, [paused(60, 20), paused(858, 1)], "{mode:?}");
+    let tally = if matches!(mode, Mode::DeathMatch | Mode::LastManStanding) {
+      vec![(0, 0, 100), (0, 0, -50), (0, 0, 0), (0, 0, -50)]
+    } else {
+      vec![(1, 0, 100), (0, 1, -50), (0, 0, 0), (0, 1, -50)]
+    };
+    assert_eq!(rounds, [(true, tally)], "{mode:?}");
+    let came: Vec<_> = rises.iter().map(|&(step, id, _)| (step, id)).collect();
+    assert_eq!(came, [(859, 2), (859, 4)], "{mode:?}");
+  }
+}
+
+/// In each mode, the fighter 1 kills the fighter 2 at the step 41, after the fall of the fighter 4
+/// at the step 1, and changes the mode at the step 60 to each mode. The change starts no round:
+/// it moves no fighter and keeps the counts and a pause that plays, as after the win of the blue
+/// team in [`Mode::TeamDeathMatchNoRespawn`], the fighters split again in teams, the first half
+/// red, and the points of the teams go back to 0. Each fighter then plays the rule of a rise of
+/// the new mode, and rises at a spawn of its new team: the fighter 4, red before and blue after,
+/// rises at a blue spawn, and the fighter 1, now red as the fighter 2, kills it no more, at the
+/// steps that the reference gives.
+#[test]
+fn a_change_of_the_mode_starts_no_round_and_splits_the_teams_again() {
+  for from in MODES {
+    for to in MODES {
+      let teams = sides(from);
+      let changes = [(60, Change::Mode(to))];
+      let bout =
+        Bout { mode: from, teams: &teams, falls: &[(1, 4)], changes: &changes, steps: 900 };
+      let mut seen = Vec::new();
+      let (logged, rises) = bout.play(|step, world| {
+        if step == 60 {
+          seen.push(split(step, world));
+        }
+      });
+      let won = from == Mode::TeamDeathMatchNoRespawn;
+      let killed = Line::Killed { by: ME, of: Id(2) };
+      let mut lines = vec![(1, Line::FellOffMap(Id(4))), (41, killed)];
+      lines.extend(won.then_some((41, Line::TeamWon(Team::Blue))));
+      lines.push((60, Line::ChangedMode(ME)));
+      if to == Mode::DeathMatch && !won {
+        lines.extend([237, 433, 633, 829].map(|step| (step, killed)));
+      }
+      let said: Vec<_> = logged.iter().map(|logged| (logged.step, logged.line)).collect();
+      assert_eq!(said, lines, "{from:?} to {to:?}");
+      let new = new_teams(to);
+      let down = if won { [2, 41] } else { [21, 60] };
+      let fighters =
+        vec![(new[0], 100, 0), (new[1], 0, down[0]), (new[2], 100, 0), (new[3], 0, down[1])];
+      let seconds = if won { 20 } else { 0 };
+      assert_eq!(
+        seen,
+        [Split { step: 60, seconds, teams: [0, 0], fighters }],
+        "{from:?} to {to:?}"
+      );
+      let wanted: &[(u32, u32)] = match (won, to) {
+        (false, Mode::DeathMatch) => &[(101, 4), (140, 2), (336, 2), (532, 2), (732, 2)],
+        (false, Mode::TeamDeathMatch | Mode::CaptureTheFlag) => &[(101, 4), (140, 2)],
+        (false, Mode::TeamDeathMatchNoRespawn | Mode::LastManStanding) => &[],
+        (true, _) => &[(840, 2), (840, 4)],
+      };
+      let came: Vec<_> = rises.iter().map(|&(step, id, _)| (step, id)).collect();
+      assert_eq!(came, wanted, "{from:?} to {to:?}");
+      assert!(spawned(&rises, new), "{from:?} to {to:?}: {rises:?}");
+    }
+  }
 }

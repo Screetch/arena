@@ -154,7 +154,7 @@ impl Feed {
         self.said = Some(Said { name: name(object), age: 0 });
         MINE
       }
-      _ if line.ends_round() && subject == Some(me) => MINE,
+      _ if subject == Some(me) && line.fallen().is_none() => MINE,
       _ if object.or(subject) == Some(me) => HURT,
       _ => OTHER,
     };

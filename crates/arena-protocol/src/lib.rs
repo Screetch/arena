@@ -5,7 +5,7 @@
 //! the lobby of the server, where he reads the [`Lobby`] and its chat. From there he creates a
 //! room with its [`Settings`], joins one or quick joins one, and the server sends him the state of
 //! the world of his room alone until he leaves it, or until its creator kicks him out of it. The
-//! creator also changes the map and the mode of his room, which starts a new round at once. The
+//! creator also changes the map of his room, which ends its round, and its mode. The
 //! messages travel as the binary messages of a WebSocket, the same for the native client and for
 //! the web client, and this crate holds no socket.
 //!
@@ -29,7 +29,7 @@ use serde::{Deserialize, Serialize};
 
 /// The version of the protocol. It comes first in a hello and in a welcome, and a side that
 /// decodes one of another version gives [`Error::Version`].
-pub const VERSION: u16 = 19;
+pub const VERSION: u16 = 20;
 
 /// The most characters of a name.
 pub const NAME_MOST: usize = 12;
@@ -88,10 +88,10 @@ pub enum Client {
   /// creator kicked while his client still played, gets nothing for it.
   Kick(Id),
   /// The creator of a room changes its map or its mode, which its settings take and the lobby
-  /// lists. The world of the room starts a new round at once, also on the map or in the mode that
-  /// it plays already, and logs the change. The server declines it from another player of the
-  /// room, and for a map out of [`MAPS`]. A player in the lobby, as one whom the creator kicked
-  /// while his client still played, gets nothing for it.
+  /// lists. The world of the room makes the change as [`moves::World::change`] says, also to the
+  /// map or the mode that it plays already, and logs it. The server declines it from another
+  /// player of the room, and for a map out of [`MAPS`]. A player in the lobby, as one whom the
+  /// creator kicked while his client still played, gets nothing for it.
   Change(Change),
 }
 

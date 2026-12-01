@@ -376,8 +376,8 @@ mod tests {
 
   /// The creator of a room chooses the row of the second player on the menu and kicks him, who
   /// stands in the lobby again with the line of the kick, then changes the map on the menu, and
-  /// the room plays a new round, whose line of the change his log shows, with each fighter back
-  /// at its full life and with no kill.
+  /// the room ends its round, whose line of the change his log shows, with each fighter at its
+  /// full life and with no kill, since nobody fought.
   #[test]
   fn the_creator_kicks_a_player_and_changes_the_map_through_the_menu() {
     let (_server, url) = server(Placing::Spots);
