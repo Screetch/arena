@@ -2,8 +2,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use arena_sim::map::FIRST;
 use arena_sim::moves::{
-  Burst, Chance, Id, Intents, Key, Line, PackKind, Placing, Seeded, Spray, Start, Team, TeamPoints,
-  World,
+  Burst, Chance, Flag, Flagged, Id, Intents, Key, Line, PackKind, Placing, Seeded, Spray, Start,
+  Team, TeamPoints, World,
 };
 
 use super::{
@@ -83,12 +83,26 @@ fn shared(world: &World<Seeded>, starts: &[Vec<Start>]) -> Shared {
   Shared { world: world.state().clone(), starts: starts[last..].to_vec(), names: names() }
 }
 
+/// The starts that a brawl seldom makes: the lines of a kill and of the end of a round, each move
+/// of a flag, and a new round.
+fn seldom() -> Vec<Start> {
+  let lines = [Line::Killed { by: Id(1), of: Id(2) }, Line::TeamWon(Team::Blue), Line::Ended];
+  let flagged = [
+    Flagged::Taken { team: Team::Red, by: Id(3) },
+    Flagged::Returned(Team::Red),
+    Flagged::Captured(Team::Blue),
+  ];
+  let mut starts: Vec<Start> = lines.into_iter().map(Start::Line).collect();
+  starts.extend(flagged.map(Start::Flag));
+  starts.push(Start::Round);
+  starts
+}
+
 /// A message of each kind, and of each answer to a hello.
 fn messages() -> (Vec<Client>, Vec<Server>) {
   let (world, mut starts) = brawl(200);
-  let lines = [Line::Killed { by: Id(1), of: Id(2) }, Line::TeamWon(Team::Blue), Line::Ended];
-  starts[199].extend([Line::TeamWon(Team::Red)].into_iter().chain(lines).map(Start::Line));
-  starts[199].push(Start::Round);
+  starts[199].push(Start::Line(Line::TeamWon(Team::Red)));
+  starts[199].extend(seldom());
   assert!(!world.shots().is_empty() && !world.stuck().is_empty());
   let started = starts.concat();
   assert!(started.iter().any(|start| matches!(start, Start::Effect(_))));
@@ -180,18 +194,22 @@ fn the_seconds_left_of_the_pause_travel_with_the_state_of_a_world() {
   assert_eq!(Server::decode(&message.encode()), Ok(message));
 }
 
-/// The points of the teams travel with the state of a world: the bytes of a state end with the
-/// points of the blue and of the red team, before the pause, which a client decodes as the server
-/// set them.
+/// The flags and the points of the teams travel with the state of a world: the bytes of a state end
+/// with its flags, then the points of the blue and of the red team, before the pause, which a
+/// client decodes as the server set them, a flag on the back of its carrier too.
 #[test]
-fn the_points_of_the_teams_travel_with_the_state_of_a_world() {
+fn the_flags_and_the_points_of_the_teams_travel_with_the_state_of_a_world() {
   let (world, starts) = brawl(60);
   let mut bytes = postcard::to_allocvec(world.state()).expect("a state encodes");
+  let flags = postcard::to_allocvec(world.flags()).expect("the flags encode");
   assert_eq!(world.state().team_points(), TeamPoints::default());
-  assert_eq!(bytes.split_off(bytes.len() - 3), [0, 0, 0]);
+  assert_eq!(bytes.split_off(bytes.len() - flags.len() - 3), [flags, vec![0, 0, 0]].concat());
+  let carried = vec![Flag { carrier: Some(Id(1)), ..world.flags()[0] }, world.flags()[1]];
+  bytes.extend(postcard::to_allocvec(&carried).expect("the flags encode"));
   bytes.extend([30, 2, 0]);
   let state: arena_sim::moves::State<Seeded> = postcard::from_bytes(&bytes).expect("a state");
   assert_eq!(state.team_points(), TeamPoints { blue: 30, red: 2 });
+  assert_eq!(World::from_state(FIRST, state.clone()).flags(), carried);
   let shared = Shared { world: state, starts: starts[50..].to_vec(), names: names() };
   let message = Server::State(Box::new(State { applied: 4, shared }));
   assert_eq!(Server::decode(&message.encode()), Ok(message));

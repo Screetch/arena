@@ -11,8 +11,8 @@ use arena_protocol::{
 use arena_sim::clip::{Clip, Effect};
 use arena_sim::map::FIRST;
 use arena_sim::moves::{
-  Change, Cue, Fighter, Id, Impact, Intents, Key, Line, Pack, PackKind, Placing, SPAWNS, START,
-  Seeded, Shot, Spawn, Start, Take, Taking, World,
+  Change, Cue, Fighter, Flagged, Id, Impact, Intents, Key, Line, Pack, PackKind, Placing, SPAWNS,
+  START, Seeded, Shot, Spawn, Start, Take, Taking, Team, World,
 };
 
 use super::fake::{End, Faults, Net, Script};
@@ -637,6 +637,21 @@ fn a_new_round_ends_each_effect_that_the_client_predicted_before_it() {
   }
 }
 
+/// A take of a flag that the client predicted for its fighter shows once, when the server makes
+/// it at the same step. One that the server did not make ends: the server gives its own take of
+/// the flag to the shown world, by another fighter at that step or by the fighter of the player at
+/// a later step.
+#[test]
+fn a_take_of_a_flag_that_the_client_predicted_shows_once_and_ends_unless_the_server_makes_it() {
+  let taken = |by| Start::Flag(Flagged::Taken { team: Team::Blue, by });
+  let mut forecast = super::forecast::Forecast::new(ME);
+  forecast.step(1, &[taken(ME)], 0);
+  assert_eq!(forecast.decide(1, Some(&[taken(ME)])), Vec::new());
+  forecast.step(2, &[taken(ME)], 1);
+  assert_eq!(forecast.decide(2, Some(&[taken(Id(9))])), [taken(Id(9))]);
+  assert_eq!(forecast.decide(3, Some(&[taken(ME)])), [taken(ME)]);
+}
+
 #[test]
 fn a_session_that_leaves_the_server_takes_its_fighter_out_of_the_world() {
   let net = Net::new(Faults::default());
@@ -1019,13 +1034,13 @@ fn raid(role: u8) -> (Rc<RefCell<Net>>, Vec<Option<Mine>>) {
   (net, shown)
 }
 
-/// Says whether the client predicts `start` of its fighter [`ME`]: each effect but a hit, and each
-/// take.
+/// Says whether the client predicts `start` of its fighter [`ME`]: each effect but a hit, each take
+/// of a pack and each take of a flag.
 fn foreseen(start: &Start) -> bool {
   match start {
     Start::Effect(cue) => cue.by == ME && !cue.hit(),
-    Start::Take(take) => take.by == ME,
-    Start::Burst { .. } | Start::Line(_) | Start::Round => false,
+    Start::Take(Take { by, .. }) | Start::Flag(Flagged::Taken { by, .. }) => *by == ME,
+    Start::Burst { .. } | Start::Line(_) | Start::Flag(_) | Start::Round => false,
   }
 }
 

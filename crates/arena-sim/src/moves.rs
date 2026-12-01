@@ -10,6 +10,7 @@
 
 mod down;
 mod drops;
+mod flags;
 mod log;
 mod modes;
 mod packs;
@@ -28,6 +29,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 
 pub use down::SPAWNS;
 pub use drops::{Burst, Drop, Drops, Spray};
+pub use flags::{Flag, Flagged};
 pub use log::Line;
 pub use modes::{Mode, Team, TeamPoints};
 pub use packs::{Pack, PackKind, Placing, Take, Taking};
@@ -53,6 +55,10 @@ const STUCK: usize = 150;
 
 /// The steps that an impact plays.
 const IMPACT: u32 = 30;
+
+/// The reach of a take of a pack or of a flag from the feet of a fighter: to each side, and up.
+const NEAR_X: f64 = 40.0;
+const NEAR_Y: f64 = 100.0;
 
 /// A source of chance, which the caller gives to a world.
 pub trait Chance {
@@ -366,6 +372,8 @@ pub enum Start {
   /// A line of the log of the fights, which plays nothing in a world but the end of the stuck shots
   /// and of the stains at a change of the map.
   Line(Line),
+  /// A take, a return or a capture of a flag, which plays nothing in a world.
+  Flag(Flagged),
   /// The start of a new round, at the end of the pause of the last round, as
   /// [`World::end_rounds_at`] says: the effects, the drops in flight and the takes of packs end.
   Round,
@@ -373,14 +381,15 @@ pub enum Start {
 
 /// The state that decides the next steps of a world: its fighters, its shots, its stuck shots, the
 /// bursts that its next step throws, its packs, its step, its chance, its limit of kills, its mode,
-/// the points of its teams and the pause at the end of a round. A world on the same map that a
-/// caller makes from a copy gives the same steps, and starts the same, as the world that the copy
-/// came from, when it gets the same intents. The effects, the drops and the takes of packs that
-/// play only show the world, and no step reads them, so they are not part of it: a world starts
-/// them again from what each step started, as [`World::start`] says.
+/// its flags, the points of its teams and the pause at the end of a round. A world on the same map
+/// that a caller makes from a copy gives the same steps, and starts the same, as the world that the
+/// copy came from, when it gets the same intents. The effects, the drops and the takes of packs
+/// that play only show the world, and no step reads them, so they are not part of it: a world
+/// starts them again from what each step started, as [`World::start`] says.
 ///
-/// A state travels with serde, each number bit for bit. A state in which a shot in flight has no
-/// fighter, or in which a fighter holds more life than its most, does not travel.
+/// A state travels with serde, each number bit for bit. A state in which a shot in flight or a
+/// carried flag has no fighter, or in which a fighter holds more life than its most, does not
+/// travel.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct State<C> {
   fighters: BTreeMap<Id, Fighter>,
@@ -394,6 +403,7 @@ pub struct State<C> {
   serial: u64,
   limit: Option<u32>,
   mode: Mode,
+  flags: Vec<Flag>,
   team_points: TeamPoints,
   /// The steps left of the pause at the end of a round, or 0 while a round plays.
   pause: u32,
@@ -551,6 +561,13 @@ impl Fighter {
     self.life = self.life.saturating_sub(damage);
     self.last_hit = Some(by);
     was != 0 && self.life == 0
+  }
+
+  /// Says whether the fighter reaches `(x, y)` to take a pack or a flag there: the point lies
+  /// strictly less than [`NEAR_X`] to each side of its feet, and strictly over its feet by less
+  /// than [`NEAR_Y`].
+  fn reaches(&self, x: f64, y: f64) -> bool {
+    self.x - NEAR_X < x && x < self.x + NEAR_X && self.y - NEAR_Y < y && y < self.y
   }
 
   /// Says whether `(x, y)` lies near enough for a shot to look for the fighter there.
@@ -733,6 +750,7 @@ impl<C: Chance> World<C> {
       serial: 0,
       limit: None,
       mode: Mode::DeathMatch,
+      flags: Vec::new(),
       team_points: TeamPoints::default(),
       pause: 0,
     };
@@ -816,9 +834,11 @@ impl<C: Chance> World<C> {
   }
 
   /// Removes the fighter or the spectator `id`, and the shots in flight of a fighter, which follow
-  /// its hand. Says whether he stood.
+  /// its hand. The flag that the fighter carries goes back to its spot, and the next step lists
+  /// its return first. Says whether he stood.
   pub fn remove(&mut self, id: Id) -> bool {
     self.state.shots.retain(|shot| shot.by != id);
+    flags::back(&mut self.state.flags, id, &mut self.started);
     let spectator = self.state.spectators.remove(&id).is_some();
     self.state.fighters.remove(&id).is_some() || spectator
   }
@@ -857,7 +877,7 @@ impl<C: Chance> World<C> {
       Start::Burst { burst, seed } => self.drops.burst(burst, *seed),
       Start::Take(take) => self.takes.push(take.taking()),
       Start::Line(Line::ChangedMap(_)) => self.unmark(),
-      Start::Line(_) => {}
+      Start::Line(_) | Start::Flag(_) => {}
       Start::Round => self.calm(),
     }
   }
@@ -868,12 +888,13 @@ impl<C: Chance> World<C> {
   /// [`Fighter::down_time`] and [`Mode::stays`] say, then each fourth step a fall of each
   /// protection, and a gain of energy and a shot for each fighter, the drops,
   /// the bursts that a caller or a hit asked, a sync of the packs each fourth step, the takes of
-  /// the packs by each fighter in the order of the ids, and last the kills of the step, which can
+  /// the packs by each fighter in the order of the ids, the flags, as [`Flag`] says, and last the
+  /// kills of the step, which can
   /// end the round, the count of the pause at the end of a round, whose last step starts the next
   /// round, as [`World::end_rounds_at`] says, and last the fighters that become spectators in a
   /// mode with no respawn or by the role 0. Gives what the step started: the
-  /// effects, the bursts of drops, the takes, the lines of the log, each line at the point of
-  /// the step that made it, and the start of a new round.
+  /// effects, the bursts of drops, the takes, the lines of the log and what the step did to the
+  /// flags, each at the point of the step that made it, and the start of a new round.
   #[expect(
     clippy::redundant_closure_for_method_calls,
     reason = "each turn borrows the world for a lifetime of its own, which a path to the method \
@@ -922,6 +943,7 @@ impl<C: Chance> World<C> {
       self.started.push(Start::Burst { burst, seed });
     }
     self.pick(tick);
+    self.carry();
     self.score();
     self.bench();
     std::mem::take(&mut self.started)
@@ -1331,6 +1353,7 @@ struct Held<C> {
   serial: u64,
   limit: Option<u32>,
   mode: Mode,
+  flags: Vec<Flag>,
   team_points: TeamPoints,
   pause: u32,
 }
@@ -1350,11 +1373,17 @@ impl<'de, C: Deserialize<'de>> Deserialize<'de> for State<C> {
         serial,
         limit,
         mode,
+        flags,
         team_points,
         pause,
       } = held;
       if let Some(shot) = shots.iter().find(|shot| !fighters.contains_key(&shot.by)) {
         return Err(de::Error::custom(format!("a shot in flight has no fighter {:?}", shot.by)));
+      }
+      if let Some(id) =
+        flags.iter().filter_map(|flag| flag.carrier).find(|id| !fighters.contains_key(id))
+      {
+        return Err(de::Error::custom(format!("a carried flag has no fighter {id:?}")));
       }
       if let Some((id, _)) = fighters.iter().find(|(_, fighter)| fighter.life > fighter.most()) {
         return Err(de::Error::custom(format!("the fighter {id:?} holds more than its most life")));
@@ -1371,6 +1400,7 @@ impl<'de, C: Deserialize<'de>> Deserialize<'de> for State<C> {
         serial,
         limit,
         mode,
+        flags,
         team_points,
         pause,
       })

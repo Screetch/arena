@@ -11,9 +11,12 @@ use super::{Chance, Fighter, World};
 /// of the pause that a change of the map starts in each mode.
 pub(super) const PAUSE: u32 = 20;
 
-/// The points of each team, which travel with the state of the world. Only a kill in
+/// The points of each team, which travel with the state of the world. A kill in
 /// [`Mode::TeamDeathMatch`] and a round won in [`Mode::TeamDeathMatchNoRespawn`] give points to a
-/// team yet, as [`World::end_rounds_at`] says.
+/// team, as [`World::end_rounds_at`] says, and a capture of a flag in [`Mode::CaptureTheFlag`]
+/// gives 1, as [`Flag`] says.
+///
+/// [`Flag`]: super::Flag
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TeamPoints {
   /// The points of the blue team.
@@ -33,7 +36,10 @@ pub enum Mode {
   /// The blue team plays against the red team, a fighter that dies stays down until the next
   /// round, and the team that keeps the last fighters alive wins the round.
   TeamDeathMatchNoRespawn,
-  /// The blue team plays against the red team, and no round ends.
+  /// The blue team plays against the red team, each capture of the flag of the other team gives 1
+  /// point to the team of its carrier, as [`Flag`] says, and no round ends.
+  ///
+  /// [`Flag`]: super::Flag
   CaptureTheFlag,
   /// Each fighter plays alone, a fighter that dies stays down until the next round, and the last
   /// fighter alive wins the round.
@@ -112,9 +118,12 @@ impl Team {
 impl<C: Chance> World<C> {
   /// Plays the rules of `mode` from now on. In a mode of teams, the fighters split in their order
   /// of entry: the first half, rounded down, is red, and the rest is blue. In another mode, no
-  /// fighter has a team. The points of each team go back to 0. Each fighter stays where it stands,
+  /// fighter has a team. The points of each team go back to 0, and the flags of the mode stand at
+  /// their spots with no carrier, as [`Flag`] says. Each fighter stays where it stands,
   /// and rises at a spawn of its new team at its next rise. A spectator takes no team, and his
   /// fighter joins one when it enters, as a fighter that enters does.
+  ///
+  /// [`Flag`]: super::Flag
   pub fn play(&mut self, mode: Mode) {
     self.state.mode = mode;
     self.state.team_points = TeamPoints::default();
@@ -127,6 +136,7 @@ impl<C: Chance> World<C> {
     for spectator in self.state.spectators.values_mut() {
       spectator.team = None;
     }
+    self.plant();
   }
 
   /// The team of a fighter that enters the world: in a mode of teams, the team with fewer

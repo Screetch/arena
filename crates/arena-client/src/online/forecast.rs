@@ -7,7 +7,7 @@
 
 use arena_sim::clip::{Clip, Effect};
 use arena_sim::map::FIRST;
-use arena_sim::moves::{Id, Seeded, Spawn, Start, Take, Taking, World};
+use arena_sim::moves::{Flagged, Id, Seeded, Spawn, Start, Take, Taking, Team, World};
 
 use crate::hit::Counter;
 
@@ -21,12 +21,14 @@ pub(super) struct Forecast {
 }
 
 /// What a start is, by which the server confirms a start that the client predicted: an effect of a
-/// fighter but the hit of a shot, the hit of a shot of a fighter, or a take of a pack.
+/// fighter but the hit of a shot, the hit of a shot of a fighter, a take of a pack, or a take of
+/// the flag of a team by a fighter.
 #[derive(Clone, Copy, PartialEq)]
 enum Made {
   Effect(Id, Effect),
   Hit(Id),
   Take(Take),
+  Flag(Team, Id),
 }
 
 /// A start that the client predicted, or a hit that the server made and that the client did not
@@ -201,7 +203,8 @@ impl Foreseen {
 impl Made {
   /// The fighter that made it.
   fn by(self) -> Id {
-    let (Self::Effect(by, _) | Self::Hit(by) | Self::Take(Take { by, .. })) = self;
+    let (Self::Effect(by, _) | Self::Hit(by) | Self::Take(Take { by, .. }) | Self::Flag(_, by)) =
+      self;
     by
   }
 }
@@ -212,13 +215,15 @@ fn struck(me: Id, started: &[Start]) -> bool {
 }
 
 /// What `start` is, when the client predicts it of the fighter that made it: each effect, each hit
-/// of a shot and each take of a pack. The server alone decides the drops of a burst, which come
-/// from a hit or from a caller of the server, and each line of the log.
+/// of a shot, each take of a pack and each take of a flag. The server alone decides the drops of a
+/// burst, which come from a hit or from a caller of the server, each line of the log, and each
+/// return and each capture of a flag.
 fn made(start: &Start) -> Option<Made> {
   match start {
     Start::Effect(cue) if cue.hit() => Some(Made::Hit(cue.by)),
     Start::Effect(cue) => Some(Made::Effect(cue.by, cue.effect)),
     Start::Take(take) => Some(Made::Take(*take)),
-    Start::Burst { .. } | Start::Line(_) | Start::Round => None,
+    Start::Flag(Flagged::Taken { team, by }) => Some(Made::Flag(*team, *by)),
+    Start::Burst { .. } | Start::Line(_) | Start::Flag(_) | Start::Round => None,
   }
 }
