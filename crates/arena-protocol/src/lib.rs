@@ -22,13 +22,14 @@
 use std::collections::BTreeMap;
 
 use arena_sim::map::{MAPS, Map};
+pub use arena_sim::moves::Mode;
 use arena_sim::moves::{self, Id, Intents, Seeded, Start};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 /// The version of the protocol. It comes first in a hello and in a welcome, and a side that
 /// decodes one of another version gives [`Error::Version`].
-pub const VERSION: u16 = 15;
+pub const VERSION: u16 = 16;
 
 /// The most characters of a name.
 pub const NAME_MOST: usize = 12;
@@ -256,13 +257,6 @@ pub fn settled(mut settings: Settings) -> Result<Settings, Declined> {
 /// The id of a room, which the server gives to each room that it creates, counting up from 1.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct RoomId(pub u64);
-
-/// The set of rules of the game of a room.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub enum Mode {
-  /// Each fighter fights each other one.
-  DeathMatch,
-}
 
 /// A map of the game, by its index in [`MAPS`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -13,7 +13,7 @@ use arena_protocol::{Member, Settings};
 use arena_sim::clip::FPS;
 use arena_sim::moves::{Fighter, Id};
 
-use crate::creation::{alone, named};
+use crate::creation::alone;
 use crate::font::{Family, Font};
 use crate::hud;
 use crate::picture::{Anchor, Line, Mark, outline};
@@ -166,7 +166,7 @@ impl Board {
       .collect();
     rows.sort_by_key(|row| Reverse(row.kills));
     let map = settings.map.map().map_or("", |(name, _)| name);
-    let heading = format!("{} \u{b7} {map}", named(settings.mode));
+    let heading = format!("{} \u{b7} {map}", settings.mode.name());
     Self { heading, room: settings.name.clone(), step, rows }
   }
 

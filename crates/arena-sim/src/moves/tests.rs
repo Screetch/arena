@@ -17,8 +17,8 @@ use std::collections::BTreeMap;
 
 use super::shot::{Kind, Launch};
 use super::{
-  Burst, Change, Drop, Drops, Fighter, Id, Intents, Key, Line, PackKind, Placing, SPAWNS, START,
-  Seeded, Shot, Spawn, Spray, Start, State, World,
+  Burst, Change, Drop, Drops, Fighter, Id, Intents, Key, Line, Mode, PackKind, Placing, SPAWNS,
+  START, Seeded, Shot, Spawn, Spray, Start, State, World,
 };
 use crate::clip::{Clip, Effect};
 use crate::map::{Block, FIRST, Map};
@@ -734,7 +734,7 @@ fn a_change_of_the_map_or_of_the_mode_starts_a_new_round_at_once() {
   };
   let changes = [
     (Change::Map(FIRST), Line::ChangedMap(ME), "changed the map", false),
-    (Change::Mode, Line::ChangedMode(ME), "changed the mode", true),
+    (Change::Mode(Mode::DeathMatch), Line::ChangedMode(ME), "changed the mode", true),
   ];
   for (change, line, verb, marked) in changes {
     let (mut world, intents, _) = arena(&["3", "820", "1750", "1"]);
@@ -906,7 +906,8 @@ fn two_worlds_that_get_the_same_intents_stay_equal() {
 }
 
 /// Two fighters that add in either order and shoot in the same steps throw their shots in the
-/// order of their ids, and the two worlds stay equal.
+/// order of their ids, and the two worlds stay equal but for the ranks of entry of the fighters,
+/// which only a split of the teams reads.
 #[test]
 fn the_order_of_the_ids_rules_each_step_and_not_the_order_of_adding() {
   let duel = |ids: [Id; 2]| {
@@ -919,9 +920,14 @@ fn the_order_of_the_ids_rules_each_step_and_not_the_order_of_adding() {
     for _ in 0..8 {
       world.frame();
     }
-    world
+    let entries: Vec<u64> = world.state.fighters.values().map(|fighter| fighter.entry).collect();
+    for fighter in world.state.fighters.values_mut() {
+      fighter.entry = 0;
+    }
+    (world, entries)
   };
-  let (first, second) = (duel([Id(1), Id(2)]), duel([Id(2), Id(1)]));
+  let ((first, entries), (second, swapped)) = (duel([Id(1), Id(2)]), duel([Id(2), Id(1)]));
+  assert_eq!((entries, swapped), (vec![0, 1], vec![1, 0]));
   assert_eq!(first.state(), second.state());
   let by: Vec<Id> = first.shots().iter().map(|shot| shot.by).collect();
   assert_eq!(by, [Id(1), Id(2), Id(1), Id(2)]);

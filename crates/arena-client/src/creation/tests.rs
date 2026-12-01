@@ -242,7 +242,7 @@ const GREY_UP: [[u8; 3]; 2] = [[0x9d; 3], [0x6a; 3]];
 /// The parts of the screen with its defaults and the room "Cibles (local)" of the server, which
 /// holds 4 players of 10, as the drawing that the expected values come from draws them.
 fn defaults() -> Vec<Part> {
-  let rule = "DeathMatch: each fighter plays alone, and the first to 20 kills wins the round.";
+  let rule = "DeathMatch: the first fighter to 20 kills wins the round.";
   let summary = "Players 10   ·   Kills 20   ·   Health packs yes   ·   Grey map";
   let mut parts = vec![
     ground(),
@@ -392,7 +392,7 @@ fn the_pointer_and_the_arrows_light_a_value_and_a_click_or_enter_chooses_it() {
   let settings = creation.settings();
   assert_eq!((settings.kills, settings.packs), (80, false));
   let summary = "Players 16   ·   Kills 80   ·   Health packs no   ·   Grey map";
-  let rule = "DeathMatch: each fighter plays alone, and the first to 80 kills wins the round.";
+  let rule = "DeathMatch: the first fighter to 80 kills wins the round.";
   let shown = parts(&creation, &cibles());
   assert_eq!(
     [&shown[3], &shown[14]],

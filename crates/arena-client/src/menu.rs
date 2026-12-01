@@ -12,7 +12,7 @@ use arena_sim::clip::Clip;
 use arena_sim::moves::Id;
 use winit::keyboard::{Key, KeyCode, NamedKey, PhysicalKey};
 
-use crate::creation::{LIST_EDGE, MODES, alone, combo, maps, named, said};
+use crate::creation::{LIST_EDGE, MODES, alone, combo, maps, said};
 use crate::font::{Family, Font};
 use crate::lobby::{Cursor, GREEN, bars, dim, glowing, label, text};
 use crate::login::{GREY, Looks, look};
@@ -478,7 +478,7 @@ impl Menu {
     parts.extend(self.rows(roster, &width));
     parts.push(self.button(Target::Kick, roster));
     let lists =
-      [(MAP, maps()[0].1, Target::ChangeMap), (MODE, named(MODES[0]), Target::ChangeMode)];
+      [(MAP, maps()[0].1, Target::ChangeMap), (MODE, MODES[0].name(), Target::ChangeMode)];
     for (rect, value, change) in lists {
       let list = combo(rect, value, true, (1.0, LIST_EDGE));
       parts.extend(list.map(|part| guest(part, host)));

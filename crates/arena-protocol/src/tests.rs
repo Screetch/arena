@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use arena_sim::map::FIRST;
 use arena_sim::moves::{
-  Burst, Chance, Id, Intents, Key, Line, PackKind, Placing, Seeded, Spray, Start, World,
+  Burst, Chance, Id, Intents, Key, Line, PackKind, Placing, Seeded, Spray, Start, Team, World,
 };
 
 use super::{
@@ -54,15 +54,20 @@ fn play(world: &mut World<Seeded>, step: u32) -> Vec<Start> {
   world.frame()
 }
 
-/// A world of [`FIGHTERS`] fighters after `steps` steps of a brawl, among heals in the air, and
-/// what each step started.
+/// A world of [`FIGHTERS`] fighters in two teams after `steps` steps of a brawl, among heals in the
+/// air, and what each step started.
 fn brawl(steps: u32) -> (World<Seeded>, Vec<Vec<Start>>) {
   let mut world = World::new(FIRST, Seeded::new(11));
+  world.play(Mode::CaptureTheFlag);
   world.place(Placing::Air(PackKind::Heal));
   for id in 1..=FIGHTERS {
     assert!(world.add(Id(id), role(id)));
   }
   let starts = (0..steps).map(|step| play(&mut world, step)).collect();
+  let teams = world.fighters().values().map(|fighter| fighter.team);
+  assert!(
+    teams.clone().any(|team| team == Some(Team::Blue)) && teams.clone().all(|team| team.is_some())
+  );
   (world, starts)
 }
 
@@ -103,6 +108,10 @@ fn messages() -> (Vec<Client>, Vec<Server>) {
     Client::Kick(Id(u32::MAX)),
     Client::Change(Change::Map(MapId(u8::MAX))),
     Client::Change(Change::Mode(Mode::DeathMatch)),
+    Client::Change(Change::Mode(Mode::TeamDeathMatch)),
+    Client::Change(Change::Mode(Mode::TeamDeathMatchNoRespawn)),
+    Client::Change(Change::Mode(Mode::CaptureTheFlag)),
+    Client::Change(Change::Mode(Mode::LastManStanding)),
   ];
   let welcome = |answer| Server::Welcome(Welcome { version: VERSION, answer });
   let room = |id, players| Room {

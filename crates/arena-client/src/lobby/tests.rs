@@ -1,4 +1,4 @@
-use arena_protocol::{Declined, LINE_MOST, Lobby as Listed, Room, RoomId, Said, Settings};
+use arena_protocol::{Declined, LINE_MOST, Lobby as Listed, Mode, Room, RoomId, Said, Settings};
 use winit::keyboard::{Key, NamedKey};
 
 use super::{Asked, CHAT_KEEP, Cursor, Hall, Lobby, Part, wrapped};
@@ -166,7 +166,19 @@ fn the_panel_shows_8_rows_each_with_its_name_clipped_its_mode_count_and_map_and_
   let long = "A very long name of a room that runs past the column of the type of the room";
   let names = ["Room 2", "Room 3", "Room 4", "Room 5", "Room 6", "Room 7", "Room 8", "Room 9"];
   let rooms = [room(1, long)].into_iter().chain((2..).zip(names).map(|(id, name)| room(id, name)));
+  let modes = [
+    Mode::DeathMatch,
+    Mode::TeamDeathMatch,
+    Mode::TeamDeathMatchNoRespawn,
+    Mode::CaptureTheFlag,
+    Mode::LastManStanding,
+  ];
+  let rooms = rooms.zip(modes.into_iter().cycle()).map(|(mut room, mode)| {
+    room.settings.mode = mode;
+    room
+  });
   let hall = hall(rooms.collect(), &["Name"]);
+  let codes = ["DM", "TDM", "TDMNR", "CTF", "LMS"];
   let mut lobby = Lobby::default();
   lobby.point(&hall, [100.0, 140.0]);
   let parts = lobby.parts(&hall, width);
@@ -187,7 +199,7 @@ fn the_panel_shows_8_rows_each_with_its_name_clipped_its_mode_count_and_map_and_
       clipped(406.95, white(name, [32.0, names_at[row]], 12.0)),
       Part {
         rect: [436.95, top, 54.0, 23.0],
-        marks: vec![white("DM", [436.95, texts_at[row]], 12.0)],
+        marks: vec![white(codes[row % 5], [436.95, texts_at[row]], 12.0)],
       },
       Part {
         rect: [490.95, top, 80.000_000_000_000_06, 23.0],

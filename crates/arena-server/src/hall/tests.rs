@@ -270,15 +270,20 @@ fn a_player_who_enters_the_lobby_gets_its_last_20_lines_of_the_chat() {
 fn a_create_says_the_name_and_the_settings_of_the_room() {
   let mut hall = Hall::new(Placing::Spots);
   let id = signed(&mut hall, "One");
-  let settings =
-    Settings { limit: 4, kills: 100, packs: false, ..Settings::new(" Mine ".to_owned()) };
+  let settings = Settings {
+    mode: Mode::TeamDeathMatchNoRespawn,
+    limit: 4,
+    kills: 100,
+    packs: false,
+    ..Settings::new(" Mine ".to_owned())
+  };
   let said: Vec<Do> = hall
     .hear(id, &Client::Create(settings).encode())
     .into_iter()
     .filter(|one| matches!(one, Do::Say(_)))
     .collect();
-  let created = "player 1 One creates the room Mine with the mode DeathMatch, the map Grey map, \
-                 4 players, 100 kills and the packs off";
+  let created = "player 1 One creates the room Mine with the mode Team DeathMatch w/ no respawn, \
+                 the map Grey map, 4 players, 100 kills and the packs off";
   let entered = "player 1 One enters the room Mine";
   assert_eq!(said, [Do::Say(created.to_owned()), Do::Say(entered.to_owned())]);
 }
@@ -322,6 +327,6 @@ fn a_change_says_the_names_of_the_creator_and_of_the_room_and_the_new_setting() 
   };
   let map = "player 1 One changes the room Mine to the map Grey map";
   assert_eq!(said(Change::Map(MapId(0))), [Do::Say(map.to_owned())]);
-  let mode = "player 1 One changes the room Mine to the mode DeathMatch";
-  assert_eq!(said(Change::Mode(Mode::DeathMatch)), [Do::Say(mode.to_owned())]);
+  let mode = "player 1 One changes the room Mine to the mode Capture The Flag";
+  assert_eq!(said(Change::Mode(Mode::CaptureTheFlag)), [Do::Say(mode.to_owned())]);
 }

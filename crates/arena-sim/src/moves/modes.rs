@@ -1,0 +1,87 @@
+//! The modes of a world, the sets of rules of its rounds, and the teams of its fighters. In a mode
+//! of teams, each fighter is blue or red, a shot strikes no fighter of its own team, and a fighter
+//! rises at a spawn of its team. Each mode ends a round as [`World::end_rounds_at`] says.
+
+use serde::{Deserialize, Serialize};
+
+use super::{Chance, Fighter, SPAWNS, World};
+
+/// The set of rules of the rounds of a world.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Mode {
+  /// Each fighter plays alone.
+  DeathMatch,
+  /// The blue team plays against the red team.
+  TeamDeathMatch,
+  /// The blue team plays against the red team.
+  TeamDeathMatchNoRespawn,
+  /// The blue team plays against the red team.
+  CaptureTheFlag,
+  /// Each fighter plays alone.
+  LastManStanding,
+}
+
+/// The team of a fighter in a mode of teams.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Team {
+  /// The blue team, which rises at the left of the map.
+  Blue,
+  /// The red team, which rises at the right of the map.
+  Red,
+}
+
+impl Mode {
+  /// The name of the mode, as a player reads it.
+  pub fn name(self) -> &'static str {
+    match self {
+      Self::DeathMatch => "DeathMatch",
+      Self::TeamDeathMatch => "Team DeathMatch",
+      Self::TeamDeathMatchNoRespawn => "Team DeathMatch w/ no respawn",
+      Self::CaptureTheFlag => "Capture The Flag",
+      Self::LastManStanding => "Last Man Standing",
+    }
+  }
+
+  /// Says whether the fighters of the mode play in two teams.
+  pub fn teams(self) -> bool {
+    matches!(self, Self::TeamDeathMatch | Self::TeamDeathMatchNoRespawn | Self::CaptureTheFlag)
+  }
+}
+
+impl Team {
+  /// The points of the map where a fighter of the team rises, at its feet: the first four of the
+  /// [`SPAWNS`] for the blue team, and the last four for the red team.
+  pub(super) fn spawns(self) -> &'static [[f64; 2]] {
+    match self {
+      Self::Blue => &SPAWNS[..4],
+      Self::Red => &SPAWNS[5..],
+    }
+  }
+}
+
+impl<C: Chance> World<C> {
+  /// Plays the rules of `mode` from now on. In a mode of teams, the fighters split in their order
+  /// of entry: the first half, rounded down, is red, and the rest is blue. In another mode, no
+  /// fighter has a team. Each fighter stays where it stands, and [`World::change`] starts a new
+  /// round in the new mode.
+  pub fn play(&mut self, mode: Mode) {
+    self.state.mode = mode;
+    let mut order: Vec<&mut Fighter> = self.state.fighters.values_mut().collect();
+    order.sort_by_key(|fighter| fighter.entry);
+    let half = order.len() / 2;
+    for (at, fighter) in order.into_iter().enumerate() {
+      fighter.team = mode.teams().then_some(if at < half { Team::Red } else { Team::Blue });
+    }
+  }
+
+  /// The team of a fighter that enters the world: in a mode of teams, the team with fewer
+  /// fighters, and blue on a tie.
+  pub(super) fn joined(&self) -> Option<Team> {
+    let count = |team| self.state.fighters.values().filter(|one| one.team == Some(team)).count();
+    let blue = count(Team::Blue) <= count(Team::Red);
+    self.state.mode.teams().then_some(if blue { Team::Blue } else { Team::Red })
+  }
+}
+
+#[cfg(test)]
+mod tests;

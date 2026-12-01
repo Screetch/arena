@@ -11,6 +11,7 @@
 mod down;
 mod drops;
 mod log;
+mod modes;
 mod packs;
 mod round;
 mod shot;
@@ -27,6 +28,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 pub use down::SPAWNS;
 pub use drops::{Burst, Drop, Drops, Spray};
 pub use log::Line;
+pub use modes::{Mode, Team};
 pub use packs::{Pack, PackKind, Placing, Take, Taking};
 use packs::{Packs, SYNC};
 pub use round::Change;
@@ -227,8 +229,9 @@ pub struct Fighter {
   pub life: u32,
   /// The steps since it went down, from 2 to 100 while it is down, else 0. The first step at 0
   /// life puts its weapon away and puts it down, and the step after its 100th step down makes it
-  /// rise at one of the [`SPAWNS`], which the chance of its world chooses, with its full life, 99
-  /// of energy, the first weapon of its role, no last hitter and a protection of 10.
+  /// rise at a spawn of its team, else at one of the [`SPAWNS`], which the chance of its world
+  /// chooses, with its full life, 99 of energy, the first weapon of its role, no last hitter and a
+  /// protection of 10.
   pub down_time: u32,
   /// Its protection: while it is not 0, no shot touches the fighter. It falls by 1 at each fourth
   /// step.
@@ -244,6 +247,10 @@ pub struct Fighter {
   /// each point of damage of each hit of its shots on another fighter, a parried hit too, and 5
   /// points less for each death. [`Fighter::score`] gives its whole points.
   pub points: i64,
+  /// Its team in a mode of teams, and none in another mode. It keeps its team until the world
+  /// splits its fighters again, as [`World::play`] says. No shot of the fighter strikes a fighter
+  /// of its team.
+  pub team: Option<Team>,
   /// The steps until it can jump in the air again.
   pub air_jump_wait: u32,
   /// Its energy, from 0 to 100.
@@ -289,6 +296,8 @@ pub struct Fighter {
   /// The key of a weapon that it asked while it was down, which it does not take until it asks
   /// another.
   dropped: Option<u8>,
+  /// Its rank of entry in its world: a fighter that enters takes a rank over each that stands.
+  entry: u64,
 }
 
 /// An effect that plays where a fighter started it, until its script removes it.
@@ -348,11 +357,11 @@ pub enum Start {
 }
 
 /// The state that decides the next steps of a world: its fighters, its shots, its stuck shots, the
-/// bursts that its next step throws, its packs, its step, its chance and its limit of kills. A
-/// world on the same map that a caller makes from a copy gives the same steps, and starts the same,
-/// as the world that the copy came from, when it gets the same intents. The effects, the drops and
-/// the takes of packs that play only show the world, and no step reads them, so they are not part
-/// of it: a world starts them again from what each step started, as [`World::start`] says.
+/// bursts that its next step throws, its packs, its step, its chance, its limit of kills and its
+/// mode. A world on the same map that a caller makes from a copy gives the same steps, and starts
+/// the same, as the world that the copy came from, when it gets the same intents. The effects, the
+/// drops and the takes of packs that play only show the world, and no step reads them, so they are
+/// not part of it: a world starts them again from what each step started, as [`World::start`] says.
 ///
 /// A state travels with serde, each number bit for bit. A state in which a shot in flight has no
 /// fighter, or in which a fighter holds more life than its most, does not travel.
@@ -367,6 +376,7 @@ pub struct State<C> {
   tick: u64,
   serial: u64,
   limit: Option<u32>,
+  mode: Mode,
 }
 
 /// The fighters on a map, with their shots, their effects, the drops and the packs, which the
@@ -452,6 +462,7 @@ impl Fighter {
       kills: 0,
       deaths: 0,
       points: 0,
+      team: None,
       air_jump_wait: 0,
       energy: 100.0,
       thrusted: false,
@@ -474,6 +485,7 @@ impl Fighter {
       held: [false; 5],
       thrust: false,
       dropped: None,
+      entry: 0,
     };
     fighter.choose(role);
     fighter
@@ -671,9 +683,9 @@ impl<C> State<C> {
 }
 
 impl<C: Chance> World<C> {
-  /// A world on `map` with no fighter, which places no pack until [`World::place`]. `chance`
-  /// gives the chance of the shots, the seeds of the bursts of drops and the points of the packs in
-  /// the air.
+  /// A world on `map` with no fighter, in the mode [`Mode::DeathMatch`], which places no pack until
+  /// [`World::place`]. `chance` gives the chance of the shots, the seeds of the bursts of drops and
+  /// the points of the packs in the air.
   pub fn new(map: Map, chance: C) -> Self {
     let state = State {
       fighters: BTreeMap::new(),
@@ -685,6 +697,7 @@ impl<C: Chance> World<C> {
       tick: 0,
       serial: 0,
       limit: None,
+      mode: Mode::DeathMatch,
     };
     Self::from_state(map, state)
   }
@@ -744,13 +757,16 @@ impl<C: Chance> World<C> {
     &self.drops
   }
 
-  /// Adds a fighter of `role`, from 1 to 3, with the first weapon of its role, at [`START`]. Says
-  /// whether it came: a role out of 1 to 3, or an id that a fighter holds, adds nothing.
+  /// Adds a fighter of `role`, from 1 to 3, with the first weapon of its role, at [`START`], in the
+  /// team with fewer fighters in a mode of teams, and in the blue team on a tie. Says whether it
+  /// came: a role out of 1 to 3, or an id that a fighter holds, adds nothing.
   pub fn add(&mut self, id: Id, role: u8) -> bool {
     if !ROLES.contains(&role) || self.state.fighters.contains_key(&id) {
       return false;
     }
-    self.state.fighters.insert(id, Fighter::new(role));
+    let entry = self.state.fighters.values().map(|fighter| fighter.entry + 1).max().unwrap_or(0);
+    let fighter = Fighter { team: self.joined(), entry, ..Fighter::new(role) };
+    self.state.fighters.insert(id, fighter);
     true
   }
 
@@ -895,7 +911,8 @@ impl<C: Chance> World<C> {
   }
 
   /// Moves each shot, the newest first, and hurts each fighter but its thrower that it touches, in
-  /// the order of the ids, unless the fighter has no life left or a protection. Each hit gives its
+  /// the order of the ids, unless the fighter has no life left, a protection, or the team of the
+  /// thrower: the shot passes through a fighter of its team as through the air. Each hit gives its
   /// thrower a tenth of a point for each point of its damage, as [`Fighter::points`] says.
   #[expect(clippy::expect_used, reason = "a fighter that leaves takes its shots in flight")]
   fn fly(&mut self) {
@@ -911,7 +928,7 @@ impl<C: Chance> World<C> {
       if !shot.landed {
         let fighter =
           fighters.get(&shot.by).expect("a fighter that leaves takes its shots in flight");
-        let hand = fighter.hand();
+        let (hand, team) = (fighter.hand(), fighter.team);
         shot.update(hand, &self.map);
         if shot.spent {
           continue;
@@ -919,7 +936,8 @@ impl<C: Chance> World<C> {
         let mut gained = 0;
         for (&id, target) in &mut *fighters {
           let (x, y) = (shot.clip.x, shot.clip.y);
-          let shielded = target.life == 0 || target.safe != 0;
+          let mate = team.is_some() && target.team == team;
+          let shielded = target.life == 0 || target.safe != 0 || mate;
           if id == shot.by || shielded || !target.near(x, y) || !shot.hits(id, target, hand) {
             continue;
           }
@@ -1237,19 +1255,20 @@ struct Held<C> {
   tick: u64,
   serial: u64,
   limit: Option<u32>,
+  mode: Mode,
 }
 
 impl<'de, C: Deserialize<'de>> Deserialize<'de> for State<C> {
   fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
     Held::deserialize(deserializer).and_then(|held| {
-      let Held { fighters, chance, shots, stuck, bursts, packs, tick, serial, limit } = held;
+      let Held { fighters, chance, shots, stuck, bursts, packs, tick, serial, limit, mode } = held;
       if let Some(shot) = shots.iter().find(|shot| !fighters.contains_key(&shot.by)) {
         return Err(de::Error::custom(format!("a shot in flight has no fighter {:?}", shot.by)));
       }
       if let Some((id, _)) = fighters.iter().find(|(_, fighter)| fighter.life > fighter.most()) {
         return Err(de::Error::custom(format!("the fighter {id:?} holds more than its most life")));
       }
-      Ok(Self { fighters, chance, shots, stuck, bursts, packs, tick, serial, limit })
+      Ok(Self { fighters, chance, shots, stuck, bursts, packs, tick, serial, limit, mode })
     })
   }
 }

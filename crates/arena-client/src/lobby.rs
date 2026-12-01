@@ -535,6 +535,10 @@ fn wrapped(said: &str, fits: impl Fn(&str) -> bool) -> Vec<String> {
 pub(crate) fn short(mode: Mode) -> &'static str {
   match mode {
     Mode::DeathMatch => "DM",
+    Mode::TeamDeathMatch => "TDM",
+    Mode::TeamDeathMatchNoRespawn => "TDMNR",
+    Mode::CaptureTheFlag => "CTF",
+    Mode::LastManStanding => "LMS",
   }
 }
 
