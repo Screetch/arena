@@ -7,7 +7,8 @@ use serde::{Deserialize, Serialize};
 use super::{Chance, Fighter, SPAWNS, World};
 
 /// The points of each team, which travel with the state of the world. Only a kill in
-/// [`Mode::TeamDeathMatch`] gives points to a team yet, as [`World::end_rounds_at`] says.
+/// [`Mode::TeamDeathMatch`] and a round won in [`Mode::TeamDeathMatchNoRespawn`] give points to a
+/// team yet, as [`World::end_rounds_at`] says.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TeamPoints {
   /// The points of the blue team.
@@ -55,6 +56,12 @@ impl Mode {
   /// Says whether the fighters of the mode play in two teams.
   pub fn teams(self) -> bool {
     matches!(self, Self::TeamDeathMatch | Self::TeamDeathMatchNoRespawn | Self::CaptureTheFlag)
+  }
+
+  /// Says whether a fighter that dies in the mode stays down until the next round, in place of its
+  /// rise after 100 steps.
+  pub fn stays(self) -> bool {
+    matches!(self, Self::TeamDeathMatchNoRespawn | Self::LastManStanding)
   }
 }
 

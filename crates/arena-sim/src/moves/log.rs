@@ -25,9 +25,13 @@ pub enum Line {
   FlewTooNearTheSun(Id),
   /// The fighter took a doom.
   Doomed(Id),
-  /// The kill of the fighter brought it to the limit of kills of its world, and ended the round.
+  /// The fighter won the round, and ended it: its kill brought it to the limit of kills of its
+  /// world, or in [`Mode::LastManStanding`] it stood last, or killed the last one to fall.
+  ///
+  /// [`Mode::LastManStanding`]: super::Mode::LastManStanding
   Won(Id),
-  /// A kill brought the team to the points that win, and ended the round.
+  /// The team won the round, and ended it: a kill brought it to the points that win, or the other
+  /// team has no fighter alive.
   TeamWon(Team),
   /// The round ended with no winner.
   Ended,

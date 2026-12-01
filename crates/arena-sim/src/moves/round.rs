@@ -1,9 +1,10 @@
 //! The rounds of a world: each fighter counts the kills, the deaths and the points that the log of
-//! the fights and the hits of its shots give to him, each team counts its points, and in a world
-//! with a limit of kills, the kill that brings a fighter or a team to the points that win ends the
-//! round, as its mode says. A change of the map or of the mode starts a new round at once.
+//! the fights and the hits of its shots give to him, each team counts its points, and the death
+//! that leaves a team or a fighter last standing, or in a world with a limit of kills the kill that
+//! brings a fighter or a team to the points that win, ends the round, as its mode says. A change
+//! of the map or of the mode starts a new round at once.
 
-use super::{Chance, Fighter, Id, Line, Mode, Start, State, TeamPoints, World};
+use super::{Chance, Fighter, Id, Line, Mode, Start, State, Team, TeamPoints, World};
 use crate::map::Map;
 
 /// The tenths of a point that a fighter loses at each death.
@@ -11,6 +12,10 @@ const DEATH: i64 = 50;
 
 /// The points that a kill in [`Mode::TeamDeathMatch`] gives to the team of its killer.
 const PER_KILL: u32 = 10;
+
+/// The tenths of a point that the killer of the last fighter to fall in
+/// [`Mode::LastManStanding`] gets: 100 points.
+const LAST_KILL: i64 = 1000;
 
 /// What the creator of the room of a world changes, which starts a new round at once.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -29,13 +34,25 @@ impl<C: Chance> World<C> {
   /// [`Line::TeamWon`] last. No other mode ends a round at a kill. Only a kill counts: a flight out
   /// of the top, a fall out of the world and a take of a pack of death count for nobody.
   ///
+  /// In [`Mode::TeamDeathMatchNoRespawn`] and [`Mode::LastManStanding`], whatever the limit, a
+  /// fighter that dies stays down until the next round, as [`Mode::stays`] says, and the step of
+  /// a death after which few enough fighters stand ends the round. In
+  /// [`Mode::TeamDeathMatchNoRespawn`], when the red team has no fighter alive, the blue team wins
+  /// the round and gets 1 point, else when the blue team has none, the red team does, so the blue
+  /// team wins when both fall at once. In [`Mode::LastManStanding`], when at most one fighter
+  /// stands, the killer of the fighter that fell at that step and entered the world first, if a
+  /// shot killed it, gets [`LAST_KILL`] tenths of a point, and the fighter that stands wins the
+  /// round, else that killer, else nobody, with [`Line::Ended`]. The line of the win comes last.
+  /// [`Mode::CaptureTheFlag`] ends no round.
+  ///
   /// Then each fighter rises as after a death, at a spawn of its team, else at one of the
   /// [`SPAWNS`], with its full life, the shots, the effects, the drops in flight and the takes of
   /// packs end, and the packs place again at that step, as the first check of a new world does, so
   /// that the round starts at the next step with its packs, whatever the step of the end is among
   /// the syncs. The new round sets to 0 the kills and the deaths of each fighter in
   /// [`Mode::DeathMatch`] and [`Mode::LastManStanding`], and the points of each team in
-  /// [`Mode::TeamDeathMatch`]. It sets nothing else to 0: the points of each fighter go on in each
+  /// [`Mode::TeamDeathMatch`], and a fighter that stayed down rises then. It sets nothing else
+  /// to 0: the points of each fighter go on in each
   /// mode. The stuck shots and the stains stay: they are marks of the map that no fighter owns, as
   /// a fighter that leaves leaves its stuck shots, so the next round plays on the map as the last
   /// one left it.
@@ -66,18 +83,21 @@ impl<C: Chance> World<C> {
 
   /// Counts each line of the step: a death, and [`DEATH`] tenths of a point less, for the fighter
   /// whose life it put at 0, a kill for its killer, and in [`Mode::TeamDeathMatch`] [`PER_KILL`]
-  /// points for the team of its killer. Ends the round at the first kill that wins it, as
-  /// [`World::end_rounds_at`] says.
+  /// points for the team of its killer. Ends the round at the first kill that wins it, else at the
+  /// death that leaves too few fighters standing, as [`World::end_rounds_at`] says.
   #[expect(clippy::expect_used, reason = "a fighter stands in the world at the step of its lines")]
   pub(super) fn score(&mut self) {
     let State { fighters, limit, mode, team_points, .. } = &mut self.state;
-    let mut won = None;
+    let (mut won, mut first) = (None, None);
     for start in &self.started {
       let Start::Line(line) = start else { continue };
       if let Some(fallen) = line.fallen() {
         let fighter = fighters.get_mut(&fallen).expect("a fighter stands at the step of its death");
         fighter.deaths += 1;
         fighter.points -= DEATH;
+        if first.is_none_or(|(entry, _)| fighter.entry < entry) {
+          first = Some((fighter.entry, *line));
+        }
       }
       let Line::Killed { by, .. } = line else { continue };
       let killer = fighters.get_mut(by).expect("a fighter that leaves takes its shots in flight");
@@ -97,7 +117,7 @@ impl<C: Chance> World<C> {
         break;
       }
     }
-    if let Some(line) = won {
+    if let Some(line) = won.or_else(|| first.and_then(|(_, line)| self.state.standing(line))) {
       self.restart(line);
     }
   }
@@ -129,6 +149,44 @@ impl<C: Chance> World<C> {
     if let Line::ChangedMap(_) = line {
       self.state.stuck.clear();
       self.drops.stamps.clear();
+    }
+  }
+}
+
+impl<C> State<C> {
+  /// The line that ends the round in a mode with no respawn after the deaths of a step, if few
+  /// enough fighters stand, as [`World::end_rounds_at`] says, with `first` the line of the death of
+  /// the fighter that entered the world first among those that fell at that step.
+  #[expect(clippy::expect_used, reason = "a fighter that leaves takes its shots in flight")]
+  fn standing(&mut self, first: Line) -> Option<Line> {
+    let Self { fighters, mode, team_points, .. } = self;
+    let alive = |team| fighters.values().any(|one| one.life != 0 && one.team == Some(team));
+    match mode {
+      Mode::TeamDeathMatchNoRespawn => {
+        let team = if !alive(Team::Red) {
+          Team::Blue
+        } else if !alive(Team::Blue) {
+          Team::Red
+        } else {
+          return None;
+        };
+        *team_points.of(team) += 1;
+        Some(Line::TeamWon(team))
+      }
+      Mode::LastManStanding => {
+        let mut standing = fighters.iter().filter(|(_, one)| one.life != 0).map(|(&id, _)| id);
+        let (last, more) = (standing.next(), standing.next());
+        if more.is_some() {
+          return None;
+        }
+        let killer = if let Line::Killed { by, .. } = first { Some(by) } else { None };
+        if let Some(by) = killer {
+          fighters.get_mut(&by).expect("a fighter that leaves takes its shots in flight").points +=
+            LAST_KILL;
+        }
+        Some(last.or(killer).map_or(Line::Ended, Line::Won))
+      }
+      Mode::DeathMatch | Mode::TeamDeathMatch | Mode::CaptureTheFlag => None,
     }
   }
 }

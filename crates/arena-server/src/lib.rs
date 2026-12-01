@@ -5,10 +5,10 @@
 //! player enters the lobby, which tells him the rooms, the players of the lobby and its chat. From
 //! there he creates a room with its settings, joins one, or quick joins one, and leaves it again
 //! for the lobby. Each room runs one world of the shared simulation on the map of its settings,
-//! which steps at [`FPS`] steps a second, ends a round when a fighter reaches the limit of kills of
-//! its settings and, when its settings ask for packs, places them on the spots of the map or in its
-//! air, with a fighter for each of its players up to its limit, and
-//! ends with its last player. The server applies one step of intents of each player
+//! which steps at [`FPS`] steps a second, ends a round as its mode says, with the limit of kills of
+//! its settings, and, when its settings ask for packs, places them on the spots of the map or in
+//! its air, with a fighter for each of its players up to its limit, and ends with its last
+//! player. The server applies one step of intents of each player
 //! at each step of the world of his room, and sends him the state of that world after each
 //! `STATE_EVERY` steps.
 //!
