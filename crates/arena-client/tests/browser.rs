@@ -2,9 +2,10 @@
 //! that the 2D text of a canvas draws, the drawing of the client, of its lobby, of its screen
 //! that creates a room, of its menu and of the board of its scores on the WebGL2 of the page, with
 //! the texts of the browser on their baselines, Tab on the canvas of its window, which stays in
-//! the page, and the WebSocket of the page, which joins the server of arena that
-//! listens at the port of the protocol on the host of the page, and answers its pings. The other
-//! tests of the client build only for a system, so these stand apart from their modules.
+//! the page, and the WebSocket of the page, which joins the server of arena that listens at the
+//! port of the protocol on the host of the page, answers its pings, and enters a room as a
+//! spectator, whose menu and view the stage of the client shows. The other tests of the client
+//! build only for a system, so these stand apart from their modules.
 #![cfg(target_arch = "wasm32")]
 #![expect(
   clippy::expect_used,
@@ -26,6 +27,7 @@ use arena_client::play::{Play, Shown};
 use arena_client::scores::{Board, Row, Scores};
 use arena_client::screen::Screen;
 use arena_client::sprites::{Frame, figure};
+use arena_client::stage::{Showing, Stage};
 use arena_client::view::View;
 use arena_protocol::{Answer, Client, Hello, Member, Server, VERSION, Welcome};
 use arena_sim::clip::Clip;
@@ -324,6 +326,56 @@ async fn tab_and_c_on_the_canvas_reach_the_client_and_tab_keeps_the_focus_in_the
   assert!(!play.key(*place, c, true) && !play.key(*place, c, false));
 }
 
+/// A player signs in on the server of the page, and enters a room as a spectator: the menu opens
+/// at once on the cards of the classes, with the card of the spectator chosen, hides the scores and
+/// takes each key, so a key of a move moves nothing. Escape closes it, and he stays a spectator,
+/// whose view starts at the top left corner of the world. The keys of a move, by their place,
+/// whatever character the layout gives them, then move the view by 20 units at each step, at most
+/// 150 units over the top of the world, and so do the arrows.
+#[wasm_bindgen_test]
+async fn a_player_of_the_page_enters_as_a_spectator_on_the_menu_and_moves_his_view_by_place() {
+  let mut stage = Stage::new([1600, 1000], Socket::page(), Some("Watcher"));
+  framed(&mut stage, |stage| matches!(stage.showing(), Showing::Menu(..))).await;
+  let Showing::Menu(_, roster, _) = stage.showing() else { panic!("the menu shows") };
+  assert_eq!(roster.role, 0);
+  assert!(roster.players.iter().any(|member| member.id == roster.me));
+  assert!(stage.play().playing() && stage.play().watching());
+  assert!(stage.frame(seconds()).scores.is_none());
+  let [width, height] = stage.play().view().shown();
+  let (right, bottom) = (f64::from(FIRST.width) - width, f64::from(FIRST.height) - height);
+  assert!(right > 0.0 && bottom > 0.0, "the map is larger than the view");
+  let d = Key::Character("d".into());
+  pressed(&mut stage, KeyCode::KeyD, &d, true);
+  played(&mut stage, 5).await;
+  pressed(&mut stage, KeyCode::KeyD, &d, false);
+  assert!(near(corner(&stage), [0.0, 0.0]), "{:?}", corner(&stage));
+  assert!(matches!(stage.showing(), Showing::Menu(..)));
+  let escape = Key::Named(NamedKey::Escape);
+  pressed(&mut stage, KeyCode::Escape, &escape, true);
+  pressed(&mut stage, KeyCode::Escape, &escape, false);
+  stage.frame(seconds());
+  assert!(matches!(stage.showing(), Showing::Play) && stage.play().watching());
+  assert_eq!(stage.play().roster().map(|roster| roster.role), Some(0));
+  pressed(&mut stage, KeyCode::KeyD, &d, true);
+  let steps = played(&mut stage, 10).await;
+  pressed(&mut stage, KeyCode::KeyD, &d, false);
+  let left = (20.0 * f64::from(steps)).min(right);
+  assert!(near(corner(&stage), [left, 0.0]), "{:?} {left}", corner(&stage));
+  let z = Key::Character("z".into());
+  pressed(&mut stage, KeyCode::KeyW, &z, true);
+  let steps = played(&mut stage, 10).await;
+  pressed(&mut stage, KeyCode::KeyW, &z, false);
+  let top = -(20.0 * f64::from(steps)).min(150.0);
+  assert!(near(corner(&stage), [left, top]), "{:?} {top}", corner(&stage));
+  let down = Key::Named(NamedKey::ArrowDown);
+  pressed(&mut stage, KeyCode::ArrowDown, &down, true);
+  let steps = played(&mut stage, 10).await;
+  pressed(&mut stage, KeyCode::ArrowDown, &down, false);
+  let top = (top + 20.0 * f64::from(steps)).min(bottom);
+  assert!(near(corner(&stage), [left, top]), "{:?} {top}", corner(&stage));
+  assert!(stage.play().watching());
+}
+
 #[wasm_bindgen_test]
 async fn the_webgl2_of_the_page_blurs_the_glow_of_a_patch_about_its_cells() {
   let (device, queue) = webgl().await;
@@ -454,8 +506,8 @@ async fn until(socket: &mut Socket, done: impl Fn(&[Heard]) -> bool) -> Vec<Hear
 }
 
 /// Says whether a state after the welcome holds the player that the welcome gives, who enters
-/// as a spectator. It fails at
-/// once when the server does not let the player join, or ends the connection.
+/// as a spectator and has no fighter. It fails at once when the server does not let the player
+/// join, or ends the connection.
 fn joined(heard: &[Heard]) -> bool {
   let mut messages = heard.iter().filter_map(|heard| match heard {
     Heard::Message(bytes) => Some(Server::decode(bytes).expect("a message of the server")),
@@ -471,10 +523,55 @@ fn joined(heard: &[Heard]) -> bool {
   messages.any(|message| match message {
     Server::State(state) => {
       let world = World::from_state(FIRST, state.shared.world);
-      world.spectators().contains_key(&player) || world.fighters().contains_key(&player)
+      world.spectators().contains_key(&player) && !world.fighters().contains_key(&player)
     }
     _ => false,
   })
+}
+
+/// The time of the page, in seconds.
+fn seconds() -> f64 {
+  web_sys::window().and_then(|window| window.performance()).expect("a clock").now() / 1000.0
+}
+
+/// Plays frames of `stage` on the clock of the page until `done` holds of it. It fails when `done`
+/// does not hold in time, since the server did not answer.
+async fn framed(stage: &mut Stage<Socket>, done: impl Fn(&Stage<Socket>) -> bool) {
+  let end = seconds() + LIMIT / 1000.0;
+  while !done(stage) {
+    assert!(seconds() < end, "the stage shows no more in time");
+    stage.frame(seconds());
+    later().await;
+  }
+}
+
+/// Plays frames of `stage` on the clock of the page until they played at least `steps` steps of
+/// its world, and gives the steps that they played.
+async fn played(stage: &mut Stage<Socket>, steps: u32) -> u32 {
+  let (end, mut played) = (seconds() + LIMIT / 1000.0, 0);
+  while played < steps {
+    assert!(seconds() < end, "the stage plays no more steps in time");
+    stage.frame(seconds());
+    played += stage.play().stepped();
+    later().await;
+  }
+  played
+}
+
+/// Holds or lets go the key at the place `place` of the keyboard, which the layout gives as `key`.
+fn pressed(stage: &mut Stage<Socket>, place: KeyCode, key: &Key, down: bool) {
+  stage.key(PhysicalKey::Code(place), key, down, true);
+}
+
+/// The top left corner of the world that the view of the stage shows, in units.
+fn corner(stage: &Stage<Socket>) -> [f64; 2] {
+  let [scale, _, _, _, x, y] = stage.play().view().matrix();
+  [-x / scale, -y / scale]
+}
+
+/// Says whether two corners are the same, but for the error of a float.
+fn near(got: [f64; 2], want: [f64; 2]) -> bool {
+  got.iter().zip(want).all(|(got, want)| (got - want).abs() < 1e-6)
 }
 
 /// Waits for the next task of the page. WebGL2 tells that the GPU ended a copy only between two
