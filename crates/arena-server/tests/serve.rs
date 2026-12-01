@@ -23,8 +23,8 @@ use arena_protocol::{
 use arena_server::{Error, run, serve};
 use arena_sim::map::FIRST;
 use arena_sim::moves::{
-  Fighter, Id, Impact, Intents, Key, Line, Pack, PackKind, Placing, SPAWNS, START, Spray, Start,
-  Take, Team, World,
+  Fighter, Id, Impact, Intents, Key, Line, Pack, PackKind, Placing, SPAWNS, Spray, Start, Take,
+  Team, World,
 };
 use futures_util::{SinkExt, StreamExt};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -233,7 +233,7 @@ fn spectators(state: &State) -> BTreeSet<Id> {
 fn still(role: u8) -> Intents {
   Intents {
     keys: [false; 5],
-    aim: [START[0] + 100.0, START[1] - 60.0],
+    aim: [SPAWNS[0][0] + 100.0, SPAWNS[0][1] - 109.0],
     button: false,
     slot: 1,
     role,
@@ -284,7 +284,13 @@ async fn paired(
 fn running() -> Intents {
   let mut keys = [false; 5];
   keys[Key::Right as usize] = true;
-  Intents { keys, aim: [START[0] + 100.0, START[1] - 60.0], button: false, slot: 1, role: 1 }
+  Intents {
+    keys,
+    aim: [SPAWNS[0][0] + 100.0, SPAWNS[0][1] - 109.0],
+    button: false,
+    slot: 1,
+    role: 1,
+  }
 }
 
 fn steps(sequence: u32) -> Client {
@@ -786,7 +792,13 @@ fn walking(sequence: u32) -> Intents {
   let mut keys = [false; 5];
   keys[Key::Right as usize] = (2..=48).contains(&sequence);
   keys[Key::Up as usize] = (29..=38).contains(&sequence);
-  Intents { keys, aim: [START[0] + 100.0, START[1] - 60.0], button: false, slot: 1, role: 1 }
+  Intents {
+    keys,
+    aim: [SPAWNS[0][0] + 100.0, SPAWNS[0][1] - 109.0],
+    button: false,
+    slot: 1,
+    role: 1,
+  }
 }
 
 /// One walks onto the heal of the spot at x 700, which it takes: both see the same take, and the

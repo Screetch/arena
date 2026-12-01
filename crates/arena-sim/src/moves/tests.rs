@@ -66,6 +66,16 @@ fn me(world: &World<Seeded>) -> &Fighter {
   &world.fighters()[&ME]
 }
 
+/// Adds the player `id` as a spectator who asks `role`, and puts his fighter in the world at once,
+/// at [`START`] and with no rise, so that a test places it where it wants.
+pub(super) fn fighting(world: &mut World<Seeded>, id: Id, role: u8) {
+  let aim = [START[0] + 100.0, START[1] - 60.0];
+  let asking = Intents { keys: [false; 5], aim, button: false, slot: 1, role };
+  assert!(world.add(id) && world.intend(id, asking), "the player {id:?} enters once");
+  let fighter = world.entering(id);
+  world.state.fighters.insert(id, fighter);
+}
+
 /// The state of the world as the files give it, part by part.
 fn state(world: &World<Seeded>) -> Vec<Vec<Value>> {
   let fighter = me(world);
@@ -184,7 +194,7 @@ struct Records {
 fn scene(head: &[&str]) -> (World<Seeded>, Intents, usize) {
   let [role, x, y, seed] = numbers::<4>(&head[..4].join(","));
   let mut world = World::new(FIRST, Seeded::new(whole(seed)));
-  assert!(world.add(ME, u8::try_from(whole(role)).expect("a role is 1, 2 or 3")));
+  fighting(&mut world, ME, u8::try_from(whole(role)).expect("a role is 1, 2 or 3"));
   let fighter = world.state.fighters.get_mut(&ME).expect("the fighter of the scene came");
   (fighter.x, fighter.y) = (x, y);
   let intents = fighter.intents;
@@ -361,7 +371,7 @@ fn target(world: &mut World<Seeded>, id: Id) -> &mut Fighter {
 fn arena(head: &[&str]) -> (World<Seeded>, Intents, usize) {
   let (mut world, intents, start) = scene(head);
   for (id, (role, [x, y])) in (2..).map(Id).zip(TARGETS) {
-    assert!(world.add(id, role));
+    fighting(&mut world, id, role);
     let target = target(&mut world, id);
     (target.x, target.y) = (x, y);
     target.intents.aim = [x + 100.0, y - 60.0];
@@ -526,7 +536,7 @@ fn each_death_plays_to_the_state_that_it_records_at_each_step() {
 #[test]
 fn a_fighter_that_leaves_the_world_through_its_top_flew_too_near_the_sun() {
   let mut world = World::new(FIRST, Seeded::new(1));
-  assert!(world.add(ME, 3));
+  fighting(&mut world, ME, 3);
   let mut keys = [false; 5];
   keys[Key::Special as usize] = true;
   let intents = Intents { keys, aim: [START[0], -2000.0], ..me(&world).intents };
@@ -605,7 +615,7 @@ fn the_hits_of_a_shot_give_a_tenth_of_their_damage_and_a_death_takes_5_points() 
 #[test]
 fn the_score_truncates_the_points_toward_0() {
   let mut world = World::new(FIRST, Seeded::new(1));
-  assert!(world.add(ME, 1));
+  fighting(&mut world, ME, 1);
   let fighter = target(&mut world, ME);
   let scores = [-50, -45, -9, 0, 9, 45, 50].map(|points| {
     fighter.points = points;
@@ -781,7 +791,8 @@ fn a_change_of_the_map_ends_the_marks_of_the_old_map_and_moves_no_fighter() {
 fn a_flight_out_of_the_top_and_a_take_of_a_pack_of_death_count_for_nobody() {
   let mut world = World::new(FIRST, Seeded::new(1));
   world.end_rounds_at(1);
-  assert!(world.add(ME, 3) && world.add(Id(2), 1));
+  fighting(&mut world, ME, 3);
+  fighting(&mut world, Id(2), 1);
   let mut lines = Vec::new();
   let mut play = |world: &mut World<Seeded>| {
     for start in world.frame() {
@@ -820,7 +831,7 @@ fn a_flight_out_of_the_top_and_a_take_of_a_pack_of_death_count_for_nobody() {
 #[test]
 fn a_fighter_keeps_its_role_until_it_rises_in_the_role_that_it_asked_last() {
   let mut world = World::new(FIRST, Seeded::new(1));
-  assert!(world.add(ME, 3));
+  fighting(&mut world, ME, 3);
   let intents = Intents { button: true, slot: 2, ..me(&world).intents };
   assert!(world.intend(ME, intents));
   for _ in 0..8 {
@@ -856,6 +867,26 @@ fn a_fighter_keeps_its_role_until_it_rises_in_the_role_that_it_asked_last() {
   assert_eq!((fighter.role, fighter.life, fighter.down_time), (2, 150, 0));
 }
 
+/// A shockwave rings 100 units about the hand of its fighter: it wounds the fighter whose feet
+/// stand within that ring, and spares a fighter that stands near the shot but out of the ring.
+#[test]
+fn a_shockwave_wounds_a_fighter_in_its_ring_and_spares_one_beyond_it() {
+  let mut world = World::new(FIRST, Seeded::new(1));
+  let (inside, beyond) = (Id(2), Id(3));
+  for (id, role, x) in [(ME, 3, 200.0), (inside, 1, 260.0), (beyond, 1, 330.0)] {
+    fighting(&mut world, id, role);
+    let one = target(&mut world, id);
+    (one.x, one.y) = (x, 1800.0);
+  }
+  let firing = Intents { button: true, slot: 3, ..me(&world).intents };
+  assert!(world.intend(ME, firing));
+  for _ in 0..20 {
+    world.frame();
+  }
+  let lives = [inside, beyond].map(|id| world.fighters()[&id].life);
+  assert_eq!((me(&world).weapon, lives), (9, [94, 100]));
+}
+
 /// The intents of the fighter `id` at `step` of a brawl: it runs, jumps, plays its special,
 /// shoots, takes each weapon, asks from the step 160 the next role, which it takes at its next
 /// rise, and asks a weapon and a role out of their range on the way.
@@ -887,11 +918,11 @@ fn brawl_step(world: &mut World<Seeded>, step: u32) -> Vec<Start> {
   match step {
     0 => {
       for (id, role) in [(3, 1), (1, 2), (2, 3)] {
-        assert!(world.add(Id(id), role));
+        fighting(world, Id(id), role);
       }
     }
     100 => assert!(world.remove(Id(3))),
-    110 => assert!(world.add(Id(4), 2)),
+    110 => fighting(world, Id(4), 2),
     _ => {}
   }
   if step % 45 == 30 {
@@ -933,7 +964,8 @@ fn the_order_of_the_ids_rules_each_step_and_not_the_order_of_adding() {
     let intents =
       Intents { keys: [false; 5], aim: [900.0, 1700.0], button: true, slot: 2, role: 3 };
     for id in ids {
-      assert!(world.add(id, 3) && world.intend(id, intents));
+      fighting(&mut world, id, 3);
+      assert!(world.intend(id, intents));
     }
     for _ in 0..8 {
       world.frame();
@@ -1030,16 +1062,13 @@ fn a_state_travels_whole_and_not_with_a_fighter_a_shot_or_a_flag_out_of_its_rang
   }
 }
 
+/// A player enters once, and a removal ends his fighter and its shots in flight.
 #[test]
-fn a_world_adds_a_fighter_once_in_a_role_and_removes_it_with_its_shots_in_flight() {
+fn a_world_adds_a_player_once_and_removes_his_fighter_with_its_shots_in_flight() {
   let mut world = World::new(FIRST, Seeded::new(1));
-  assert!(!world.add(ME, 4));
-  assert!(world.add(ME, 2) && !world.add(ME, 1) && !world.add(ME, 0));
-  let fighter = me(&world);
-  let ([x, y], role, weapon, slot) =
-    ([fighter.x, fighter.y], fighter.role, fighter.weapon, fighter.slot);
-  assert_eq!(([x, y], role, weapon, slot), (START, 2, 4, 1));
-  let intents = Intents { button: true, ..fighter.intents };
+  fighting(&mut world, ME, 2);
+  assert!(!world.add(ME));
+  let intents = Intents { button: true, ..me(&world).intents };
   assert!(world.intend(ME, intents));
   for _ in 0..8 {
     world.frame();
@@ -1054,7 +1083,7 @@ fn a_world_adds_a_fighter_once_in_a_role_and_removes_it_with_its_shots_in_flight
 #[test]
 fn a_stunned_fighter_takes_the_weapon_that_it_asks_once_its_stun_ends() {
   let mut world = World::new(FIRST, Seeded::new(1));
-  assert!(world.add(ME, 2));
+  fighting(&mut world, ME, 2);
   world.state.fighters.get_mut(&ME).expect("the fighter came").stunned = 3;
   let intents = Intents { slot: 2, ..me(&world).intents };
   assert!(world.intend(ME, intents));
@@ -1070,7 +1099,7 @@ fn a_stunned_fighter_takes_the_weapon_that_it_asks_once_its_stun_ends() {
 #[test]
 fn the_stuck_shots_keep_the_last_150() {
   let mut world = World::new(FIRST, Seeded::new(1));
-  assert!(world.add(ME, 1));
+  fighting(&mut world, ME, 1);
   let launch = |serial| Launch {
     x: 400.0,
     y: 1700.0,
@@ -1135,7 +1164,7 @@ fn a_ceiling_pushes_the_fighter_down_and_to_neither_side() {
     ramps: &[],
   };
   let mut world = World::new(SQUEEZE, Seeded::new(1));
-  assert!(world.add(ME, 1));
+  fighting(&mut world, ME, 1);
   let fighter = world.state.fighters.get_mut(&ME).expect("the fighter came");
   (fighter.x, fighter.y) = (200.0, 290.0);
   world.frame();

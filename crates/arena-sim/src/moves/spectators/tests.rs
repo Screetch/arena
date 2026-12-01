@@ -1,5 +1,6 @@
 //! The spectators of a world: their entry, their first role, and what they change in a round.
 
+use super::super::tests::fighting;
 use super::super::{Change, Id, Intents, Line, Mode, Placing, SPAWNS, Seeded, Start, Team, World};
 use crate::clip::FPS;
 use crate::map::FIRST;
@@ -16,9 +17,9 @@ fn world(mode: Mode, fighters: u32) -> World<Seeded> {
   let mut world = World::new(FIRST, Seeded::new(1));
   world.play(mode);
   for id in 1..=fighters {
-    assert!(world.add(Id(id), 1));
+    fighting(&mut world, Id(id), 1);
   }
-  assert!(world.add(WATCHER, 0));
+  assert!(world.add(WATCHER));
   world
 }
 
@@ -42,9 +43,9 @@ fn to_the_next_round(world: &mut World<Seeded>) -> (u32, bool) {
   }
 }
 
-/// A player that enters with the role 0 is a spectator, with no fighter, no team and nothing
-/// counted, and a role out of 0 to 3 or an id that a player holds adds nothing. While he asks no
-/// role, the steps leave him a spectator. At the step after he asks the role 2, his fighter
+/// A player that enters is a spectator, with no fighter, no team and nothing counted, and an id
+/// that a player holds adds nothing. While he asks no role, or a role over 3, the steps leave him
+/// a spectator. At the step after he asks the role 2, his fighter
 /// enters in that role with its first weapon, its full life, the protection and the energy of a
 /// rise and no death counted, at a spawn of the team with fewer fighters, from which it falls in
 /// that step, and the spectator ends.
@@ -52,7 +53,7 @@ fn to_the_next_round(world: &mut World<Seeded>) -> (u32, bool) {
 #[expect(clippy::float_cmp, reason = "a fighter that rises stands at the x of its spawn exactly")]
 fn a_player_enters_as_a_spectator_and_his_first_role_enters_at_once() {
   let mut world = world(Mode::TeamDeathMatch, 3);
-  assert!(!world.add(WATCHER, 0) && !world.add(WATCHER, 1) && !world.add(Id(10), 4));
+  assert!(!world.add(WATCHER));
   let watcher = &world.spectators()[&WATCHER];
   assert_eq!((watcher.role(), watcher.kills, watcher.deaths, watcher.score()), (0, 0, 0, 0));
   assert!(!world.fighters().contains_key(&WATCHER));
@@ -140,9 +141,9 @@ fn a_spectator_takes_no_hit_and_no_pack_and_counts_in_no_end_of_a_round() {
       world.place(Placing::Spots);
       world.end_rounds_at(1);
       for id in 1..=3 {
-        assert!(world.add(Id(id), id.try_into().expect("a role")));
+        fighting(&mut world, Id(id), id.try_into().expect("a role"));
       }
-      assert!(!watched || world.add(WATCHER, 0));
+      assert!(!watched || world.add(WATCHER));
       let fighter = world.state.fighters.get_mut(&Id(3)).expect("the fighter stands");
       (fighter.x, fighter.y) = (900.0, 1749.0);
       fighter.intents = Intents { slot: 2, button: true, aim: [200.0, 1700.0], ..fighter.intents };

@@ -1,6 +1,6 @@
 //! The packs that a world places, and their takes, with the values of the rules as plain numbers.
 
-use super::super::tests::fighter;
+use super::super::tests::{fighter, fighting};
 use super::{Pack, PackKind, Placing, Take};
 use crate::map::{Block, FIRST, Map};
 use crate::moves::{Id, Line, Seeded, Start, World};
@@ -18,7 +18,7 @@ fn world(
   let mut world = World::new(map, Seeded::new(seed));
   world.place(placing);
   if let Some(([x, y], life)) = fighter_at {
-    assert!(world.add(ME, 1));
+    fighting(&mut world, ME, 1);
     let me = fighter(&mut world.state);
     (me.x, me.y, me.life) = (x, y, life);
   }

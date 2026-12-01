@@ -6,7 +6,7 @@ use arena_protocol::{Answer, Client, Member, Room, RoomId, Server, Settings, VER
 use arena_sim::clip::Clip;
 use arena_sim::map::FIRST;
 use arena_sim::moves::{
-  Burst, Fighter, Id, Intents, Key as Move, PackKind, Placing, START, Spray, World,
+  Burst, Fighter, Id, Intents, Key as Move, PackKind, Placing, SPAWNS, Spray, World,
 };
 use winit::keyboard::{Key, KeyCode, NamedKey, PhysicalKey};
 
@@ -52,9 +52,11 @@ fn online(size: [u32; 2]) -> (Play<End>, Shared<Net>) {
   (play, net)
 }
 
-/// A play that got its first state.
+/// A play that got its first state, whose fighter rose at the first of the [`SPAWNS`].
 fn joined(size: [u32; 2]) -> (Play<End>, Shared<Net>) {
   let (mut play, net) = online(size);
+  play_steps(&mut play, &net, 3);
+  net.borrow_mut().rise_at(Id(1), 1, SPAWNS[0]);
   play_steps(&mut play, &net, 3);
   (play, net)
 }
@@ -114,7 +116,7 @@ fn a_play_shows_the_map_alone_until_the_server_gives_its_fighter() {
   play_steps(&mut play, &net, 1);
   let (mine, theirs) = (fighter(&play), net.borrow_mut().world().fighters()[&Id(1)].clone());
   assert_eq!(mine, &theirs);
-  assert_eq!((mine.x, mine.role, mine.weapon), (START[0], 1, 1));
+  assert_eq!((mine.x, mine.role, mine.weapon), (SPAWNS[5][0], 1, 1));
   assert_eq!(play.view().size(), [1600, 1000]);
 }
 
@@ -310,16 +312,16 @@ fn a_frame_measures_the_stuck_shots_the_stains_the_figure_the_shots_the_effects_
   ] {
     net.borrow_mut().world().burst(burst(spray, count, at));
   }
-  play_steps(&mut play, &net, 40);
+  play_steps(&mut play, &net, 46);
   give(&mut play, &named(KeyCode::Space, NamedKey::Space), true);
   play_steps(&mut play, &net, 6);
   let drawn = play.frame(play.last.unwrap_or(0.0) + 0.025, Quality::High).sprites;
   let figure = drawn.iter().position(|drawn| drawn.look == FIGURE).expect("the figure shows");
   let scene = play.session.scene().expect("the scene");
   let counts = [scene.stuck.len(), scene.drops.stamps().len(), scene.effects.len()];
-  assert_eq!((counts, scene.drops.live().len()), ([1, 1, 3], 6));
-  assert_eq!(figure, 2, "the stuck arrow and the stain lie under the figure");
-  assert_eq!(drawn.len(), figure + 2 + 3 + 2, "4 drops lie out of the view and show nothing");
+  assert_eq!((counts, scene.drops.live().len()), ([1, 3, 3], 4));
+  assert_eq!(figure, 4, "the stuck arrow and the stains lie under the figure");
+  assert_eq!(drawn.len(), figure + 2 + 3 + 2, "2 drops lie out of the view and show nothing");
 }
 
 /// The player walks onto the heal of the spot at x 700 of the server: the frame shows the packs of
@@ -329,6 +331,8 @@ fn a_frame_measures_the_stuck_shots_the_stains_the_figure_the_shots_the_effects_
 fn a_frame_shows_the_packs_near_the_camera_and_the_take_of_a_heal() {
   let (mut play, net) = online([1600, 1000]);
   net.borrow_mut().world().place(Placing::Spots);
+  play_steps(&mut play, &net, 3);
+  net.borrow_mut().rise_at(Id(1), 1, SPAWNS[0]);
   play_steps(&mut play, &net, 3);
   let shown = |play: &mut Play<End>| {
     let drawn = play.frame(play.last.unwrap_or(0.0) + 0.025, Quality::High).sprites;
@@ -354,8 +358,8 @@ fn a_frame_shows_the_packs_near_the_camera_and_the_take_of_a_heal() {
 fn each_fighter_shows_the_life_that_the_server_gives_it_and_the_player_his_own_bar() {
   const OTHER: Id = Id(9);
   let (mut play, net) = joined([1600, 1000]);
-  assert!(net.borrow_mut().world().add(OTHER, 3));
-  let aim = [START[0] + 100.0, START[1] - 60.0];
+  net.borrow_mut().rise_at(OTHER, 3, SPAWNS[0]);
+  let aim = [SPAWNS[0][0] + 100.0, SPAWNS[0][1] - 109.0];
   let firing = Intents { keys: [false; 5], aim, button: true, slot: 2, role: 3 };
   assert!(net.borrow_mut().world().intend(OTHER, firing));
   play_steps(&mut play, &net, 40);
@@ -364,8 +368,8 @@ fn each_fighter_shows_the_life_that_the_server_gives_it_and_the_player_his_own_b
   let lives = |fighters: &BTreeMap<Id, Fighter>| {
     fighters.iter().map(|(&id, fighter)| (id, fighter.life)).collect::<Vec<_>>()
   };
-  assert_eq!(lives(&scene.fighters), [(Id(1), 20), (OTHER, 100)]);
-  assert_eq!(fighter(&play).life, 10, "the prediction runs ahead of the shown step");
+  assert_eq!(lives(&scene.fighters), [(Id(1), 40), (OTHER, 100)]);
+  assert_eq!(fighter(&play).life, 30, "the prediction runs ahead of the shown step");
   let mine = &scene.fighters[&Id(1)];
   let bar = health(mine.life, mine.most(), [mine.x, mine.y], play.view().matrix(), HIGH);
   let bars: Vec<_> = shown.sprites.iter().filter(|drawn| drawn.look == HEALTH_LOOK).collect();
@@ -422,13 +426,16 @@ fn the_pointer_of_the_game_follows_the_window_with_its_charge_and_its_wheel() {
 fn two_clients_that_get_the_same_messages_show_the_same_cells() {
   const OTHER: Id = Id(9);
   let net = Net::new(Faults { delay: 3, spread: 2, loss: 0.1 });
-  assert!(net.borrow_mut().world().add(OTHER, 1));
+  net.borrow_mut().rise_at(Id(1), 1, SPAWNS[0]);
+  net.borrow_mut().rise_at(OTHER, 1, SPAWNS[0]);
   let heard = Rc::new(RefCell::new(Vec::new()));
   let mut one = Play::new([1600, 1000], Tape { end: Net::end(&net), heard: Rc::clone(&heard) });
   let script = Script::new();
   let mut two = Play::new([1600, 1000], Rc::clone(&script));
   one.join("One", true);
   two.join("Two", true);
+  one.choose(1);
+  two.choose(1);
   let (mut figures, mut effects) = (0, 0);
   for step in 0..300 {
     let mut keys = [false; 5];
@@ -456,11 +463,11 @@ const OTHER: Id = Id(9);
 /// lightnings at the last frame, and the intents of the killer.
 fn killed(name: Option<&str>) -> (Play<End>, Shared<Net>, Intents) {
   let (mut play, net) = joined([1600, 1000]);
-  assert!(net.borrow_mut().world().add(OTHER, 3));
+  net.borrow_mut().rise_at(OTHER, 3, SPAWNS[0]);
   if let Some(name) = name {
     net.borrow_mut().name(OTHER, name);
   }
-  let aim = [START[0] + 100.0, START[1] - 60.0];
+  let aim = [SPAWNS[0][0] + 100.0, SPAWNS[0][1] - 109.0];
   let firing = Intents { keys: [false; 5], aim, button: true, slot: 2, role: 3 };
   assert!(net.borrow_mut().world().intend(OTHER, firing));
   let mut steps = 0;
@@ -571,7 +578,7 @@ fn the_player_whose_fighter_is_killed_sees_his_killer_until_his_fighter_rises() 
 #[expect(clippy::float_cmp, reason = "the matrix is the same product of the same doubles")]
 fn a_hit_of_the_player_shows_the_counter_about_the_feet_of_his_fighter() {
   let (mut play, net) = joined([1600, 1000]);
-  assert!(net.borrow_mut().world().add(OTHER, 1));
+  net.borrow_mut().rise_at(OTHER, 1, SPAWNS[0]);
   for key in [letter(KeyCode::KeyC, "c"), letter(KeyCode::KeyC, "c"), letter(KeyCode::Digit2, "2")]
   {
     give(&mut play, &key, true);
@@ -580,7 +587,7 @@ fn a_hit_of_the_player_shows_the_counter_about_the_feet_of_his_fighter() {
   let mut steps = 0;
   let hit = loop {
     let scale = play.view().scale();
-    let aim = [START[0] + 100.0, START[1] - 60.0];
+    let aim = [SPAWNS[0][0] + 100.0, SPAWNS[0][1] - 109.0];
     play.point([0, 1].map(|axis| (aim[axis] - play.camera[axis]) * scale));
     play_steps(&mut play, &net, 1);
     if let Some(hit) = play.frame(play.last.unwrap_or(0.0), Quality::High).hit {
@@ -605,6 +612,8 @@ fn hold<T: Transport>(play: &mut Play<T>, step: u32) {
 fn under_doom() -> (Play<End>, Shared<Net>) {
   let (mut play, net) = online([1600, 1000]);
   net.borrow_mut().world().place(Placing::Air(PackKind::Doom));
+  play_steps(&mut play, &net, 3);
+  net.borrow_mut().rise_at(Id(1), 1, SPAWNS[0]);
   play_steps(&mut play, &net, 3);
   give(&mut play, &named(KeyCode::ArrowRight, NamedKey::ArrowRight), true);
   let mut ran = 0;
@@ -713,19 +722,20 @@ fn each_quality_measures_the_same_cells_of_a_busy_frame_at_fewer_points() {
   let (mut play, net) = joined([160, 100]);
   let others = [Id(2), Id(3), Id(4), Id(5), Id(6), Id(7), Id(8)];
   for (role, id) in [1, 2, 3].into_iter().cycle().zip(others) {
-    assert!(net.borrow_mut().world().add(id, role));
+    net.borrow_mut().rise_at(id, role, SPAWNS[0]);
   }
   for step in 0..320_u32 {
     for (k, (role, id)) in (0_u32..).zip([1, 2, 3].into_iter().cycle().zip(others)) {
       let mut keys = [false; 5];
       keys[Move::Special as usize] = (step + k * 7) % 50 == 0;
-      let aim = [START[0] + 200.0 * f64::from(k) - 600.0, START[1] - 100.0];
+      let aim = [SPAWNS[0][0] + 200.0 * f64::from(k) - 600.0, SPAWNS[0][1] - 100.0];
       let button = (step + k * 3) % 16 < 5;
       let slot = if role == 1 { 3 } else { 1 + u8::from(step % 40 >= 20) };
       assert!(net.borrow_mut().world().intend(id, Intents { keys, aim, button, slot, role }));
     }
     if step % 30 == 0 {
-      let (spray, at) = (Spray::Splash, [START[0] + f64::from(step) - 60.0, START[1] - 60.0]);
+      let (spray, at) =
+        (Spray::Splash, [SPAWNS[0][0] + f64::from(step) - 60.0, SPAWNS[0][1] - 109.0]);
       net.borrow_mut().world().burst(Burst { spray, count: 3, at, rotation: 0.0, by: None });
     }
     play.point([1440.0 + f64::from(step % 200), 800.0]);
@@ -751,8 +761,8 @@ fn each_quality_measures_the_same_cells_of_a_busy_frame_at_fewer_points() {
   let scene = play.session.scene().expect("the scene");
   let counts =
     [scene.fighters.len(), scene.shots.len(), scene.effects.len(), scene.drops.live().len()];
-  assert_eq!((counts, shown[0].sprites.len()), ([8, 3, 1, 8], 95));
-  assert_eq!(shown.each_ref().map(measured), [16, 9, 4].map(|points| points * 51_013));
+  assert_eq!((counts, shown[0].sprites.len()), ([8, 5, 4, 19], 372));
+  assert_eq!(shown.each_ref().map(measured), [16, 9, 4].map(|points| points * 164_074));
 }
 
 /// What the next frame of `play` shows of the scores: none, the button alone, or the board.
@@ -813,13 +823,13 @@ fn the_rows_of_the_board_follow_the_shown_state_of_the_server_and_not_the_predic
   const OTHER: Id = Id(9);
   let (mut play, net) = joined([2880, 1800]);
   net.borrow_mut().name(OTHER, "Other");
-  assert!(net.borrow_mut().world().add(OTHER, 3));
+  net.borrow_mut().rise_at(OTHER, 3, SPAWNS[0]);
   let members = [
     Member { id: Id(1), name: "Player".to_owned() },
     Member { id: OTHER, name: "Other".to_owned() },
   ];
   net.borrow_mut().roster(&members);
-  let aim = [START[0] + 100.0, START[1] - 60.0];
+  let aim = [SPAWNS[0][0] + 100.0, SPAWNS[0][1] - 109.0];
   let firing = Intents { keys: [false; 5], aim, button: true, slot: 2, role: 3 };
   assert!(net.borrow_mut().world().intend(OTHER, firing));
   give(&mut play, &named(KeyCode::Tab, NamedKey::Tab), true);
@@ -861,7 +871,6 @@ fn the_rows_of_the_board_follow_the_shown_state_of_the_server_and_not_the_predic
 /// its first state.
 fn watching(size: [u32; 2]) -> (Play<End>, Shared<Net>) {
   let net = Net::new(Faults::default());
-  net.borrow_mut().seat = None;
   let mut play = Play::new(size, Net::end(&net));
   play.join("Player", true);
   play_steps(&mut play, &net, 3);
@@ -922,7 +931,7 @@ fn a_fighter_that_becomes_a_spectator_takes_his_view_from_the_top_left_corner() 
   play_steps(&mut play, &net, 20);
   assert!(!play.watching() && play.camera[1] > 0.0);
   play.choose(0);
-  assert!(net.borrow_mut().world().remove(Id(1)) && net.borrow_mut().world().add(Id(1), 0));
+  assert!(net.borrow_mut().world().remove(Id(1)) && net.borrow_mut().world().add(Id(1)));
   play_steps(&mut play, &net, 4);
   assert!(play.watching());
   assert_eq!(play.camera, [0.0, 0.0]);
@@ -948,8 +957,9 @@ fn a_spectator_sends_nothing_of_his_view() {
 fn a_spectator_sees_no_veil_no_hit_no_death_and_no_kill_and_zooms_and_opens_the_board() {
   let (mut play, net) = watching([2880, 1800]);
   let target = Id(3);
-  assert!(net.borrow_mut().world().add(OTHER, 3) && net.borrow_mut().world().add(target, 1));
-  let aim = [START[0] + 100.0, START[1] - 60.0];
+  net.borrow_mut().rise_at(OTHER, 3, SPAWNS[0]);
+  net.borrow_mut().rise_at(target, 1, SPAWNS[0]);
+  let aim = [SPAWNS[0][0] + 100.0, SPAWNS[0][1] - 109.0];
   let firing = Intents { keys: [false; 5], aim, button: true, slot: 2, role: 3 };
   assert!(net.borrow_mut().world().intend(OTHER, firing));
   let mut steps = 0;
