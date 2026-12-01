@@ -769,8 +769,8 @@ fn a_change_of_the_map_ends_the_marks_of_the_old_map_and_moves_no_fighter() {
     assert_eq!(bout(&mut copy, firing, step + 1), started);
     assert_eq!(copy.state(), world.state());
     assert_eq!(started.first(), Some(&Start::Line(line)));
-    let said = (line.subject(), line.verb(), line.object(), line.ends_round());
-    assert_eq!(said, (Some(ME), verb, None, !marked));
+    let said = (line.subject(), line.verb(), line.object());
+    assert_eq!(said, (Some(ME), verb, None));
   }
 }
 

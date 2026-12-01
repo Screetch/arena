@@ -102,10 +102,4 @@ impl Line {
       | Self::ChangedMode(_) => None,
     }
   }
-
-  /// Says whether the line ends the round: a win, an end with no winner or a change of the map,
-  /// after which the pause of the round plays.
-  pub fn ends_round(self) -> bool {
-    matches!(self, Self::Won(_) | Self::TeamWon(_) | Self::Ended | Self::ChangedMap(_))
-  }
 }

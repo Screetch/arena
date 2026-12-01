@@ -5,9 +5,11 @@ crate in `crates/`, and the crates of the game come one by one, each in a pull r
 crates: `crates/arena-sim`, the shared simulation, which holds the map of the world, the clips of the figure, of its
 effects, of the interface of the player and of the packs, the moves of the fighters and the hits of their shots, the
 death of a fighter at 0 life, which keeps the animation of its death until it rises, whatever keys its player holds, and
-its return after 100 steps at a point of the map, or at the next round in a mode with no respawn, the packs of life and of death that the world places and that a
-fighter takes when he passes over one, the kills, the deaths and the points of each fighter, the points of each team, and the end of a round at the limit of
-kills of the world or at a change of its map, and the lines of the log of the fights, which a step makes
+its return after 100 steps at a point of the map, or at the end of the pause after the round in a mode with no respawn,
+the packs of life and of death that the world places and that a fighter takes when he passes over one, the kills, the
+deaths and the points of each fighter, the points of each team, the end of a round at the limit of kills of the world,
+at the death that leaves the last team or the last fighter standing, or at a change of its map, the
+pause of 20 or 10 seconds after a round won, and the lines of the log of the fights, which a step makes
 for each kill, each leave of the world, each take of a pack of death, each end of a round and each change of the map or
 of the mode; `crates/arena-protocol`, the messages between a client and the server and their codec;
 `crates/arena-server`, the server, which holds a lobby and rooms. A player who signs in enters the lobby, and the server
@@ -25,11 +27,13 @@ with a free place, else a new room with the default settings of `Settings::new` 
 10 players, 20 kills, packs and the first map, with a random name of two words that no other room holds. He says lines of at most
 200 characters to the players of the lobby. A leave takes him back to the lobby. Each room runs one game on the map and
 in the mode of its settings, for at most its limit of players, with packs only when its settings ask for them, and ends
-a round as its mode says. In DeathMatch, the kill that brings a fighter to the limit of kills of the room ends the
-round. In Team DeathMatch, each kill gives 10 points to the team of its killer, and the kill that brings a team to 10
+a round as its mode says. In DeathMatch, the kill that brings a fighter to the limit of kills of the room exactly ends
+the round, and a kill past that limit ends nothing.
+In Team DeathMatch, each kill gives 10 points to the team of its killer, and the kill that brings a team to 10
 times the limit of kills ends the round: the limit of kills of a fighter ends nothing there. In Team DeathMatch w/ no
 respawn and in Last Man Standing, the limit of kills ends nothing, and a fighter that dies stays down, on the pose of its
-death, until the next round, whatever role its player asks then: it rises with the others when the round ends. In Team
+death, until the next round, whatever role its player asks then: it rises with the others at the end of the pause
+that follows the end of the round. In Team
 DeathMatch w/ no respawn, the death after which the red team has no fighter alive gives 1 point to the blue team and ends
 the round, else the death after which the blue team has none gives 1 point to the red team and ends it, so the blue team
 wins when the last fighters of both teams die at the same step. In Last Man Standing, the death after which at most one
@@ -51,8 +55,9 @@ logs `<name> won the round` in DeathMatch and in Last Man Standing, with the nam
 team won the round` or `Red team won the round` in the two modes of Team DeathMatch, while `The round ended` is the line of a round that ends with no winner.
 That step starts a pause of 20 seconds, or 10 in Last Man Standing, whose seconds left the state of the world gives to
 each client. During it, each fighter takes only its aim: its keys and its button count as let go, and it takes no weapon
-and no role, until the first step after the pause, which takes the keys, the button and the role that its player holds
-then. A fighter that is down stays down, and a death counts for its fighter but for no mode: it ends no round and gives
+and no role, until the first step after the pause, which takes the role that its player asks then. A key or the button
+that its player holds through the pause acts again only once he lets it go and presses it again. A fighter that is down
+stays down, and a death counts for its fighter but for no mode: it ends no round and gives
 no point to a team. At the last step of the pause, each fighter comes back at a point of the map with its full life and
 with no death counted, the shots, the effects and the drops in flight end, and the packs place again. The new round sets to 0 the kills and the deaths of each fighter in DeathMatch
 and in Last Man Standing, and the points of the teams in Team DeathMatch, and nothing else: in each mode, the points of
@@ -165,7 +170,7 @@ The shape of the game is fixed, and each crate serves it:
   change its mode and kick a player, but the room runs on the server. No player hosts a game on his machine.
 - Each room runs one world of the shared simulation at a fixed step, and the server sends its state to the clients of
   the room.
-- The modes are DeathMatch, Team DeathMatch, Team DeathMatch with no respawn, Capture The Flag and Last Man Standing.
+- The modes are DeathMatch, Team DeathMatch, Team DeathMatch w/ no respawn, Capture The Flag and Last Man Standing.
 - One server serves about 200 players at once, on a small machine.
 - The simulation, with the map, the physics, the classes, the weapons, the projectiles and the modes, runs in 2D in a
   deterministic crate that the server and the client share, `crates/arena-sim`, which depends on no window, no graphics

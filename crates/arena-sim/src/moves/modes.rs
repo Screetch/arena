@@ -4,7 +4,8 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{Chance, Fighter, SPAWNS, World};
+use super::down::{BLUE_SPAWNS, RED_SPAWNS};
+use super::{Chance, Fighter, World};
 
 /// The points of each team, which travel with the state of the world. Only a kill in
 /// [`Mode::TeamDeathMatch`] and a round won in [`Mode::TeamDeathMatchNoRespawn`] give points to a
@@ -20,15 +21,18 @@ pub struct TeamPoints {
 /// The set of rules of the rounds of a world.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Mode {
-  /// Each fighter plays alone.
+  /// Each fighter plays alone, and the first fighter to the limit of kills wins the round.
   DeathMatch,
-  /// The blue team plays against the red team.
+  /// The blue team plays against the red team, each kill gives points to the team of its killer,
+  /// and the first team to 10 times the limit of kills wins the round.
   TeamDeathMatch,
-  /// The blue team plays against the red team.
+  /// The blue team plays against the red team, a fighter that dies stays down until the next
+  /// round, and the team that keeps the last fighters alive wins the round.
   TeamDeathMatchNoRespawn,
-  /// The blue team plays against the red team.
+  /// The blue team plays against the red team, and no round ends.
   CaptureTheFlag,
-  /// Each fighter plays alone.
+  /// Each fighter plays alone, a fighter that dies stays down until the next round, and the last
+  /// fighter alive wins the round.
   LastManStanding,
 }
 
@@ -90,12 +94,11 @@ impl Team {
     }
   }
 
-  /// The points of the map where a fighter of the team rises, at its feet: the first four of the
-  /// [`SPAWNS`] for the blue team, and the last four for the red team.
+  /// The points of the map where a fighter of the team rises, at its feet.
   pub(super) fn spawns(self) -> &'static [[f64; 2]] {
     match self {
-      Self::Blue => &SPAWNS[..4],
-      Self::Red => &SPAWNS[5..],
+      Self::Blue => &BLUE_SPAWNS,
+      Self::Red => &RED_SPAWNS,
     }
   }
 }
