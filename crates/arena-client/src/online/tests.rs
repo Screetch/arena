@@ -305,9 +305,10 @@ fn a_kick_and_a_change_go_to_the_server_from_a_room_and_a_refusal_waits_for_the_
   let map = arena_protocol::Change::Map(MapId(0));
   session.kick(Id(2));
   session.change(map);
-  assert_eq!(sent(&session), []);
+  assert_eq!((sent(&session), session.mode()), (vec![], None));
   session.ask(Asked::Quick);
   hear(&mut session, message(&Server::Entered(room())));
+  assert_eq!(session.mode(), Some(Mode::DeathMatch));
   sent(&session);
   let mode = arena_protocol::Change::Mode(Mode::DeathMatch);
   session.kick(Id(2));

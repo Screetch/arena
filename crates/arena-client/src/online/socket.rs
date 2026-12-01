@@ -412,7 +412,8 @@ mod tests {
   /// What a click at the point `at` of the menu of `session` picks.
   fn picked(menu: &mut Menu, session: &Session<Socket>, at: [f64; 2]) -> Option<Picked> {
     let (me, players) = session.roster().expect("the player is in a room");
-    let roster = Roster { me, players, role: 1 };
+    let mode = session.mode().expect("the player is in a room");
+    let roster = Roster { me, players, role: 1, mode };
     menu.press(at, roster);
     menu.release(at, roster, &mut Options::default())
   }

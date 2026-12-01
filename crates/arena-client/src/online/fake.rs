@@ -9,11 +9,11 @@ use std::mem;
 use std::rc::Rc;
 
 use arena_protocol::{
-  Answer, Client, Member, Room, RoomId, STATE_EVERY, Server, Settings, Shared, Steps, VERSION,
-  Welcome,
+  Answer, Change, Client, Member, Room, RoomId, STATE_EVERY, Server, Settings, Shared, Steps,
+  VERSION, Welcome,
 };
 use arena_sim::map::FIRST;
-use arena_sim::moves::{Chance, Id, Intents, Seeded, Start, State, World};
+use arena_sim::moves::{self, Chance, Id, Intents, Seeded, Start, State, World};
 
 use super::{Heard, Transport};
 
@@ -29,7 +29,9 @@ pub(crate) struct Faults {
 }
 
 /// The server of the tests: one room, which each player enters at his hello, as when his client
-/// asks a quick join with the welcome, or with a quick join when the server holds him in the lobby.
+/// asks a quick join with the welcome, or with a quick join or a create when the server holds him
+/// in the lobby. A create sets the mode of the world to the mode of its settings, and a change of
+/// the mode from a player in the room changes it, as the server does for the creator.
 /// Its world applies one step of intents of each player at each of its steps, and the server sends
 /// a state after each [`STATE_EVERY`] steps.
 pub(crate) struct Net {
@@ -144,11 +146,18 @@ impl Net {
             let welcome = Server::Welcome(Welcome { version: VERSION, answer }).encode();
             link.down.push((tick, Heard::Message(welcome)));
             if !self.lobby {
-              enter(&mut self.world, id, link, tick, self.seat);
+              enter(&mut self.world, (id, link), tick, self.seat, quiet());
             }
           }
           Ok(Client::QuickJoin) if !link.joined => {
-            enter(&mut self.world, id, link, tick, self.seat);
+            enter(&mut self.world, (id, link), tick, self.seat, quiet());
+          }
+          Ok(Client::Create(settings)) if !link.joined => {
+            self.world.play(settings.mode);
+            enter(&mut self.world, (id, link), tick, self.seat, settings);
+          }
+          Ok(Client::Change(Change::Mode(mode))) if link.joined => {
+            self.world.change(id, moves::Change::Mode(mode));
           }
           Ok(Client::Intents(steps)) if !self.deaf => link.take(&steps),
           _ => {}
@@ -224,12 +233,23 @@ impl Transport for End {
   }
 }
 
-/// Puts the player of the link `id` in the room of the world, as a spectator, as the server does,
-/// or as a fighter of the role `seat` at [`START`](arena_sim::moves::START), and tells him.
-fn enter(world: &mut World<Seeded>, id: Id, link: &mut Link, tick: u64, seat: Option<u8>) {
+/// The settings of the room that a quick join enters.
+fn quiet() -> Settings {
+  Settings::new("Quiet Harbor".to_owned())
+}
+
+/// Puts the player of the link `id` in the room of `settings` of the world, as a spectator, as the
+/// server does, or as a fighter of the role `seat` at [`START`](arena_sim::moves::START), and tells
+/// him.
+fn enter(
+  world: &mut World<Seeded>,
+  (id, link): (Id, &mut Link),
+  tick: u64,
+  seat: Option<u8>,
+  settings: Settings,
+) {
   world.add(id, seat.unwrap_or(0));
   link.joined = true;
-  let settings = Settings::new("Quiet Harbor".to_owned());
   let room = Room { id: RoomId(1), settings, creator: String::new(), players: 1 };
   link.down.push((tick, Heard::Message(Server::Entered(room).encode())));
 }
