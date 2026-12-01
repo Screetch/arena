@@ -28,7 +28,10 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 /// The version of the protocol. It comes first in a hello and in a welcome, and a side that
-/// decodes one of another version gives [`Error::Version`].
+/// decodes one of another version gives [`Error::Version`]. The bytes of a message hold no name of
+/// a field, so each change of the format of a message, also of a type of `arena-sim` that a state
+/// holds, raises it: the test `the_format_of_this_version_keeps_its_bytes` pins it with a digest of
+/// the format, and fails when the format changes while it stays.
 pub const VERSION: u16 = 23;
 
 /// The most characters of a name.
