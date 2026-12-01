@@ -848,18 +848,18 @@ fn the_cards_and_the_box_show_the_chosen_class_and_the_class_under_the_pointer()
   }
 }
 
-/// A click on the card of a role, or its key of the row or of the numpad, picks that role, and
-/// the card of the spectator, which a hand points to, and the key 0 pick nothing.
+/// A click on the card of a role, or its key of the row or of the numpad, picks that role, and a
+/// click on the card of the spectator, which a hand points to, picks the role 0. The key 0 picks
+/// nothing.
 #[test]
-fn a_card_or_its_key_picks_its_role_and_the_spectator_picks_nothing() {
+fn a_card_or_its_key_picks_its_role_and_the_card_of_the_spectator_picks_the_role_0() {
   let one = players(1);
   let mut options = Options::default();
   let mut menu = Menu::default();
-  for role in 1..=3 {
+  for role in 0..=3 {
     let at = [52.0 + 54.0 * f64::from(role), 112.0];
     assert_eq!(click(&mut menu, at, roster(&one, 0), &mut options), Some(Picked::Role(role)));
   }
-  assert_eq!(click(&mut menu, [52.0, 112.0], roster(&one, 0), &mut options), None);
   assert_eq!(menu.cursor(), Cursor::Hand);
   assert_eq!(options, Options::default());
   let keys = [

@@ -455,7 +455,7 @@ fn after_the_server_disagrees_the_client_comes_back_to_the_state_of_the_server()
 fn the_other_fighters_move_between_two_states_about_100_ms_in_the_past_and_jump_when_they_warp() {
   const OTHER: Id = Id(9);
   let net = Net::new(Faults::default());
-  assert!(net.borrow_mut().world().add(OTHER, 2));
+  assert!(net.borrow_mut().world().add(OTHER, 1));
   let mut session = connected(&net);
   let (mut fighters, mut halves, mut whole, mut jumps) = (Vec::new(), 0, 0, 0);
   let mut last: Option<(f64, usize)> = None;
@@ -1254,6 +1254,7 @@ fn hits(net: &Rc<RefCell<Net>>) -> Vec<u64> {
 fn a_predicted_hit_shows_the_counter_at_its_step_and_once() {
   let net = Net::new(Faults { delay: 4, spread: 0, loss: 0.0 });
   assert!(net.borrow_mut().world().add(TARGET, 1));
+  net.borrow_mut().seat = Some(3);
   let mut session = seen(&net, 40);
   let shown = strike(&mut session, &net, Mishap::None, 10..13);
   let struck: Vec<(usize, u64)> =
@@ -1274,6 +1275,7 @@ fn a_predicted_hit_shows_the_counter_at_its_step_and_once() {
 fn a_predicted_hit_that_the_server_did_not_make_ends_the_counter() {
   let net = Net::new(Faults { delay: 4, spread: 0, loss: 0.0 });
   assert!(net.borrow_mut().world().add(TARGET, 1));
+  net.borrow_mut().seat = Some(3);
   let mut session = seen(&net, 40);
   let shown = strike(&mut session, &net, Mishap::Leaves, 10..13);
   let strikes: Vec<(usize, u64)> =
@@ -1296,6 +1298,7 @@ fn a_predicted_hit_that_the_server_did_not_make_ends_the_counter() {
 fn a_late_step_of_intents_plays_hit_with_the_state_of_a_hit_that_the_client_jumped_over() {
   let net = Net::new(Faults { delay: 2, spread: 6, loss: 0.3 });
   assert!(net.borrow_mut().world().add(TARGET, 1));
+  net.borrow_mut().seat = Some(3);
   let mut session = seen(&net, 40);
   let shown = strike(&mut session, &net, Mishap::None, 10..60);
   let strikes: Vec<(usize, u64)> =

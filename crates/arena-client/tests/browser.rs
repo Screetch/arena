@@ -22,7 +22,7 @@ use arena_client::lobby::{Hall, Lobby};
 use arena_client::menu::{Menu, Options, Quality, Roster};
 use arena_client::online::{Heard, Socket, Transport};
 use arena_client::paint::{Painter, Plan};
-use arena_client::play::Shown;
+use arena_client::play::{Play, Shown};
 use arena_client::scores::{Board, Row, Scores};
 use arena_client::screen::Screen;
 use arena_client::sprites::{Frame, figure};
@@ -37,7 +37,7 @@ use wasm_bindgen_test::{wasm_bindgen_test, wasm_bindgen_test_configure};
 use winit::application::ApplicationHandler;
 use winit::event::WindowEvent;
 use winit::event_loop::{ActiveEventLoop, EventLoop};
-use winit::keyboard::{Key, NamedKey};
+use winit::keyboard::{Key, KeyCode, NamedKey, PhysicalKey};
 use winit::platform::web::{EventLoopExtWebSys, WindowAttributesExtWebSys, WindowExtWebSys};
 use winit::window::{Window, WindowId};
 
@@ -239,10 +239,11 @@ async fn the_webgl2_of_the_page_draws_the_board_of_the_scores_over_its_veil() {
   assert!(ink(47..67) > 50 && ink(68..74) == 0, "{} {}", ink(47..67), ink(68..74));
 }
 
-/// The window of winit in the page, as the client opens it, and each key that it heard.
+/// The window of winit in the page, as the client opens it, and each key that it heard, at its
+/// place and with its character.
 struct Keyed {
   window: Rc<RefCell<Option<Window>>>,
-  keys: Rc<RefCell<Vec<Key>>>,
+  keys: Rc<RefCell<Vec<(PhysicalKey, Key)>>>,
 }
 
 impl ApplicationHandler for Keyed {
@@ -253,16 +254,44 @@ impl ApplicationHandler for Keyed {
 
   fn window_event(&mut self, _: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
     if let WindowEvent::KeyboardInput { event, .. } = event {
-      self.keys.borrow_mut().push(event.logical_key);
+      self.keys.borrow_mut().push((event.physical_key, event.logical_key));
     }
   }
 }
 
+/// A transport that connects to nothing, for a play that only takes keys.
+struct Unplugged;
+
+impl Transport for Unplugged {
+  fn open(&mut self) {}
+
+  fn close(&mut self) {}
+
+  fn send(&mut self, _: Vec<u8>) {}
+
+  fn heard(&mut self) -> Vec<Heard> {
+    Vec::new()
+  }
+}
+
+/// The keydown of `key` at the place `code`, which bubbles and which a listener can cancel.
+fn keydown(key: &str, code: &str) -> web_sys::KeyboardEvent {
+  let init = web_sys::KeyboardEventInit::new();
+  init.set_key(key);
+  init.set_code(code);
+  init.set_bubbles(true);
+  init.set_cancelable(true);
+  web_sys::KeyboardEvent::new_with_keyboard_event_init_dict("keydown", &init)
+    .expect("the page makes a key event")
+}
+
 /// Tab on the canvas of the window reaches the client, which opens the board of the scores with
 /// it, and the canvas keeps the focus: the window cancels what the browser does with Tab, which
-/// is to move the focus out of the canvas.
+/// is to move the focus out of the canvas. C reaches the client at its place and with its
+/// character, as on a system, and the play takes it as no key of its own, so it asks no role. A
+/// page holds one loop of the events of winit, so one test hears both keys.
 #[wasm_bindgen_test]
-async fn tab_on_the_canvas_reaches_the_client_and_keeps_the_focus_in_the_canvas() {
+async fn tab_and_c_on_the_canvas_reach_the_client_and_tab_keeps_the_focus_in_the_canvas() {
   let clock = web_sys::window().and_then(|window| window.performance()).expect("a clock");
   let end = clock.now() + LIMIT;
   let (window, keys) = (Rc::new(RefCell::new(None)), Rc::new(RefCell::new(Vec::new())));
@@ -276,23 +305,23 @@ async fn tab_on_the_canvas_reaches_the_client_and_keeps_the_focus_in_the_canvas(
     later().await;
   };
   canvas.focus().expect("the canvas takes the focus");
-  let init = web_sys::KeyboardEventInit::new();
-  init.set_key("Tab");
-  init.set_code("Tab");
-  init.set_bubbles(true);
-  init.set_cancelable(true);
-  let tab = web_sys::KeyboardEvent::new_with_keyboard_event_init_dict("keydown", &init)
-    .expect("the page makes a key event");
+  let tab = keydown("Tab", "Tab");
   let went = canvas.dispatch_event(&tab).expect("the canvas takes the key");
   assert!(!went && tab.default_prevented(), "the window cancels what Tab does");
   let document = web_sys::window().and_then(|window| window.document()).expect("a document");
   let focused = document.active_element().expect("an element holds the focus");
   assert!(focused.is_same_node(Some(&canvas)), "the canvas keeps the focus");
-  while keys.borrow().is_empty() {
-    assert!(clock.now() < end, "the client hears the key in time");
+  canvas.dispatch_event(&keydown("c", "KeyC")).expect("the canvas takes the key");
+  while keys.borrow().len() < 2 {
+    assert!(clock.now() < end, "the client hears the keys in time");
     later().await;
   }
-  assert_eq!(keys.borrow()[0], Key::Named(NamedKey::Tab));
+  let heard = keys.borrow().clone();
+  assert_eq!(heard[0], (PhysicalKey::Code(KeyCode::Tab), Key::Named(NamedKey::Tab)));
+  let (place, c) = &heard[1];
+  assert_eq!((place, c), (&PhysicalKey::Code(KeyCode::KeyC), &Key::Character("c".into())));
+  let mut play = Play::new([700, 500], Unplugged);
+  assert!(!play.key(*place, c, true) && !play.key(*place, c, false));
 }
 
 #[wasm_bindgen_test]

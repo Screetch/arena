@@ -29,7 +29,7 @@ const HEALTH_BOX: [f64; 4] = [-36.0, -6.0, 38.0, 6.0];
 /// The box of the pointer about its point, in units of the interface.
 const POINTER_BOX: [f64; 4] = [-62.0, -62.0, 62.0, 62.0];
 
-/// The steps that the wheel of the weapons shows after a change of the weapon or of the role.
+/// The steps that the wheel of the weapons shows after its player takes a weapon.
 const WHEEL_TIME: u32 = 20;
 
 /// The part of the angle that is left that the wheel turns at each step.
@@ -63,8 +63,9 @@ pub(crate) fn scale(window: [u32; 2]) -> f64 {
 /// The pointer of the game, which a step of the world plays.
 ///
 /// Its clip stands at its first frame, or at the frame of the charge while the button charges a
-/// shot. Its gauge stands at the frame of the energy. After each change of the weapon or of the
-/// role, its wheel shows for [`WHEEL_TIME`] steps and turns toward the button of the weapon.
+/// shot. Its gauge stands at the frame of the energy. After each weapon that its player takes in
+/// the role that the fighter plays, its wheel shows for [`WHEEL_TIME`] steps and turns toward the
+/// button of the weapon. A change of the role, as a rise in a new role, shows no wheel.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Pointer {
   clip: Clip,
@@ -85,17 +86,20 @@ impl Pointer {
     Self { clip, chosen: (0, 0), left: 0, target: 0.0 }
   }
 
-  /// Shows the wheel when `slot`, the key of the weapon from 1 to 3, or `role`, from 1 to 3,
-  /// differs from the last call: the button of the key at its frame 2, each other at its frame 1,
-  /// and on each button the icon of its weapon of the role.
+  /// Follows `slot`, the key of the weapon of the fighter from 1 to 3, and `role`, its role from 1
+  /// to 3: the button of the key at its frame 2, each other at its frame 1, and on each button the
+  /// icon of its weapon of the role. The wheel shows only when the fighter takes `asked`, the key
+  /// that its player asked, in the role of the last call. Each other change hides it, as a new role
+  /// or the first weapon of a rise.
   #[expect(clippy::expect_used, reason = "the wheel holds a button with its icon for each key")]
-  pub(crate) fn choose(&mut self, slot: u8, role: u8) {
+  pub(crate) fn choose(&mut self, slot: u8, role: u8, asked: u8) {
     if self.chosen == (slot, role) {
       return;
     }
+    let taken = self.chosen.1 == role && slot == asked;
     self.chosen = (slot, role);
     let wheel = wheel(&mut self.clip);
-    wheel.visible = true;
+    wheel.visible = taken;
     for key in 1..=3 {
       let button = wheel.named_mut(&format!("w{key}")).expect("the wheel holds each button");
       button.stop_at(At::Frame(if key == slot { 2 } else { 1 }));
@@ -103,7 +107,7 @@ impl Pointer {
       icon.stop_at(At::Frame(u16::from(role.saturating_sub(1)) * 3 + 1 + u16::from(key)));
     }
     self.target = f64::from(slot.saturating_sub(1)) * 120.0;
-    self.left = WHEEL_TIME;
+    self.left = if taken { WHEEL_TIME } else { 0 };
   }
 
   /// Plays a step of the world: the clip advances, then stands at the frame `charge` while the
@@ -191,8 +195,8 @@ mod tests {
     }
   }
 
-  /// Each case shows the wheel for a key and a role, unless its key is 0, then plays 8 steps that
-  /// hold its charge, unless it is 0, at its energy.
+  /// Each case takes a key in its role, which shows the wheel, unless its key is 0, then plays 8
+  /// steps that hold its charge, unless it is 0, at its energy.
   #[test]
   fn the_pointer_shows_the_characters_of_its_charge_its_energy_and_its_wheel() {
     for (case, lines) in cases(include_str!("hud/pointer.txt"), "pointer ") {
@@ -201,7 +205,8 @@ mod tests {
         (field(&words, 1), field(&words, 3), field(&words, 4));
       let mut pointer = Pointer::new();
       if slot > 0 {
-        pointer.choose(slot, role);
+        pointer.choose(0, role, 0);
+        pointer.choose(slot, role, slot);
       }
       for _ in 0..8 {
         pointer.step((charge > 0).then_some(charge), number(words[2]));
@@ -217,14 +222,17 @@ mod tests {
     }
   }
 
-  /// Each line gives the key and the role that the wheel shows, then after each step whether it
-  /// shows, its angle and the frames of each button and of its icon.
+  /// Each line gives the key and the role of the fighter, from a fighter of the role 1 with no
+  /// weapon, where the player asks the key, then after each step whether the wheel shows, its angle
+  /// and the frames of each button and of its icon. The wheel shows for 20 steps after each key
+  /// taken in the same role, and turns toward its weapon, while a new role hides it at once.
   #[test]
-  fn the_wheel_shows_for_20_steps_after_each_change_and_turns_toward_the_weapon() {
+  fn the_wheel_shows_for_20_steps_after_each_weapon_taken_and_not_for_a_new_role() {
     let mut pointer = Pointer::new();
+    pointer.choose(0, 1, 0);
     for line in include_str!("hud/wheel.txt").lines() {
       let words: Vec<&str> = line.split(' ').collect();
-      pointer.choose(field(&words, 0), field(&words, 1));
+      pointer.choose(field(&words, 0), field(&words, 1), field(&words, 0));
       pointer.step(None, 100.0);
       let wheel = pointer.clip.named("wheel").expect("the pointer holds its wheel");
       let frames: Vec<[u16; 2]> = words[4..]

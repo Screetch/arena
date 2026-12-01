@@ -7,7 +7,9 @@
 //! A spectator who asks a role enters the world as a fighter at the next step, as
 //! [`World::frame`] says, unless a round of a mode with no respawn plays or the pause at the end of
 //! a round plays: then he enters at the start of the next round. In a mode with no respawn, a
-//! fighter that was down for the steps of a rise becomes a spectator until the next round.
+//! fighter that was down for the steps of a rise becomes a spectator until the next round. In each
+//! mode, a fighter whose intents ask the role 0 becomes a spectator in place of its next rise:
+//! once it was down for the steps of a rise, or at the start of the next round.
 
 use std::collections::BTreeMap;
 use std::mem;
@@ -92,15 +94,19 @@ impl<C: Chance> World<C> {
     }
   }
 
-  /// Makes each fighter that its mode keeps down, once it was down for the steps of a rise, a
-  /// spectator with its counts, and ends its shots in flight.
+  /// Makes each fighter that its mode keeps down, or whose intents ask the role 0, once it was
+  /// down for the steps of a rise, a spectator with its counts, and ends its shots in flight.
   pub(super) fn bench(&mut self) {
-    let State { fighters, shots, spectators, mode, .. } = &mut self.state;
-    if !mode.stays() {
-      return;
-    }
+    let stays = self.state.mode.stays();
+    self.retire(|one| one.down_time >= DOWN && (stays || one.intents.role == 0));
+  }
+
+  /// Makes each fighter for which `out` holds a spectator with its counts, and ends its shots in
+  /// flight.
+  pub(super) fn retire(&mut self, out: impl Fn(&Fighter) -> bool) {
+    let State { fighters, shots, spectators, .. } = &mut self.state;
     let (benched, kept): (BTreeMap<Id, Fighter>, _) =
-      mem::take(fighters).into_iter().partition(|(_, one)| one.down_time >= DOWN);
+      mem::take(fighters).into_iter().partition(|(_, one)| out(one));
     *fighters = kept;
     for (id, fighter) in benched {
       shots.retain(|shot| shot.by != id);

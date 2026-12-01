@@ -196,3 +196,62 @@ fn a_spectator_who_asks_no_role_stays_one_and_the_new_round_counts_his_kills_aga
   let watcher = &world.spectators()[&Id(1)];
   assert_eq!((watcher.kills, watcher.deaths, watcher.points), (0, 0, -50));
 }
+
+/// In [`Mode::DeathMatch`], a fighter whose player asks the role 0, the card of the spectator,
+/// plays on in its role while it stands, then becomes a spectator with its death and its points in
+/// place of its rise, once it was down for the steps of a rise, and stays one. A fighter whose
+/// player asks it at the last step before its rise becomes one in place of that rise too.
+#[test]
+fn a_fighter_that_asks_the_spectator_becomes_one_in_place_of_its_next_rise() {
+  let mut world = world(Mode::DeathMatch, 2);
+  assert!(world.intend(Id(1), asking(0)));
+  for _ in 0..50 {
+    world.frame();
+  }
+  let fighter = &world.fighters()[&Id(1)];
+  assert_eq!((fighter.role, fighter.life), (1, 100));
+  fall(&mut world, 1);
+  for _ in 0..99 {
+    world.frame();
+  }
+  assert_eq!(world.fighters()[&Id(1)].down_time, 99);
+  world.frame();
+  assert!(!world.fighters().contains_key(&Id(1)));
+  let benched = &world.spectators()[&Id(1)];
+  assert_eq!((benched.role(), benched.kills, benched.deaths, benched.points), (0, 0, 1, -50));
+  for _ in 0..200 {
+    world.frame();
+  }
+  assert!(!world.fighters().contains_key(&Id(1)) && world.spectators().contains_key(&Id(1)));
+  fall(&mut world, 2);
+  for _ in 0..100 {
+    world.frame();
+  }
+  assert_eq!(world.fighters()[&Id(2)].down_time, 100);
+  assert!(world.intend(Id(2), asking(0)));
+  world.frame();
+  assert!(world.fighters().is_empty() && world.spectators()[&Id(2)].deaths == 1);
+}
+
+/// Through a round and the pause at its end, each fighter keeps its role, whatever role its player
+/// asks. At the step that starts the next round, the fighter whose player asked the role 0 becomes
+/// a spectator with its counts in place of its rise, and the one whose player asked another role
+/// rises in that role, with its full life and its first weapon.
+#[test]
+fn a_new_round_raises_each_fighter_in_the_role_that_its_player_asked_last() {
+  let mut world = world(Mode::DeathMatch, 2);
+  assert!(world.intend(Id(1), asking(0)) && world.intend(Id(2), asking(3)));
+  world.change(Id(1), Change::Map(FIRST));
+  for _ in 0..10 {
+    world.frame();
+  }
+  let roles: Vec<(Id, u8)> = world.fighters().iter().map(|(&id, one)| (id, one.role)).collect();
+  assert_eq!(roles, [(Id(1), 1), (Id(2), 1)]);
+  to_the_next_round(&mut world);
+  let roles: Vec<(Id, u8, u32, u8)> =
+    world.fighters().iter().map(|(&id, one)| (id, one.role, one.life, one.weapon)).collect();
+  assert_eq!(roles, [(Id(2), 3, 100, 7)]);
+  let ids: Vec<Id> = world.spectators().keys().copied().collect();
+  assert_eq!(ids, [Id(1), WATCHER]);
+  assert_eq!(world.spectators()[&Id(1)].role(), 0);
+}

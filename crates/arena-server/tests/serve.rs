@@ -707,6 +707,78 @@ async fn one_kills_the_other_which_rises_100_steps_later_and_both_see_the_same_s
   assert!((9..=10).contains(&risen.safe), "{risen:?}");
 }
 
+/// One kills the other, whose player asks the role 2 before the kill. The dead one keeps the role 1
+/// while it stands and while it is down, and rises in the role 2, with the full life of that role
+/// and its first weapon. Both see the same states.
+#[tokio::test]
+async fn a_fighter_keeps_its_role_until_it_rises_in_the_role_that_its_player_asked() {
+  let address = started().await;
+  let (mut one, mut two) = (connected(address).await, connected(address).await);
+  let shooter = joined(&mut one).await;
+  let target = joined(&mut two).await;
+  let side = paired((&mut one, shooter), (&mut two, target), RoomId(1)).await;
+  let aim = aimed(&side, shooter);
+  let firing = Intents { keys: [false; 5], aim, button: true, slot: 2, role: 3 };
+  let asking = Intents { button: false, slot: 1, role: 2, ..firing };
+  let (shot, dead) =
+    tokio::join!(mourned(&mut one, firing, target), mourned(&mut two, asking, target));
+  assert!(shot.iter().all(|(step, shared)| dead.get(step).is_none_or(|seen| seen == shared)));
+  let mut roles: Vec<(u8, bool)> = dead
+    .values()
+    .map(|shared| fighters(shared)[&target].clone())
+    .map(|fighter| (fighter.role, fighter.downed()))
+    .collect();
+  roles.dedup();
+  assert_eq!(roles, [(1, false), (1, true), (2, false)]);
+  let risen = fighters(dead.last_key_value().expect("the state of the rise").1)[&target].clone();
+  assert_eq!((risen.life, risen.weapon), (150, 4));
+}
+
+/// The states that `socket` receives, while its player sends `intents` once for each state, until
+/// the player `target` is a spectator.
+async fn benched(socket: &mut Socket, intents: Intents, target: Id) -> Vec<Shared> {
+  let mut seen = Vec::new();
+  let waited = async {
+    for sequence in 1.. {
+      send(socket, &Client::Intents(Steps { sequence, intents: [intents; REPEATS] })).await;
+      let state = state(socket).await;
+      let watching = spectators(&state).contains(&target);
+      seen.push(state.shared);
+      if watching {
+        return;
+      }
+    }
+  };
+  timeout(LIMIT, waited).await.expect("the target dies and watches in time");
+  seen
+}
+
+/// One kills the other, whose player asks the role 0, the card of the spectator, before the kill.
+/// The dead one fights on in the role 1 until its death, then becomes a spectator with its death
+/// in place of its rise, once it was down for 100 steps.
+#[tokio::test]
+async fn a_fighter_whose_player_asks_the_spectator_becomes_one_in_place_of_its_rise() {
+  let address = started().await;
+  let (mut one, mut two) = (connected(address).await, connected(address).await);
+  let shooter = joined(&mut one).await;
+  let target = joined(&mut two).await;
+  let side = paired((&mut one, shooter), (&mut two, target), RoomId(1)).await;
+  let aim = aimed(&side, shooter);
+  let firing = Intents { keys: [false; 5], aim, button: true, slot: 2, role: 3 };
+  let watching = Intents { button: false, slot: 1, role: 0, ..firing };
+  let (_, seen) =
+    tokio::join!(benched(&mut one, firing, target), benched(&mut two, watching, target));
+  let fought: Vec<Fighter> =
+    seen.iter().filter_map(|shared| fighters(shared).get(&target).cloned()).collect();
+  let last = &fought[fought.len() - 1];
+  assert!(fought.iter().all(|fighter| fighter.role == 1));
+  assert_eq!((last.life, last.down_time), (0, 99));
+  let world = World::from_state(FIRST, seen[seen.len() - 1].world.clone());
+  let spectator = &world.spectators()[&target];
+  assert_eq!((spectator.role(), spectator.deaths), (0, 1));
+  assert!(!world.fighters().contains_key(&target));
+}
+
 /// The intents of the step `sequence` of a fighter of the role 1 that walks from the first spawn,
 /// at x 200, onto the platform over the spot at x 700: it runs to the right from its step 2 to its
 /// step 48, and holds the jump from its step 29 to its step 38.

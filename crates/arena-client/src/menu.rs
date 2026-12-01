@@ -30,8 +30,7 @@ const FIGURE: [f64; 2] = [0.5, 140.0];
 const UNLIT: f64 = 0.4;
 /// The radius of the corners of a card and of the box of the powers.
 const CARD_RADIUS: f64 = 5.0;
-/// The names of the classes on their cards, from the role 0, the spectator, which arena does not
-/// have yet, to the role 3.
+/// The names of the classes on their cards, from the role 0, the spectator, to the role 3.
 const CLASSES: [&str; 4] = ["SPECTATOR", "NINJA", "WARRIOR", "MAGE"];
 /// The life of each class, and the line of each of its keys: its special, then its three weapons.
 const SPELLS: [(&str, &[&str]); 4] = [
@@ -207,8 +206,8 @@ pub struct Roster<'a> {
   pub me: Id,
   /// The players of the room, its creator first.
   pub players: &'a [Member],
-  /// The role of the fighter of the player as the client predicts it, from 1 to 3, or 0, the
-  /// spectator, while the client predicts no fighter for him.
+  /// The role that the player asked last, from 1 to 3, which his fighter takes at its next rise,
+  /// or 0, the spectator, while he asked none or asked the spectator.
   pub role: u8,
 }
 
@@ -231,8 +230,8 @@ pub enum Picked {
   Kick(Id),
   /// The creator changes the map or the mode of the room, and the menu closes.
   Change(Change),
-  /// The fighter of the player takes the role, from 1 to 3, with its first weapon, and the menu
-  /// closes.
+  /// The player asks the role for the next rise of his fighter: from 1 to 3, with its first weapon,
+  /// or 0, the spectator. The menu closes.
   Role(u8),
 }
 
@@ -360,7 +359,6 @@ impl Menu {
   /// `options`, and a press and a release on the same part do what it does. A part that only the
   /// creator rules shows the note to a player who is not the creator, and sends nothing. Kick picks
   /// the player of the chosen row, and Change map and Change mode the value that their list holds.
-  /// The card of the spectator takes nothing, since arena has no spectator yet.
   pub fn release(
     &mut self,
     at: [f64; 2],
@@ -387,10 +385,10 @@ impl Menu {
       Target::Kick => return roster.players.get(self.row(roster)).map(|row| Picked::Kick(row.id)),
       Target::ChangeMap => return Some(Picked::Change(Change::Map(maps()[0].0))),
       Target::ChangeMode => return Some(Picked::Change(Change::Mode(MODES[0]))),
-      Target::Card(role @ 1..) => return Some(Picked::Role(role)),
+      Target::Card(role) => return Some(Picked::Role(role)),
       Target::Mute => options.volume = if options.volume == 0 { 100 } else { 0 },
       Target::Player(row) => self.chosen = roster.players.get(row).map(|player| player.id),
-      Target::Card(_) | Target::Slider(_) | Target::MapList | Target::ModeList => {}
+      Target::Slider(_) | Target::MapList | Target::ModeList => {}
     }
     None
   }

@@ -218,10 +218,10 @@ impl<T: Transport> Play<T> {
     self.session.back();
   }
 
-  /// The players of the room of the player, its creator first, with the player and the role of the
-  /// fighter that the client predicts for him, while he is in a room.
+  /// The players of the room of the player, its creator first, with the player and the role that
+  /// he asked last, while he is in a room.
   pub fn roster(&self) -> Option<Roster<'_>> {
-    let role = self.session.me().map_or(0, |fighter| fighter.role);
+    let role = self.intents.role;
     self.session.roster().map(|(me, players)| Roster { me, players, role })
   }
 
@@ -275,9 +275,9 @@ impl<T: Transport> Play<T> {
   /// a move and of a weapon count by their place, so that each layout has them where a QWERTY
   /// keyboard has them: the places of W, A, S and D move, as the arrows do, 0 of the numpad plays
   /// the special of the role, as Space and Shift do, and 1, 2 and 3 of the row or of the numpad
-  /// take a weapon. C takes the next role, and + and - zoom, by their character. The fighter heeds
-  /// each at its next step. Tab opens the board of the scores while the player holds it. Says
-  /// whether the key is one of these.
+  /// take a weapon, and + and - zoom, by their character. The fighter heeds each at its next step.
+  /// A role comes only from the menu, so C does nothing. Tab opens the board of the scores while
+  /// the player holds it. Says whether the key is one of these.
   pub fn key(&mut self, place: PhysicalKey, key: &Key, pressed: bool) -> bool {
     let moved = match place {
       PhysicalKey::Code(KeyCode::KeyW) => Move::Up,
@@ -312,25 +312,19 @@ impl<T: Transport> Play<T> {
         self.tab = pressed;
         return true;
       }
-      Key::Character(text) if text.eq_ignore_ascii_case("c") => {
-        if pressed {
-          let fighting = self.session.me().map_or(0, |fighter| fighter.role);
-          let asked = if self.intents.role == 0 { fighting } else { self.intents.role };
-          self.choose(asked % 3 + 1);
-        }
-        return true;
-      }
       _ => return pressed && self.view.key(key),
     };
     self.intents.keys[moved as usize] = pressed;
     true
   }
 
-  /// Asks `role`, from 1 to 3, with its first weapon. The fighter takes it at its next step, or
-  /// once it rises when it is down.
+  /// Asks `role` for the next rise of the fighter of the player, after its death or at the start
+  /// of the next round: from 1 to 3, the fighter rises in that role with its first weapon, and 0,
+  /// the spectator, makes the player a spectator in place of that rise. Until then, the fighter
+  /// keeps its role and its weapon. A spectator who asks a role from 1 to 3 enters with it as
+  /// [`arena_sim::moves::Spectator`] says, and one who asks 0 stays a spectator.
   pub fn choose(&mut self, role: u8) {
     self.intents.role = role;
-    self.intents.slot = 1;
   }
 
   /// Moves the pointer to the pixel `at` of the window: at each step, the fighter aims at the point
@@ -458,12 +452,12 @@ impl<T: Transport> Play<T> {
       self.was = Was::Away;
       return;
     };
+    self.pointer.choose(fighter.slot, fighter.role, self.intents.slot);
     if self.was == (Was::Fighting { down: true }) && !fighter.downed() {
       self.intents.slot = fighter.slot;
     }
     self.was = Was::Fighting { down: fighter.downed() };
     let [x, y] = self.watched().unwrap_or([fighter.x, fighter.y]);
-    self.pointer.choose(fighter.slot, fighter.role);
     let charging = fighter.pressed && fighter.charge > 0;
     let charge = charging.then(|| u16::try_from(fighter.charge).unwrap_or(u16::MAX));
     self.pointer.step(charge, energy.unwrap_or(fighter.energy));
