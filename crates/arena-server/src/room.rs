@@ -119,8 +119,8 @@ impl Room {
     }
   }
 
-  /// Takes the map or the mode of `change` in the settings, and starts a new round of the world on
-  /// it at once as the change of the player `by`, when he is the creator of the room and the game
+  /// Takes the map or the mode of `change` in the settings, and makes it in the world as the change
+  /// of the player `by`, when he is the creator of the room and the game
   /// holds the map, and else gives why not and changes nothing. Gives the new setting, as the
   /// server prints it.
   pub(crate) fn change(&mut self, by: Id, change: Change) -> Result<String, Declined> {

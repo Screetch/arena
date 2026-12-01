@@ -731,23 +731,14 @@ fn a_round_ends_at_the_kill_that_brings_a_fighter_to_the_limit() {
 }
 
 /// A change of the map or of the mode by the fighter, after its kill and while its shots fly and
-/// stain the map, and a hand sticks one of them in the map, starts a new round at once: each
-/// fighter rises at one of the [`SPAWNS`] with its full life, no kill and no death of
-/// [`Mode::DeathMatch`] and its points, the shots, the effects, the drops in flight and the takes
-/// end, the packs of a new world stand, and the next step logs the line of the change first. A
-/// change of the map ends the stuck shots and the stains too, and a change of the mode keeps them.
-/// A world from a copy of the state before the change, which gets the same change, gives the same
-/// steps and the same state.
+/// stain the map, and a hand sticks one of them in the map, moves no fighter, keeps the kills, the
+/// deaths and the points of each fighter and the shots in flight, and the next step logs the line
+/// of the change first. A change of the map ends the stuck shots and the stains, and its line ends
+/// the round, while a change of the mode keeps them, and its line ends no round. A world from a
+/// copy of the state before the change, which gets the same change, gives the same steps and the
+/// same state.
 #[test]
-fn a_change_of_the_map_or_of_the_mode_starts_a_new_round_at_once() {
-  let mut fresh = World::new(FIRST, Seeded::new(1));
-  fresh.place(Placing::Spots);
-  for _ in 0..40 {
-    fresh.frame();
-  }
-  let points = |world: &World<Seeded>| -> Vec<_> {
-    world.packs().iter().map(|pack| (pack.kind, pack.x, pack.y)).collect()
-  };
+fn a_change_of_the_map_ends_the_marks_of_the_old_map_and_moves_no_fighter() {
   let changes = [
     (Change::Map(FIRST), Line::ChangedMap(ME), "changed the map", false),
     (Change::Mode(Mode::DeathMatch), Line::ChangedMode(ME), "changed the mode", true),
@@ -767,27 +758,19 @@ fn a_change_of_the_map_or_of_the_mode_starts_a_new_round_at_once() {
     }
     world.state.stuck.push(world.shots()[0].clone());
     assert_eq!(tally(&world), [(1, 0, 100), (0, 1, -50), (0, 0, 0), (0, 1, -50)]);
+    let (fighters, shots) = (world.fighters().clone(), world.shots().to_vec());
     let mut copy = World::from_state(FIRST, world.state().clone());
     world.change(ME, change);
     copy.change(ME, change);
-    assert_eq!(tally(&world), [(0, 0, 100), (0, 0, -50), (0, 0, 0), (0, 0, -50)]);
-    for fighter in world.fighters().values() {
-      let risen = (fighter.life, fighter.down_time, fighter.safe, fighter.last_hit);
-      assert_eq!(risen, (fighter.most(), 0, 10, None), "{fighter:?}");
-      assert!(SPAWNS.contains(&[fighter.x, fighter.y]), "{fighter:?}");
-    }
-    assert!(world.shots().is_empty() && world.state().bursts.is_empty());
-    assert!(world.effects().is_empty() && world.drops().live().is_empty());
-    assert!(world.takes().is_empty());
+    assert_eq!((world.fighters(), world.shots()), (&fighters, &shots[..]));
     let marks = (!world.stuck().is_empty(), !world.drops().stamps().is_empty());
     assert_eq!(marks, (marked, marked));
-    assert_eq!(points(&world), points(&fresh));
     let started = bout(&mut world, firing, step + 1);
     assert_eq!(bout(&mut copy, firing, step + 1), started);
     assert_eq!(copy.state(), world.state());
     assert_eq!(started.first(), Some(&Start::Line(line)));
     let said = (line.subject(), line.verb(), line.object(), line.ends_round());
-    assert_eq!(said, (Some(ME), verb, None, true));
+    assert_eq!(said, (Some(ME), verb, None, !marked));
   }
 }
 
@@ -951,15 +934,16 @@ fn the_order_of_the_ids_rules_each_step_and_not_the_order_of_adding() {
 
 /// A world with no fighter that starts what each step of another world lists, after the same step,
 /// holds the same effects, the same drops and the same takes of packs: the line of the log of a
-/// fighter that falls out of the world plays nothing there, the new round of a change of the map
-/// ends the effects, the drops in flight and the takes, and its line ends the stains.
+/// fighter that falls out of the world plays nothing there, the line of a change of the map ends
+/// the stains, and the new round at the end of its pause ends the effects, the drops in flight
+/// and the takes.
 #[test]
 fn a_world_that_starts_what_a_step_lists_holds_the_same_effects_drops_and_takes() {
   let (mut source, mut shown) =
     (World::new(FIRST, Seeded::new(5)), World::new(FIRST, Seeded::new(9)));
   source.place(Placing::Spots);
   let (mut kinds, mut changed) = ([0; 6], false);
-  for step in 0..300 {
+  for step in 0..1100 {
     if step == 200 {
       fighter(&mut source.state).y = 99_999.0;
     }

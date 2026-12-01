@@ -985,14 +985,13 @@ fn lines(state: &State) -> Vec<Line> {
 }
 
 /// The creator kills the other player, then changes the mode of the room to each mode, then its map
-/// to the one that it plays already. Each change starts a new round at once, of which both players
-/// see the same state: the step of the change logs its line first, and each fighter stands at one
-/// of the [`SPAWNS`] with its full life. The kill of the creator stays in [`Mode::TeamDeathMatch`],
-/// whose new round sets no kill to 0, and goes at the next change, to [`Mode::LastManStanding`],
-/// whose new round sets the kills to 0. In a mode of teams, the creator, who entered first, is red,
-/// and the other player blue, and in another mode no fighter has a team.
+/// to the one that it plays already. Both players see the same state of each change, whose step
+/// logs its line first, and the kill of the creator stays. A change of the mode ends no round, so
+/// no pause plays, and a change of the map ends the round with no winner and starts a pause of 20
+/// seconds. In a mode of teams, the creator, who entered first, is red, and the other player blue,
+/// and in another mode no fighter has a team.
 #[tokio::test]
-async fn a_change_of_the_mode_or_of_the_map_by_the_creator_starts_a_new_round_at_once() {
+async fn a_change_of_the_mode_or_of_the_map_by_the_creator_keeps_the_kills_and_splits_the_teams() {
   let address = started().await;
   let (mut one, creator) = signed(address, "One").await;
   lobby(&mut one).await;
@@ -1005,14 +1004,14 @@ async fn a_change_of_the_mode_or_of_the_map_by_the_creator_starts_a_new_round_at
   send(&mut one, &Client::Intents(Steps { sequence: 1, intents: [firing; REPEATS] })).await;
   until(&mut one, |state| fighters(&state.shared)[&creator].kills == 1).await;
   let changes = [
-    (Change::Mode(Mode::TeamDeathMatch), Line::ChangedMode(creator), [RED, BLUE], 1),
+    (Change::Mode(Mode::TeamDeathMatch), Line::ChangedMode(creator), [RED, BLUE], 0),
     (Change::Mode(Mode::LastManStanding), Line::ChangedMode(creator), [None, None], 0),
     (Change::Mode(Mode::TeamDeathMatchNoRespawn), Line::ChangedMode(creator), [RED, BLUE], 0),
     (Change::Mode(Mode::CaptureTheFlag), Line::ChangedMode(creator), [RED, BLUE], 0),
     (Change::Mode(Mode::DeathMatch), Line::ChangedMode(creator), [None, None], 0),
-    (Change::Map(MapId(0)), Line::ChangedMap(creator), [None, None], 0),
+    (Change::Map(MapId(0)), Line::ChangedMap(creator), [None, None], 20),
   ];
-  for (change, line, teams, kills) in changes {
+  for (change, line, teams, seconds) in changes {
     send(&mut one, &Client::Change(change)).await;
     let logged = move |state: &State| lines(state).contains(&line);
     let (first, second) = tokio::join!(until(&mut one, logged), until(&mut two, logged));
@@ -1020,14 +1019,9 @@ async fn a_change_of_the_mode_or_of_the_map_by_the_creator_starts_a_new_round_at
     let step = first.shared.starts.iter().find(|started| started.contains(&Start::Line(line)));
     assert_eq!(step.and_then(|started| started.first()), Some(&Start::Line(line)));
     let all = fighters(&first.shared);
-    for (id, fighter) in &all {
-      let kills = if *id == creator { kills } else { 0 };
-      let risen = (fighter.life, fighter.kills, fighter.down_time);
-      assert_eq!(risen, (fighter.most(), kills, 0), "{change:?}");
-      let spawned = SPAWNS.iter().any(|&[x, _]| fighter.x.to_bits() == x.to_bits());
-      assert!(spawned, "{:?}", [fighter.x, fighter.y]);
-    }
+    assert_eq!(all[&creator].kills, 1, "{change:?}");
     assert_eq!(all.values().map(|fighter| fighter.team).collect::<Vec<_>>(), teams, "{change:?}");
+    assert_eq!(first.shared.world.seconds_left(), seconds, "{change:?}");
   }
 }
 

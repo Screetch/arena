@@ -2,8 +2,8 @@
 //! the fights and the hits of its shots give to him, each team counts its points, and the death
 //! that leaves a team or a fighter last standing, or in a world with a limit of kills the kill that
 //! brings a fighter or a team to the points that win, ends the round, as its mode says. The end of
-//! a round starts a pause, and the next round starts at its end. A change of the map or of the
-//! mode starts a new round at once.
+//! a round starts a pause, and the next round starts at its end. A change of the map ends the round
+//! with no winner, and a change of the mode ends none.
 
 use super::{Chance, Fighter, Id, Line, Mode, Start, State, Team, TeamPoints, World};
 use crate::clip::FPS;
@@ -19,12 +19,15 @@ const PER_KILL: u32 = 10;
 /// [`Mode::LastManStanding`] gets: 100 points.
 const LAST_KILL: i64 = 1000;
 
-/// What the creator of the room of a world changes, which starts a new round at once.
+/// The seconds of the pause that a change of the map starts, in each mode.
+const MAP_PAUSE: u32 = 20;
+
+/// What the creator of the room of a world changes, as [`World::change`] says.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Change {
-  /// The map of the world, on which the new round plays.
+  /// The map of the world, which ends the round.
   Map(Map),
-  /// The mode of the world, whose rules the new round plays, as [`World::play`] says.
+  /// The mode of the world, whose rules the round plays from then on, as [`World::play`] says.
   Mode(Mode),
 }
 
@@ -69,16 +72,27 @@ impl<C: Chance> World<C> {
     self.state.limit = Some(kills);
   }
 
-  /// Starts a new round at once for the `change` of the fighter `by`, as the end of a pause does,
-  /// in the mode that the world plays after the change, also when the world plays that map
-  /// already or a pause plays, which then ends: the next step logs
-  /// [`Line::ChangedMap`] or [`Line::ChangedMode`] first. A new map takes the place of the old
-  /// one with no mark: the stuck shots and the stains of the old map end.
+  /// Makes the `change` of the fighter `by`, also to the map or the mode that the world plays
+  /// already: the next step logs [`Line::ChangedMap`] or [`Line::ChangedMode`] first. Each fighter
+  /// stays where it stands, with its life, its kills, its deaths and its points, and the fighters
+  /// split again in teams with the points of each team at 0, as [`World::play`] says.
+  ///
+  /// A change of the map ends the round with no winner, also during a pause: the new map takes
+  /// the place of the old one with no mark, since the stuck shots and the stains of the old map
+  /// end, and a pause of [`MAP_PAUSE`] seconds starts, in each mode, which counts the next step.
+  /// The pause plays and ends as after a win, as [`World::end_rounds_at`] says: the next round
+  /// starts at its last step, with what the mode sets to 0.
+  ///
+  /// A change of the mode ends no round, and a pause that plays goes on. A fighter takes the rule
+  /// of a rise of the new mode, as [`Mode::stays`] says, and the spawns of its new team at its next
+  /// rise.
   pub fn change(&mut self, by: Id, change: Change) {
     let line = match change {
       Change::Map(map) => {
         self.map = map;
         self.unmark();
+        self.play(self.state.mode);
+        self.state.pause = MAP_PAUSE * FPS;
         Line::ChangedMap(by)
       }
       Change::Mode(mode) => {
@@ -87,7 +101,6 @@ impl<C: Chance> World<C> {
       }
     };
     self.started.push(Start::Line(line));
-    self.restart();
   }
 
   /// Counts each line of the step: a death, and [`DEATH`] tenths of a point less, for the fighter

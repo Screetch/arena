@@ -7,7 +7,7 @@ effects, of the interface of the player and of the packs, the moves of the fight
 death of a fighter at 0 life, which keeps the animation of its death until it rises, whatever keys its player holds, and
 its return after 100 steps at a point of the map, or at the next round in a mode with no respawn, the packs of life and of death that the world places and that a
 fighter takes when he passes over one, the kills, the deaths and the points of each fighter, the points of each team, and the end of a round at the limit of
-kills of the world or at a change of its map or of its mode, and the lines of the log of the fights, which a step makes
+kills of the world or at a change of its map, and the lines of the log of the fights, which a step makes
 for each kill, each leave of the world, each take of a pack of death, each end of a round and each change of the map or
 of the mode; `crates/arena-protocol`, the messages between a client and the server and their codec;
 `crates/arena-server`, the server, which holds a lobby and rooms. A player who signs in enters the lobby, and the server
@@ -35,7 +35,7 @@ the round, else the death after which the blue team has none gives 1 point to th
 wins when the last fighters of both teams die at the same step. In Last Man Standing, the death after which at most one
 fighter is alive ends the round: when a shot killed the fighter that entered the room first among those that died at
 that step, its killer gets 100 points of its own, and the fighter alive wins the round, else that killer, else nobody.
-A round of Capture The Flag ends only at a change of its map or of its mode. The points of each team are one value of
+A round of Capture The Flag ends only at a change of its map. The points of each team are one value of
 the state of the world for each team, which travels to each client: only Team DeathMatch and Team DeathMatch w/ no
 respawn give points to a team yet. The mode is a part of the state of the world, so the shared simulation runs its rules on the server and in the prediction of the client. In Team DeathMatch,
 Team DeathMatch w/ no respawn and Capture The Flag, each fighter is in the blue team or in the red team, which the state
@@ -57,11 +57,15 @@ no point to a team. At the last step of the pause, each fighter comes back at a 
 with no death counted, the shots, the effects and the drops in flight end, and the packs place again. The new round sets to 0 the kills and the deaths of each fighter in DeathMatch
 and in Last Man Standing, and the points of the teams in Team DeathMatch, and nothing else: in each mode, the points of
 each fighter go on, and in Team DeathMatch w/ no respawn and in Capture The Flag, nothing goes back to 0. The next
-round starts at the next step. Its creator changes its map, to one of `MAPS`, or its mode: the room takes
-it in its settings, which the lobby lists at once, and its world starts a new round at once, as at the end of a pause, in the mode that it plays after the change,
-which sets the points of the teams to 0 when the mode changes, also on the map or in the mode that it plays already and during a pause, which then ends, and the step of the change logs `<name> changed the map` or
-`<name> changed the mode` first, with the name that the creator had then, in place of `<name> won the round`. A new map
-leaves no mark of the old one: its stuck shots and its stains end. The server refuses a change from a player who is not
+round starts at the next step. Its creator changes its map, to one of `MAPS`, or its mode, also to the map or the
+mode that it plays already: the room takes it in its settings, which the lobby lists at once, and the step of the change
+logs `<name> changed the map` or `<name> changed the mode` first, with the name that the creator had then. Each fighter
+stays where it stands, with its life, its kills, its deaths and its points, the fighters split again in teams, the
+first half in their order of entry red and the rest blue, and the points of the teams go back to 0. A change of the map
+ends the round with no winner, also during a pause, and starts a pause of 20 seconds in each mode, at whose end the next
+round starts as after a win. A change of the mode ends no round, and a pause that plays goes on: each fighter takes the
+rule of a rise of the new mode, and the spawns of its new team at its next rise. A new map leaves no mark of the old
+one: its stuck shots and its stains end. The server refuses a change from a player who is not
 the creator and a map out of `MAPS`, each with its reason, and changes nothing. The room sends the state of its world,
 which gives the kills, the deaths and the points of each fighter, the points of each team, the seconds left of a pause and the step of the world, which counts from the start of the world and goes on across the rounds, to its own players alone, goes to the player who entered it first
 after its creator when the creator leaves, and ends with its last player. It tells each of its players who plays in it,
@@ -150,7 +154,7 @@ that fighter and what it starts, its shots, its effects, the effects of its spec
 "HIT!" when one of its shots strikes another fighter, and it ends each of these starts that the server did not make, and
 each of these starts that a new round ends. It shows the rest about 100 ms in the past, as the server decided it:
 each other fighter, with a warp at the step of the warp and the return of each fighter at the step of a new
-round, at the end of a pause or at a change, what each other fighter starts, the hits of each shot, the lines of the log, the life of
+round, at the end of a pause, what each other fighter starts, the hits of each shot, the lines of the log, the life of
 the player, his veil and his death. Claude Code reads this file through `CLAUDE.md`, which holds only `@AGENTS.md`.
 
 The shape of the game is fixed, and each crate serves it:

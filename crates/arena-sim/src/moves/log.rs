@@ -1,6 +1,6 @@
 //! The lines of the log of the fights, which a step of the world makes as [`Start::Line`] for
-//! each kill, each leave of the world, each take of a doom and each end of a round, by the win of
-//! a fighter or of a team, with no winner, or by a change of the map or of the mode.
+//! each kill, each leave of the world, each take of a doom, each end of a round, by the win of a
+//! fighter or of a team, with no winner, or by a change of the map, and each change of the mode.
 //!
 //! [`Start::Line`]: super::Start::Line
 
@@ -35,9 +35,10 @@ pub enum Line {
   TeamWon(Team),
   /// The round ended with no winner.
   Ended,
-  /// The fighter, the creator of the room of the world, changed its map, and ended the round.
+  /// The fighter, the creator of the room of the world, changed its map, and ended the round with
+  /// no winner.
   ChangedMap(Id),
-  /// The fighter, the creator of the room of the world, changed its mode, and ended the round.
+  /// The fighter, the creator of the room of the world, changed its mode, which ends no round.
   ChangedMode(Id),
 }
 
@@ -102,12 +103,9 @@ impl Line {
     }
   }
 
-  /// Says whether the line ends the round: a win or an end with no winner, after which the pause of
-  /// the round plays, or a change, after which the next round starts at once.
+  /// Says whether the line ends the round: a win, an end with no winner or a change of the map,
+  /// after which the pause of the round plays.
   pub fn ends_round(self) -> bool {
-    matches!(
-      self,
-      Self::Won(_) | Self::TeamWon(_) | Self::Ended | Self::ChangedMap(_) | Self::ChangedMode(_)
-    )
+    matches!(self, Self::Won(_) | Self::TeamWon(_) | Self::Ended | Self::ChangedMap(_))
   }
 }

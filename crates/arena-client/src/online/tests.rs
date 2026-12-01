@@ -578,10 +578,10 @@ fn the_predicted_fighter_of_the_player_shows_at_the_point_where_the_server_raise
 }
 
 /// The server changes the mode of the room for the player, with no kill: the log shows the line of
-/// the change in his colour, the other fighter shows at once where it rose, and the predicted
-/// fighter of the player shows at the point where the server raised it.
+/// the change in his colour, the other fighter shows where it stood, since a change of the mode
+/// moves no fighter, and the predicted fighter of the player shows where the server holds it.
 #[test]
-fn a_change_of_the_mode_logs_its_line_and_shows_each_fighter_at_once_where_it_rose() {
+fn a_change_of_the_mode_logs_its_line_and_moves_no_fighter() {
   const FOE: Id = Id(9);
   let net = Net::new(Faults::default());
   {
@@ -593,20 +593,18 @@ fn a_change_of_the_mode_logs_its_line_and_shows_each_fighter_at_once_where_it_ro
   for _ in 0..30 {
     play(&mut session, &net, idle());
   }
+  let stood = server(&net, FOE).x.to_bits();
   net.borrow_mut().world().change(ME, Change::Mode(Mode::DeathMatch));
   for step in 0..60 {
     play(&mut session, &net, idle());
     let Some(scene) = session.scene() else { continue };
     let Some(last) = scene.feed.lines().back() else { continue };
-    let shown = &scene.fighters[&FOE];
     assert_eq!(
       (last.subject.as_deref().unwrap_or_default(), last.verb, last.colour),
       ("Player", "changed the mode", MINE)
     );
-    assert!(SPAWNS.iter().any(|&[x, _]| shown.x.to_bits() == x.to_bits()), "{}", shown.x);
-    let raised = server(&net, ME);
-    assert!(SPAWNS.iter().any(|&[x, _]| raised.x.to_bits() == x.to_bits()), "{raised:?}");
-    assert_eq!(session.me(), Some(&raised), "step {step}");
+    assert_eq!(scene.fighters[&FOE].x.to_bits(), stood);
+    assert_eq!(session.me(), Some(&server(&net, ME)), "step {step}");
     return;
   }
   panic!("the log shows the change");
@@ -620,16 +618,16 @@ fn air_jump(by: Id) -> Start {
 }
 
 /// A predicted effect of the player that the server confirms plays on, also through the win of a
-/// round, whose pause plays on, unless the server starts a new round at its step, at the end of a
-/// pause or at a change of the map or of the mode, which ends it.
+/// round or a change of the map, whose pause plays on, and a change of the mode, unless the server
+/// starts a new round at its step, at the end of a pause, which ends it.
 #[test]
 fn a_new_round_ends_each_effect_that_the_client_predicted_before_it() {
   let ends = [
     (Vec::new(), true),
     (vec![Start::Line(Line::Won(Id(9)))], true),
+    (vec![Start::Line(Line::ChangedMap(Id(9)))], true),
+    (vec![Start::Line(Line::ChangedMode(Id(9)))], true),
     (vec![Start::Round], false),
-    (vec![Start::Line(Line::ChangedMap(Id(9))), Start::Round], false),
-    (vec![Start::Line(Line::ChangedMode(Id(9))), Start::Round], false),
   ];
   for (end, plays) in ends {
     let mut forecast = super::forecast::Forecast::new(ME);

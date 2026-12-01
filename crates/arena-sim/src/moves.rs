@@ -359,7 +359,7 @@ pub enum Start {
   /// A line of the log of the fights, which plays nothing in a world but the end of the stuck shots
   /// and of the stains at a change of the map.
   Line(Line),
-  /// The start of a new round, at the end of the pause of the last round or at a change, as
+  /// The start of a new round, at the end of the pause of the last round, as
   /// [`World::end_rounds_at`] says: the effects, the drops in flight and the takes of packs end.
   Round,
 }
