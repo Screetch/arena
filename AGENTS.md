@@ -15,16 +15,26 @@ tells each player there the rooms, each with its settings, the names of the play
 its chat when he enters it, and the rooms and the players again each time they change. From the lobby, a player creates
 a room with its settings: its name, its mode, its limit of players, its limit of kills, its packs on or off and its map.
 The name loses the white space at its two ends, unless it is a control character, and holds 1 to 50 characters and no
-control character, a tab or a new line at an end too. Two rooms can hold the same name. The mode is DeathMatch. The
-limit of players is 4, 6, 8, 10, 12, 14 or 16, and the limit of kills is 10, 20, 40, 60, 80 or 100, as the lists
+control character, a tab or a new line at an end too. Two rooms can hold the same name. The mode is one of the
+five of `Mode` of `crates/arena-sim`, in this order: DeathMatch, Team DeathMatch, Team DeathMatch w/ no respawn, Capture
+The Flag and Last Man Standing. The limit of players is 4, 6, 8, 10, 12, 14 or 16, and the limit of kills is 10, 20, 40, 60, 80 or 100, as the lists
 `LIMITS` and `KILLS` of `crates/arena-protocol` say. The map is one of the list `MAPS` of `crates/arena-sim`, which
 holds the first map, "Grey map", alone. The server refuses a setting out of these rules with its reason, and the player
 stays in the lobby. A player also joins a room by its id, unless it is full or does not exist, or quick joins a room
-with a free place, else a new room with the default settings of `Settings::new` of `crates/arena-protocol`: 10 players,
-20 kills, packs and the first map, with a random name of two words that no other room holds. He says lines of at most
-200 characters to the players of the lobby. A leave takes him back to the lobby. Each room runs one game on the map of
-its settings, in the mode DeathMatch, for at most its limit of players, with packs only when its settings ask for them,
-and ends a round at the kill that brings a fighter to its limit of kills. A kill counts for its killer, and a fall out
+with a free place, else a new room with the default settings of `Settings::new` of `crates/arena-protocol`: DeathMatch,
+10 players, 20 kills, packs and the first map, with a random name of two words that no other room holds. He says lines of at most
+200 characters to the players of the lobby. A leave takes him back to the lobby. Each room runs one game on the map and
+in the mode of its settings, for at most its limit of players, with packs only when its settings ask for them, and ends
+a round at the kill that brings a fighter to its limit of kills, in each mode. The mode is a part of the state of the
+world, so the shared simulation runs its rules on the server and in the prediction of the client. In Team DeathMatch,
+Team DeathMatch w/ no respawn and Capture The Flag, each fighter is in the blue team or in the red team, which the state
+of its fighter carries to each client. A world that starts in one of these modes, or that changes to one, splits its
+fighters in the order in which they entered it: the first half, rounded down, is red, and the rest is blue. A fighter
+that enters later joins the team with fewer fighters, the blue team on a tie, and a leave moves nobody. A shot passes
+through each fighter of the team of its thrower, with no damage, no point and no "HIT!", and a fighter of a team rises
+at one of the four spawns of its team, at the left of the map for the blue team and at its right for the red team, which
+the chance of the world chooses. In DeathMatch and Last Man Standing, a fighter has no team and rises at one of the
+`SPAWNS` of `crates/arena-sim`. A kill counts for its killer, and a fall out
 of the world, a flight out of its top and a take of a pack of death count for nobody. Each fighter counts a death, and 5 points less, at each step where its life falls to 0, by any of these causes, and a tenth of a point for each point of damage of each hit of its shots on another fighter, a parried hit too, though a shield takes the damage of most shots. Its points can fall under 0, and its score, the one value that a client reads, is its points truncated toward 0. The step of that kill logs `<name>
 won the round`, with the name that the fighter had then, and each fighter then comes back at once at a point of the map
 with its full life and no kill, no death and no point, the shots, the effects and the drops in flight end, and the packs place again. The next

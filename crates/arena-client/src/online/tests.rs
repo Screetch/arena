@@ -583,7 +583,7 @@ fn a_change_of_the_mode_logs_its_line_and_shows_each_fighter_at_once_where_it_ro
   for _ in 0..30 {
     play(&mut session, &net, idle());
   }
-  net.borrow_mut().world().change(ME, Change::Mode);
+  net.borrow_mut().world().change(ME, Change::Mode(Mode::DeathMatch));
   for step in 0..60 {
     play(&mut session, &net, idle());
     let Some(scene) = session.scene() else { continue };

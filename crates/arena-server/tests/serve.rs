@@ -24,7 +24,7 @@ use arena_server::{Error, run, serve};
 use arena_sim::map::FIRST;
 use arena_sim::moves::{
   Fighter, Id, Impact, Intents, Key, Line, Pack, PackKind, Placing, SPAWNS, START, Spray, Start,
-  Take, World,
+  Take, Team, World,
 };
 use futures_util::{SinkExt, StreamExt};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -35,6 +35,9 @@ use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async};
 
 /// The longest wait of a test for the server, which a loaded machine does not cross.
 const LIMIT: Duration = Duration::from_secs(60);
+
+const BLUE: Option<Team> = Some(Team::Blue);
+const RED: Option<Team> = Some(Team::Red);
 
 /// The time after which the server takes out a client whose connection sends nothing, not even the
 /// pong of a ping.
@@ -984,10 +987,11 @@ fn lines(state: &State) -> Vec<Line> {
   state.shared.starts.iter().flatten().filter_map(line).collect()
 }
 
-/// The creator kills the other player, then changes the mode of the room, then its map, each the
-/// one that it plays already. Each change starts a new round at once, of which both players see the
-/// same state: the step of the change logs its line first, and each fighter stands at one of the
-/// [`SPAWNS`] with its full life and no kill.
+/// The creator kills the other player, then changes the mode of the room to each mode, then its map
+/// to the one that it plays already. Each change starts a new round at once, of which both players
+/// see the same state: the step of the change logs its line first, and each fighter stands at one
+/// of the [`SPAWNS`] with its full life and no kill. In a mode of teams, the creator, who entered
+/// first, is red, and the other player blue, and in another mode no fighter has a team.
 #[tokio::test]
 async fn a_change_of_the_mode_or_of_the_map_by_the_creator_starts_a_new_round_at_once() {
   let address = started().await;
@@ -1002,21 +1006,53 @@ async fn a_change_of_the_mode_or_of_the_map_by_the_creator_starts_a_new_round_at
   send(&mut one, &Client::Intents(Steps { sequence: 1, intents: [firing; REPEATS] })).await;
   until(&mut one, |state| fighters(&state.shared)[&creator].kills == 1).await;
   let changes = [
-    (Change::Mode(Mode::DeathMatch), Line::ChangedMode(creator)),
-    (Change::Map(MapId(0)), Line::ChangedMap(creator)),
+    (Change::Mode(Mode::TeamDeathMatch), Line::ChangedMode(creator), [RED, BLUE]),
+    (Change::Mode(Mode::LastManStanding), Line::ChangedMode(creator), [None, None]),
+    (Change::Mode(Mode::TeamDeathMatchNoRespawn), Line::ChangedMode(creator), [RED, BLUE]),
+    (Change::Mode(Mode::CaptureTheFlag), Line::ChangedMode(creator), [RED, BLUE]),
+    (Change::Mode(Mode::DeathMatch), Line::ChangedMode(creator), [None, None]),
+    (Change::Map(MapId(0)), Line::ChangedMap(creator), [None, None]),
   ];
-  for (change, line) in changes {
+  for (change, line, teams) in changes {
     send(&mut one, &Client::Change(change)).await;
     let logged = move |state: &State| lines(state).contains(&line);
     let (first, second) = tokio::join!(until(&mut one, logged), until(&mut two, logged));
     assert_eq!(first.shared, second.shared);
     let step = first.shared.starts.iter().find(|started| started.contains(&Start::Line(line)));
     assert_eq!(step.and_then(|started| started.first()), Some(&Start::Line(line)));
-    for fighter in fighters(&first.shared).values() {
+    let all = fighters(&first.shared);
+    for fighter in all.values() {
       assert_eq!((fighter.life, fighter.kills, fighter.down_time), (fighter.most(), 0, 0));
       let spawned = SPAWNS.iter().any(|&[x, _]| fighter.x.to_bits() == x.to_bits());
       assert!(spawned, "{:?}", [fighter.x, fighter.y]);
     }
+    assert_eq!(all.values().map(|fighter| fighter.team).collect::<Vec<_>>(), teams, "{change:?}");
+  }
+}
+
+/// A room plays the mode of its settings: in a mode of teams, its creator is blue, and the player
+/// who enters next red, and in another mode no fighter has a team.
+#[tokio::test]
+async fn a_room_plays_the_mode_of_its_settings_with_its_teams() {
+  let address = started().await;
+  let modes = [
+    (Mode::DeathMatch, [None, None]),
+    (Mode::TeamDeathMatch, [BLUE, RED]),
+    (Mode::TeamDeathMatchNoRespawn, [BLUE, RED]),
+    (Mode::CaptureTheFlag, [BLUE, RED]),
+    (Mode::LastManStanding, [None, None]),
+  ];
+  for ((mode, teams), id) in modes.into_iter().zip(1..) {
+    let (mut one, creator) = signed(address, &format!("One{id}")).await;
+    lobby(&mut one).await;
+    let settings = Settings { mode, ..Settings::new("Mine".to_owned()) };
+    assert_eq!(entered(&mut one, &Client::Create(settings)).await.settings.mode, mode);
+    let (mut two, other) = signed(address, &format!("Two{id}")).await;
+    lobby(&mut two).await;
+    entered(&mut two, &Client::Join(RoomId(id))).await;
+    let both = until(&mut one, |state| ids(state).len() == 2).await;
+    let all = fighters(&both.shared);
+    assert_eq!([creator, other].map(|id| all[&id].team), teams, "{mode:?}");
   }
 }
 

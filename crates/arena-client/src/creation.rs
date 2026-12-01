@@ -421,7 +421,7 @@ impl List {
       Self::Players => LIMITS.map(|limit| limit.to_string()).to_vec(),
       Self::Kills => KILLS.map(|kills| kills.to_string()).to_vec(),
       Self::Packs => vec!["Health packs".to_owned(), "No".to_owned()],
-      Self::Mode => MODES.map(|mode| named(mode).to_owned()).to_vec(),
+      Self::Mode => MODES.map(|mode| mode.name().to_owned()).to_vec(),
       Self::Map => maps().into_iter().map(|(_, name)| name.to_owned()).collect(),
     }
   }
@@ -432,7 +432,7 @@ impl List {
       Self::Players => settings.limit.to_string(),
       Self::Kills => settings.kills.to_string(),
       Self::Packs => if settings.packs { "Health packs" } else { "No" }.to_owned(),
-      Self::Mode => named(settings.mode).to_owned(),
+      Self::Mode => settings.mode.name().to_owned(),
       Self::Map => settings.map.map().map_or("", |(name, _)| name).to_owned(),
     }
   }
@@ -515,15 +515,9 @@ fn preview(settings: &Settings, hall: &Hall) -> Vec<Part> {
   mine.into_iter().chain(others).collect()
 }
 
-/// The rule of `mode` with its limit of `kills`.
+/// The rule of `mode` with its limit of `kills`, which each mode plays.
 fn rule(mode: Mode, kills: u8) -> String {
-  match mode {
-    Mode::DeathMatch => {
-      format!(
-        "DeathMatch: each fighter plays alone, and the first to {kills} kills wins the round."
-      )
-    }
-  }
+  format!("{}: the first fighter to {kills} kills wins the round.", mode.name())
 }
 
 /// The settings in one line, under the preview.
@@ -534,13 +528,6 @@ fn summary(settings: &Settings) -> String {
     "Players {}   ·   Kills {}   ·   Health packs {packs}   ·   {map}",
     settings.limit, settings.kills
   )
-}
-
-/// The full name of `mode`.
-pub(crate) fn named(mode: Mode) -> &'static str {
-  match mode {
-    Mode::DeathMatch => "DeathMatch",
-  }
 }
 
 /// Each map of the game, with its name.

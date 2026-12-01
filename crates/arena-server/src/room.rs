@@ -1,6 +1,7 @@
-//! A room of the server: one game of the shared simulation on the map of its settings, with its
-//! packs when its settings ask for them, its rounds to the limit of kills of its settings, the
-//! fighter of each of its players, the queue of the intents of each player, and the states to send.
+//! A room of the server: one game of the shared simulation on the map and in the mode of its
+//! settings, with its packs when its settings ask for them, its rounds to the limit of kills of its
+//! settings, the fighter of each of its players, the queue of the intents of each player, and the
+//! states to send.
 
 use std::collections::VecDeque;
 use std::mem;
@@ -47,15 +48,16 @@ struct Queue {
 }
 
 impl Room {
-  /// The room of `settings`, which [`settled`] checked, with no player. Its world places its packs
-  /// as `placing` says when the settings ask for packs, and else no pack, and ends a round when a
-  /// fighter reaches the limit of kills of the settings.
+  /// The room of `settings`, which [`settled`] checked, with no player. Its world plays the mode of
+  /// the settings, places its packs as `placing` says when the settings ask for packs, and else no
+  /// pack, and ends a round when a fighter reaches the limit of kills of the settings.
   ///
   /// [`settled`]: arena_protocol::settled
   #[expect(clippy::expect_used, reason = "settled checks that the game holds the map")]
   pub(crate) fn new(settings: Settings, placing: Placing) -> Self {
     let (map, world) = settings.map.map().expect("a map of the game");
     let mut world = World::new(world, Seeded::new(SEED));
+    world.play(settings.mode);
     if settings.packs {
       world.place(placing);
     }
@@ -70,10 +72,10 @@ impl Room {
   /// The name of the room with its settings, as the server prints them.
   pub(crate) fn told(&self) -> String {
     let Settings { name, mode, limit, kills, packs, .. } = &self.settings;
-    let (map, packs) = (self.map, if *packs { "on" } else { "off" });
+    let (mode, map, packs) = (mode.name(), self.map, if *packs { "on" } else { "off" });
     format!(
-      "{name} with the mode {mode:?}, the map {map}, {limit} players, {kills} kills and the \
-       packs {packs}"
+      "{name} with the mode {mode}, the map {map}, {limit} players, {kills} kills and the packs \
+       {packs}"
     )
   }
 
@@ -131,7 +133,7 @@ impl Room {
       }
       Change::Mode(mode) => {
         self.settings.mode = mode;
-        (moves::Change::Mode, format!("the mode {mode:?}"))
+        (moves::Change::Mode(mode), format!("the mode {}", mode.name()))
       }
     };
     self.world.change(by, changed);
