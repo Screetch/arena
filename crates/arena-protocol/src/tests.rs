@@ -2,7 +2,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use arena_sim::map::FIRST;
 use arena_sim::moves::{
-  Burst, Chance, Id, Intents, Key, Line, PackKind, Placing, Seeded, Spray, Start, Team, World,
+  Burst, Chance, Id, Intents, Key, Line, PackKind, Placing, Seeded, Spray, Start, Team, TeamPoints,
+  World,
 };
 
 use super::{
@@ -85,7 +86,9 @@ fn shared(world: &World<Seeded>, starts: &[Vec<Start>]) -> Shared {
 /// A message of each kind, and of each answer to a hello.
 fn messages() -> (Vec<Client>, Vec<Server>) {
   let (world, mut starts) = brawl(200);
-  starts[199].push(Start::Line(Line::Killed { by: Id(1), of: Id(2) }));
+  let ends = [Line::TeamWon(Team::Blue), Line::TeamWon(Team::Red), Line::Ended];
+  starts[199]
+    .extend([Line::Killed { by: Id(1), of: Id(2) }, ends[0], ends[1], ends[2]].map(Start::Line));
   assert!(!world.shots().is_empty() && !world.stuck().is_empty());
   let started = starts.concat();
   assert!(started.iter().any(|start| matches!(start, Start::Effect(_))));
@@ -153,6 +156,22 @@ fn each_message_encodes_and_decodes_to_an_equal_value() {
   for message in servers {
     assert_eq!(Server::decode(&message.encode()), Ok(message));
   }
+}
+
+/// The points of the teams travel with the state of a world: the bytes of a state end with the
+/// points of the blue and of the red team, which a client decodes as the server set them.
+#[test]
+fn the_points_of_the_teams_travel_with_the_state_of_a_world() {
+  let (world, starts) = brawl(60);
+  let mut bytes = postcard::to_allocvec(world.state()).expect("a state encodes");
+  assert_eq!(world.state().team_points(), TeamPoints::default());
+  assert_eq!(bytes.split_off(bytes.len() - 2), [0, 0]);
+  bytes.extend([30, 2]);
+  let state: arena_sim::moves::State<Seeded> = postcard::from_bytes(&bytes).expect("a state");
+  assert_eq!(state.team_points(), TeamPoints { blue: 30, red: 2 });
+  let shared = Shared { world: state, starts: starts[50..].to_vec(), names: names() };
+  let message = Server::State(State { applied: 4, shared });
+  assert_eq!(Server::decode(&message.encode()), Ok(message));
 }
 
 #[test]

@@ -6,6 +6,16 @@ use serde::{Deserialize, Serialize};
 
 use super::{Chance, Fighter, SPAWNS, World};
 
+/// The points of each team, which travel with the state of the world. Only a kill in
+/// [`Mode::TeamDeathMatch`] gives points to a team yet, as [`World::end_rounds_at`] says.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TeamPoints {
+  /// The points of the blue team.
+  pub blue: u32,
+  /// The points of the red team.
+  pub red: u32,
+}
+
 /// The set of rules of the rounds of a world.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Mode {
@@ -48,7 +58,25 @@ impl Mode {
   }
 }
 
+impl TeamPoints {
+  /// The points of `team`, which a caller changes.
+  pub(super) fn of(&mut self, team: Team) -> &mut u32 {
+    match team {
+      Team::Blue => &mut self.blue,
+      Team::Red => &mut self.red,
+    }
+  }
+}
+
 impl Team {
+  /// The name of the team, as a player reads it.
+  pub fn name(self) -> &'static str {
+    match self {
+      Self::Blue => "Blue",
+      Self::Red => "Red",
+    }
+  }
+
   /// The points of the map where a fighter of the team rises, at its feet: the first four of the
   /// [`SPAWNS`] for the blue team, and the last four for the red team.
   pub(super) fn spawns(self) -> &'static [[f64; 2]] {
@@ -62,10 +90,11 @@ impl Team {
 impl<C: Chance> World<C> {
   /// Plays the rules of `mode` from now on. In a mode of teams, the fighters split in their order
   /// of entry: the first half, rounded down, is red, and the rest is blue. In another mode, no
-  /// fighter has a team. Each fighter stays where it stands, and [`World::change`] starts a new
-  /// round in the new mode.
+  /// fighter has a team. The points of each team go back to 0. Each fighter stays where it stands,
+  /// and [`World::change`] starts a new round in the new mode.
   pub fn play(&mut self, mode: Mode) {
     self.state.mode = mode;
+    self.state.team_points = TeamPoints::default();
     let mut order: Vec<&mut Fighter> = self.state.fighters.values_mut().collect();
     order.sort_by_key(|fighter| fighter.entry);
     let half = order.len() / 2;

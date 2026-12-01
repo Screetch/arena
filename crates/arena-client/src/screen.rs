@@ -1419,7 +1419,7 @@ mod tests {
   fn killed(steps: u32) -> Feed {
     let names = BTreeMap::from([(Id(1), "Me".to_owned()), (Id(2), "Him".to_owned())]);
     let mut feed = Feed::default();
-    feed.add(Line::Killed { by: Id(1), of: Id(2) }, Id(1), &names);
+    feed.add(Line::Killed { by: Id(1), of: Id(2) }, Id(1), None, &names);
     for _ in 0..steps {
       feed.step();
     }

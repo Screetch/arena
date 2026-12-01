@@ -606,7 +606,9 @@ fn a_doom_that_the_player_takes_shows_its_line_in_the_log() {
     let feed = play.frame(play.last.unwrap_or(0.0) + 0.025, Quality::High).feed;
     net.borrow_mut().step();
     assert!(feed.said().is_none());
-    let line = |line: &crate::feed::Logged| (line.subject.clone(), line.verb, line.colour);
+    let line = |line: &crate::feed::Logged| {
+      (line.subject.clone().unwrap_or_default(), line.verb, line.colour)
+    };
     shown.push(feed.lines().iter().map(line).collect::<Vec<_>>());
     least = least.min(fighter(&play).life);
   }

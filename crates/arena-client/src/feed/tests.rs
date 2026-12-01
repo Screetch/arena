@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use arena_sim::moves::{Id, Line};
+use arena_sim::moves::{Id, Line, Team};
 
 use super::{Block, Feed, HURT, MINE, OTHER};
 use crate::font::{Family, Font};
@@ -19,10 +19,20 @@ fn fighters() -> BTreeMap<Id, String> {
 /// A line of the log as a check gives it: the names of its fighters, its verb and its colour.
 type Row = (&'static str, &'static str, &'static str, [u8; 3]);
 
+/// The width of `text` in units of a stage, 7 for each character, as a check measures it.
+fn width(text: &str, _: Font, _: f64) -> f64 {
+  7.0 * f64::from(u8::try_from(text.len()).expect("a short text"))
+}
+
 /// The rows of the log of `feed`.
 fn rows(feed: &Feed) -> Vec<(String, &'static str, String, [u8; 3])> {
   let row = |line: &super::Logged| {
-    (line.subject.clone(), line.verb, line.object.clone().unwrap_or_default(), line.colour)
+    (
+      line.subject.clone().unwrap_or_default(),
+      line.verb,
+      line.object.clone().unwrap_or_default(),
+      line.colour,
+    )
   };
   feed.lines().iter().map(row).collect()
 }
@@ -34,7 +44,7 @@ fn death(steps: u32, at: u32, line: Line, row: Row, said: Option<&str>) {
   let (mut feed, names) = (Feed::default(), fighters());
   for step in 1..=steps {
     if step == at {
-      feed.add(line, ME, &names);
+      feed.add(line, ME, None, &names);
     }
     feed.step();
     let logged = rows(&feed);
@@ -104,7 +114,7 @@ fn the_log_keeps_the_last_4_lines_and_a_new_kill_starts_its_message_again() {
     Line::Killed { by: Id(2), of: Id(3) },
   ];
   for line in lines {
-    feed.add(line, ME, &names);
+    feed.add(line, ME, None, &names);
     feed.step();
   }
   let wanted = [
@@ -117,7 +127,7 @@ fn the_log_keeps_the_last_4_lines_and_a_new_kill_starts_its_message_again() {
     wanted.map(|(a, verb, b, colour)| (a.to_owned(), verb, b.to_owned(), colour)).into();
   assert_eq!(rows(&feed), wanted);
   assert_eq!(feed.said().map(|said| (said.name.as_str(), said.age)), Some(("1", 5)));
-  feed.add(Line::Killed { by: ME, of: Id(4) }, ME, &names);
+  feed.add(Line::Killed { by: ME, of: Id(4) }, ME, None, &names);
   assert_eq!(feed.said().map(|said| (said.name.as_str(), said.age)), Some(("3", 0)));
 }
 
@@ -298,12 +308,10 @@ fn the_log_and_the_message_of_a_kill_draw_the_texts_of_each_shot_of_a_check() {
     .zip(1..)
     .map(|(name, id)| (Id(id), name.to_owned()))
     .collect();
-  let width =
-    |text: &str, _: Font, _: f64| 7.0 * f64::from(u8::try_from(text.len()).expect("a short text"));
   for shot in &SHOTS {
     let mut feed = Feed::default();
     for line in &LINES[..shot.lines] {
-      feed.add(*line, ME, &names);
+      feed.add(*line, ME, None, &names);
     }
     for _ in 0..shot.age {
       feed.step();
@@ -338,4 +346,49 @@ fn the_log_and_the_message_of_a_kill_draw_the_texts_of_each_shot_of_a_check() {
       );
     }
   }
+}
+
+/// A round that the team of the player wins logs `Blue team won the round` or `Red team won the
+/// round` in yellow, a round that the other team wins, or a win of a team while the player has no
+/// team, in grey, and a round that ends with no winner logs `The round ended` in grey, each with
+/// no message.
+#[test]
+fn a_round_won_by_a_team_logs_its_line_in_yellow_for_its_players_and_in_grey_else() {
+  let names = fighters();
+  let logged = |line: Line, team: Option<Team>| {
+    let mut feed = Feed::default();
+    feed.add(line, ME, team, &names);
+    let logged = feed.lines().iter().next().cloned().expect("the log holds the line");
+    (logged.subject, logged.verb, logged.object, logged.colour, feed.said().is_some())
+  };
+  let (blue, red) = (Some(Team::Blue), Some(Team::Red));
+  let team = |name: &str, colour| (Some(name.to_owned()), "won the round", None, colour, false);
+  assert_eq!(logged(Line::TeamWon(Team::Blue), blue), team("Blue team", MINE));
+  assert_eq!(logged(Line::TeamWon(Team::Red), red), team("Red team", MINE));
+  assert_eq!(logged(Line::TeamWon(Team::Red), blue), team("Red team", OTHER));
+  assert_eq!(logged(Line::TeamWon(Team::Blue), None), team("Blue team", OTHER));
+  let ended = (None, "The round ended", None, OTHER, false);
+  assert_eq!(logged(Line::Ended, blue), ended);
+  assert_eq!(logged(Line::Ended, None), ended);
+}
+
+/// The log draws the name of the team that won in bold and the rest of its line in the regular
+/// face, and the line of an end with no winner whole in the regular face, each aligned right, with
+/// a width of 7 units for each character.
+#[test]
+fn the_log_draws_the_name_of_a_team_in_bold_and_an_end_with_no_winner_in_the_regular_face() {
+  let mut feed = Feed::default();
+  feed.add(Line::TeamWon(Team::Blue), ME, Some(Team::Blue), &fighters());
+  feed.add(Line::Ended, ME, Some(Team::Blue), &fighters());
+  let drawn = texts(&feed.log([700, 500], width));
+  let wanted = [
+    ("Blue team", 533.95, 50.730_000_000_000_004, "#fbf09d", "bold 10px Arial"),
+    (" won the round", 596.95, 50.730_000_000_000_004, "#fbf09d", "10px Arial"),
+    ("The round ended", 589.95, 59.900_000_000_000_006, "#cccccc", "10px Arial"),
+  ];
+  let wanted: Vec<_> = wanted
+    .iter()
+    .map(|&(text, x, y, colour, font)| (text.to_owned(), x, y, colour.to_owned(), font.to_owned()))
+    .collect();
+  assert_eq!(drawn, wanted);
 }
