@@ -644,7 +644,7 @@ fn a_card_or_its_key_on_the_menu_sends_its_role_and_closes_the_menu_and_c_sends_
     stage.frame(now);
     intents(&script.borrow()).map(|(_, intents)| (intents.role, intents.slot, intents.keys))
   };
-  let picks: [(Pick, u8); 9] = [
+  let picks: [(Pick, u8); 12] = [
     (|stage| click(stage, [106.0, 112.0]), 1),
     (|stage| click(stage, [160.0, 112.0]), 2),
     (|stage| click(stage, [214.0, 112.0]), 3),
@@ -654,6 +654,9 @@ fn a_card_or_its_key_on_the_menu_sends_its_role_and_closes_the_menu_and_c_sends_
     (|stage| press(stage, &letter(KeyCode::Numpad2, "2")), 2),
     (|stage| press(stage, &letter(KeyCode::Digit3, "\"")), 3),
     (|stage| press(stage, &letter(KeyCode::Numpad3, "3")), 3),
+    (|stage| press(stage, &letter(KeyCode::Digit0, "\u{e0}")), 0),
+    (|stage| click(stage, [52.0, 112.0]), 0),
+    (|stage| press(stage, &letter(KeyCode::Numpad0, "0")), 0),
   ];
   let mut played = 0;
   for (pick, role) in picks {
@@ -669,13 +672,6 @@ fn a_card_or_its_key_on_the_menu_sends_its_role_and_closes_the_menu_and_c_sends_
     give(&mut stage, &up, false);
     played = role;
   }
-  press(&mut stage, &escape);
-  press(&mut stage, &letter(KeyCode::Digit0, "0"));
-  assert!(matches!(stage.showing(), Showing::Menu(..)));
-  click(&mut stage, [52.0, 112.0]);
-  assert!(matches!(stage.showing(), Showing::Play));
-  let sent = [step(&mut stage), step(&mut stage)];
-  assert_eq!(sent, [Some((3, 3, [false; 5])), Some((0, 3, [false; 5]))]);
 }
 
 /// The chosen card of the menu shows the role that the player asked last: the spectator on the

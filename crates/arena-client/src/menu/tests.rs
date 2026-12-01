@@ -863,8 +863,8 @@ fn the_cards_and_the_box_show_the_chosen_class_and_the_class_under_the_pointer()
 }
 
 /// A click on the card of a role, or its key of the row or of the numpad, picks that role, and a
-/// click on the card of the spectator, which a hand points to, picks the role 0. The key 0 picks
-/// nothing.
+/// click on the card of the spectator, which a hand points to, or the key 0 of the row or of
+/// the numpad, picks the role 0.
 #[test]
 fn a_card_or_its_key_picks_its_role_and_the_card_of_the_spectator_picks_the_role_0() {
   let one = players(1);
@@ -881,7 +881,8 @@ fn a_card_or_its_key_picks_its_role_and_the_card_of_the_spectator_picks_the_role
     (KeyCode::Numpad2, "2", Some(Picked::Role(2))),
     (KeyCode::Digit3, "\"", Some(Picked::Role(3))),
     (KeyCode::Numpad3, "3", Some(Picked::Role(3))),
-    (KeyCode::Digit0, "0", None),
+    (KeyCode::Digit0, "\u{e0}", Some(Picked::Role(0))),
+    (KeyCode::Numpad0, "0", Some(Picked::Role(0))),
   ];
   for (place, text, picked) in keys {
     assert_eq!(menu.key(PhysicalKey::Code(place), &Key::Character(text.into())), picked, "{text}");

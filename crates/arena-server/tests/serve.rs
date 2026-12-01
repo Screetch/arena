@@ -1220,3 +1220,234 @@ async fn a_change_from_another_player_or_to_a_map_out_of_the_game_is_declined() 
     assert_eq!(lines(&state(&mut one).await), []);
   }
 }
+
+/// The steps of a world in a second.
+const FPS: u64 = 40;
+
+/// A room with its creator, of the role 3, standing beside the other player, of the role 1.
+struct Duel {
+  one: Socket,
+  two: Socket,
+  creator: Id,
+  other: Id,
+  aim: [f64; 2],
+}
+
+/// Two players who sign in and enter a room in `mode` through the lobby, the creator first, and
+/// the point at which the creator aims to strike the other.
+async fn duel(address: SocketAddr, mode: Mode) -> Duel {
+  let (mut one, creator) = signed(address, "One").await;
+  lobby(&mut one).await;
+  entered(&mut one, &create("Mine")).await;
+  let (mut two, other) = signed(address, "Two").await;
+  lobby(&mut two).await;
+  entered(&mut two, &Client::Join(RoomId(1))).await;
+  let side = paired((&mut one, creator), (&mut two, other), RoomId(1)).await;
+  let aim = aimed(&side, creator);
+  if mode != Mode::DeathMatch {
+    send(&mut one, &Client::Change(Change::Mode(mode))).await;
+    until(&mut one, |state| lines(state).contains(&Line::ChangedMode(creator))).await;
+  }
+  Duel { one, two, creator, other, aim }
+}
+
+/// A player who signs in as `name`, enters the room 1, and sends once the intents that ask `role`.
+/// He is a spectator until his fighter enters.
+async fn watcher(address: SocketAddr, name: &str, role: u8) -> (Socket, Id) {
+  let (mut socket, id) = signed(address, name).await;
+  lobby(&mut socket).await;
+  entered(&mut socket, &Client::Join(RoomId(1))).await;
+  let intents = [still(role); REPEATS];
+  send(&mut socket, &Client::Intents(Steps { sequence: 1, intents })).await;
+  (socket, id)
+}
+
+/// Sends from `socket` the intents `firing` once for each state, until the fighter `target` is
+/// down, and gives that state with the last sequence that it sent. Each state that comes holds
+/// each player of `watching` as a spectator who counts nothing and whom no start of the step
+/// names.
+async fn felled(socket: &mut Socket, firing: Intents, target: Id, watching: &[Id]) -> (State, u32) {
+  let waited = async {
+    let mut sequence = 1;
+    loop {
+      sequence += 1;
+      send(socket, &Client::Intents(Steps { sequence, intents: [firing; REPEATS] })).await;
+      let state = state(socket).await;
+      let world = World::from_state(FIRST, state.shared.world.clone());
+      let starts = format!("{:?}", state.shared.starts);
+      for id in watching {
+        let one = &world.spectators()[id];
+        assert_eq!((one.kills, one.deaths, one.points), (0, 0, 0));
+        assert!(!starts.contains(&format!("{id:?}")), "{starts}");
+      }
+      if world.fighters().get(&target).is_some_and(Fighter::downed) {
+        return (state, sequence);
+      }
+    }
+  };
+  timeout(LIMIT, waited).await.expect("the target falls in time")
+}
+
+/// In a room in `mode`, whose pause lasts `pause` seconds, a spectator that asks the role 2 while
+/// the creator and the other player fight stays a spectator through the round and through the
+/// pause that the death of the other player starts, and his fighter enters in the role 2, with the
+/// full life of that role, at the step that starts the next round, with the two others and, in a
+/// mode of teams, in a team.
+async fn a_spectator_waits(mode: Mode, pause: u64, teams: bool) {
+  let address = started().await;
+  let Duel { mut one, mut two, other, aim, .. } = duel(address, mode).await;
+  send(&mut two, &Client::Intents(Steps { sequence: 2, intents: [still(1); REPEATS] })).await;
+  kept(two);
+  let (three, bench) = watcher(address, "Three", 2).await;
+  kept(three);
+  until(&mut one, |state| spectators(state).contains(&bench)).await;
+  let firing = Intents { keys: [false; 5], aim, button: true, slot: 2, role: 3 };
+  let (dead, _) = felled(&mut one, firing, other, &[bench]).await;
+  assert!((1..=pause).contains(&u64::from(dead.shared.world.seconds_left())));
+  let risen = until(&mut one, |state| {
+    let held = spectators(state).contains(&bench);
+    assert!(!held || state.shared.world.seconds_left() > 0);
+    !held
+  })
+  .await;
+  assert!(risen.shared.world.step() - dead.shared.world.step() >= pause * FPS * 9 / 10);
+  assert_eq!(risen.shared.world.seconds_left(), 0);
+  let all = fighters(&risen.shared);
+  assert_eq!(all.len(), 3);
+  assert_eq!((all[&bench].role, all[&bench].life), (2, 150));
+  assert_eq!(all[&bench].team.is_some(), teams);
+  assert!(spectators(&risen).is_empty());
+}
+
+/// In [`Mode::LastManStanding`], a spectator waits for the next round, which starts after a pause
+/// of 10 seconds.
+#[tokio::test]
+async fn a_spectator_waits_for_the_next_round_in_last_man_standing() {
+  a_spectator_waits(Mode::LastManStanding, 10, false).await;
+}
+
+/// In [`Mode::TeamDeathMatchNoRespawn`], a spectator waits for the next round, which starts after a
+/// pause of 20 seconds.
+#[tokio::test]
+async fn a_spectator_waits_for_the_next_round_in_team_deathmatch_with_no_respawn() {
+  a_spectator_waits(Mode::TeamDeathMatchNoRespawn, 20, true).await;
+}
+
+/// In a room in [`Mode::DeathMatch`], a spectator who asks the role 2 only during the pause that a
+/// change of the map of its creator starts stays a spectator through the pause, and his fighter
+/// enters at the step that starts the next round.
+#[tokio::test]
+async fn a_spectator_that_asks_a_role_during_a_pause_enters_at_the_next_round() {
+  let address = started().await;
+  let (mut one, creator) = signed(address, "One").await;
+  lobby(&mut one).await;
+  entered(&mut one, &create("Mine")).await;
+  fight(&mut one, creator, 1, 1).await;
+  let (mut two, other) = watcher(address, "Two", 0).await;
+  until(&mut two, |state| spectators(state).contains(&other)).await;
+  send(&mut one, &Client::Change(Change::Map(MapId(0)))).await;
+  kept(one);
+  let paused = until(&mut two, |state| state.shared.world.seconds_left() > 0).await;
+  send(&mut two, &Client::Intents(Steps { sequence: 2, intents: [still(2); REPEATS] })).await;
+  let risen = until(&mut two, |state| {
+    let held = spectators(state).contains(&other);
+    assert!(!held || state.shared.world.seconds_left() > 0);
+    !held
+  })
+  .await;
+  assert!(risen.shared.world.step() - paused.shared.world.step() >= 20 * FPS * 9 / 10);
+  assert_eq!(risen.shared.world.seconds_left(), 0);
+  assert_eq!(fighters(&risen.shared)[&other].role, 2);
+}
+
+/// In Last Man Standing, the creator kills the other player, whose player asked the role 2 before,
+/// while a third fighter stands apart. The round goes on, as two fighters live, so the dead one
+/// lies down in the role 1, then watches. A change of the map starts a pause in which the creator,
+/// who asks the role 2, keeps the role 3. At the step that starts the next round, the three
+/// fighters rise: the two who asked the role 2 in it, with its full life and its first weapon, and
+/// the third in his own.
+#[tokio::test]
+async fn a_fighter_of_last_man_standing_watches_after_its_death_and_rises_in_its_last_role() {
+  let address = started().await;
+  let Duel { mut one, mut two, creator, other, aim } = duel(address, Mode::DeathMatch).await;
+  send(&mut two, &Client::Intents(Steps { sequence: 2, intents: [still(2); REPEATS] })).await;
+  kept(two);
+  let (mut three, third) = signed(address, "Three").await;
+  lobby(&mut three).await;
+  entered(&mut three, &Client::Join(RoomId(1))).await;
+  let mut standing = fight(&mut three, third, 1, 1).await;
+  let x = fighters(&standing.shared)[&creator].x;
+  while (fighters(&standing.shared)[&third].x - x).abs() < 400.0 {
+    send(&mut three, &Client::Leave).await;
+    assert!(matches!(told(&mut three).await, Server::Lobby(_)));
+    entered(&mut three, &Client::Join(RoomId(1))).await;
+    standing = fight(&mut three, third, 1, 1).await;
+  }
+  kept(three);
+  send(&mut one, &Client::Change(Change::Mode(Mode::LastManStanding))).await;
+  until(&mut one, |state| lines(state).contains(&Line::ChangedMode(creator))).await;
+  let firing = Intents { keys: [false; 5], aim, button: true, slot: 2, role: 3 };
+  let (_, sent) = felled(&mut one, firing, other, &[]).await;
+  send(&mut one, &Client::Intents(Steps { sequence: sent + 1, intents: [still(2); REPEATS] }))
+    .await;
+  let mut seen = Vec::new();
+  let mut watch = |state: &State| {
+    let all = fighters(&state.shared);
+    let two = match all.get(&other) {
+      Some(fighter) if fighter.downed() => "down",
+      Some(_) => "up",
+      None => "watching",
+    };
+    seen.push((all[&creator].role, two));
+    two
+  };
+  let watching = until(&mut one, |state| watch(state) == "watching").await;
+  assert_eq!(watching.shared.world.seconds_left(), 0);
+  assert_eq!(fighters(&watching.shared).len(), 2);
+  send(&mut one, &Client::Change(Change::Map(MapId(0)))).await;
+  let risen = until(&mut one, |state| watch(state) == "up").await;
+  seen.dedup();
+  assert_eq!(seen, [(3, "down"), (3, "watching"), (2, "up")]);
+  assert_eq!(risen.shared.world.seconds_left(), 0);
+  let all = fighters(&risen.shared);
+  for id in [creator, other] {
+    let fighter = &all[&id];
+    assert_eq!((fighter.role, fighter.life, fighter.weapon), (2, 150, 4));
+  }
+  assert_eq!((all[&third].role, all[&third].life), (1, 100));
+}
+
+/// In Last Man Standing, a spectator whose player holds the card of the spectator stays one through
+/// the round, the pause and the next round. The creator, who kills the other player and asks the
+/// card in the pause, becomes a spectator at the step that starts the next round, with the points
+/// of his fighter, while the other player rises in the role 2 that he asked.
+#[tokio::test]
+async fn the_card_of_the_spectator_keeps_a_spectator_and_benches_a_fighter_at_the_next_round() {
+  let address = started().await;
+  let Duel { mut one, mut two, creator, other, aim } = duel(address, Mode::LastManStanding).await;
+  send(&mut two, &Client::Intents(Steps { sequence: 2, intents: [still(2); REPEATS] })).await;
+  kept(two);
+  let (three, idle) = watcher(address, "Three", 0).await;
+  kept(three);
+  until(&mut one, |state| spectators(state).contains(&idle)).await;
+  let firing = Intents { keys: [false; 5], aim, button: true, slot: 2, role: 3 };
+  let (_, sent) = felled(&mut one, firing, other, &[idle]).await;
+  send(&mut one, &Client::Intents(Steps { sequence: sent + 1, intents: [still(0); REPEATS] }))
+    .await;
+  let mut points = 0;
+  let risen = until(&mut one, |state| {
+    let all = fighters(&state.shared);
+    points = all.get(&creator).map_or(points, |fighter| fighter.points);
+    all.get(&other).is_some_and(|fighter| !fighter.downed())
+  })
+  .await;
+  let world = World::from_state(FIRST, risen.shared.world.clone());
+  assert_eq!(world.fighters().keys().copied().collect::<Vec<_>>(), [other]);
+  assert_eq!(world.fighters()[&other].role, 2);
+  let benched = &world.spectators()[&creator];
+  assert_eq!((benched.role(), benched.kills, benched.deaths, benched.points), (0, 0, 0, points));
+  assert!(points > 0);
+  for _ in 0..10 {
+    assert_eq!(spectators(&state(&mut one).await), BTreeSet::from([creator, idle]));
+  }
+}
