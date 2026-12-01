@@ -424,7 +424,8 @@ async fn until(socket: &mut Socket, done: impl Fn(&[Heard]) -> bool) -> Vec<Hear
   heard
 }
 
-/// Says whether a state after the welcome holds the fighter that the welcome gives. It fails at
+/// Says whether a state after the welcome holds the player that the welcome gives, who enters
+/// as a spectator. It fails at
 /// once when the server does not let the player join, or ends the connection.
 fn joined(heard: &[Heard]) -> bool {
   let mut messages = heard.iter().filter_map(|heard| match heard {
@@ -440,7 +441,8 @@ fn joined(heard: &[Heard]) -> bool {
   };
   messages.any(|message| match message {
     Server::State(state) => {
-      World::from_state(FIRST, state.shared.world).fighters().contains_key(&player)
+      let world = World::from_state(FIRST, state.shared.world);
+      world.spectators().contains_key(&player) || world.fighters().contains_key(&player)
     }
     _ => false,
   })
