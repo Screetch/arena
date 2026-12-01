@@ -296,6 +296,9 @@ pub struct Fighter {
   figure: Clip,
   intents: Intents,
   held: [bool; 5],
+  /// The keys and the button that the pause at the end of a round let go while its player held
+  /// them: each acts again only once its player lets it go and presses it again.
+  numb: ([bool; 5], bool),
   thrust: bool,
   /// The key of a weapon that it asked while it was down, which it does not take until it asks
   /// another.
@@ -499,6 +502,7 @@ impl Fighter {
       figure: Clip::figure(),
       intents,
       held: [false; 5],
+      numb: ([false; 5], false),
       thrust: false,
       dropped: None,
       entry: 0,
@@ -969,9 +973,14 @@ impl<C: Chance> World<C> {
         let mut gained = 0;
         for (&id, target) in &mut *fighters {
           let (x, y) = (shot.clip.x, shot.clip.y);
-          let mate = team.is_some() && target.team == team;
-          let shielded = target.life == 0 || target.safe != 0 || mate;
-          if id == shot.by || shielded || !target.near(x, y) || !shot.hits(id, target, hand) {
+          let spared = team.is_some() && target.team == team;
+          let shielded = target.life == 0 || target.safe != 0;
+          if id == shot.by
+            || spared
+            || shielded
+            || !target.near(x, y)
+            || !shot.hits(id, target, hand)
+          {
             continue;
           }
           let (cue, burst) = shot.hurt(id, target);
@@ -1007,7 +1016,8 @@ impl<C: Chance> Turn<'_, C> {
   /// Takes the intents of the fighter: its role, its weapon, its aim, its keys and its button. A
   /// fighter that is down, or that the pause at the end of a round holds, takes no role and no
   /// weapon, and drops the weapon that it asks then. The pause lets go each of its keys and its
-  /// button, so the first step after it takes the keys and the button that are held.
+  /// button, and a key or the button that its player holds through the pause acts again only once
+  /// he lets it go and presses it again, so a held key starts nothing at the first step after it.
   fn heed(&mut self) {
     let (intents, fighter) = (self.fighter.intents, &mut *self.fighter);
     let stands = fighter.life != 0 && !self.paused;
@@ -1023,8 +1033,16 @@ impl<C: Chance> Turn<'_, C> {
       }
     }
     [self.fighter.aim_x, self.fighter.aim_y] = intents.aim;
-    let (keys, button) =
-      if self.paused { ([false; 5], false) } else { (intents.keys, intents.button) };
+    if self.paused {
+      self.fighter.numb = ([true; 5], true);
+    }
+    let (numb, numb_button) = &mut self.fighter.numb;
+    *numb_button &= intents.button;
+    let button = intents.button && !*numb_button;
+    let keys = std::array::from_fn(|at| {
+      numb[at] &= intents.keys[at];
+      intents.keys[at] && !numb[at]
+    });
     let special = Key::Special as usize;
     let held = std::mem::replace(&mut self.fighter.held, keys)[special];
     if keys[special] && !held {

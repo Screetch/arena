@@ -33,7 +33,8 @@ pub enum Change {
 
 impl<C: Chance> World<C> {
   /// Ends a round with the limit of `kills` kills, from now on. In [`Mode::DeathMatch`], the step
-  /// where a kill brings a fighter to `kills` kills ends it and logs [`Line::Won`] last. In
+  /// where a kill brings a fighter to exactly `kills` kills ends it and logs [`Line::Won`] last,
+  /// and a kill past the limit, after a lower limit, ends nothing. In
   /// [`Mode::TeamDeathMatch`], each kill gives [`PER_KILL`] points to the team of its killer, and
   /// the step where a kill brings a team to `kills` times [`PER_KILL`] points ends it and logs
   /// [`Line::TeamWon`] last. No other mode ends a round at a kill. Only a kill counts: a flight out
@@ -53,8 +54,10 @@ impl<C: Chance> World<C> {
   /// The step that ends a round starts a pause of [`Mode::pause`] seconds of [`FPS`] steps, which
   /// counts that step, and [`State::seconds_left`] gives its seconds left. While it plays, each
   /// fighter takes its aim and no other intent: its keys and its button count as let go, and it
-  /// takes no weapon and no role. A fighter that is down stays down, and a death still counts for
-  /// its fighter, but for no mode: it ends no round and gives no point to a team.
+  /// takes no weapon and no role. A key or the button that its player holds through the pause acts
+  /// again only once he lets it go and presses it again. A fighter that is down stays down, and a
+  /// death still counts for its fighter, but for no mode: it ends no round and gives no point to a
+  /// team.
   ///
   /// At the last step of the pause, each fighter rises as after a death, at a spawn of its team,
   /// else at one of the [`SPAWNS`], with its full life and with no death counted, the shots, the
@@ -129,14 +132,13 @@ impl<C: Chance> World<C> {
       if !playing || won.is_some() {
         continue;
       }
-      let wins =
-        |count: u32, per: u32| limit.is_some_and(|limit| count >= limit.saturating_mul(per));
       won = match (*mode, killer.team) {
-        (Mode::DeathMatch, _) => wins(killer.kills, 1).then_some(Line::Won(*by)),
+        (Mode::DeathMatch, _) => (*limit == Some(killer.kills)).then_some(Line::Won(*by)),
         (Mode::TeamDeathMatch, Some(team)) => {
           let points = team_points.of(team);
           *points += PER_KILL;
-          wins(*points, PER_KILL).then_some(Line::TeamWon(team))
+          let wins = limit.is_some_and(|limit| *points >= limit.saturating_mul(PER_KILL));
+          wins.then_some(Line::TeamWon(team))
         }
         _ => None,
       };
@@ -229,16 +231,26 @@ impl<C> State<C> {
 
 impl Fighter {
   /// Comes back as a new fighter of its role and of its team that rises, with its points, and with
-  /// its kills and its deaths unless `tallies` sets them to 0. It keeps its intents, so a key that
-  /// it holds plays nothing again, and it takes the weapon that it asks only once it asks another,
-  /// as after a death.
+  /// its kills and its deaths unless `tallies` sets them to 0. It keeps its intents and the keys
+  /// and the button that the pause let go, so a key that it holds plays nothing again, and it takes
+  /// the weapon that it asks only once it asks another, as after a death.
   fn renew(&mut self, tallies: bool, chance: &mut impl Chance) {
-    let (intents, held, team, entry, points) =
-      (self.intents, self.held, self.team, self.entry, self.points);
+    let (intents, held, numb) = (self.intents, self.held, self.numb);
+    let (team, entry, points) = (self.team, self.entry, self.points);
     let (kills, deaths) = if tallies { (0, 0) } else { (self.kills, self.deaths) };
     let dropped = Some(intents.slot);
-    *self =
-      Self { kills, deaths, points, team, intents, held, dropped, entry, ..Self::new(self.role) };
+    *self = Self {
+      kills,
+      deaths,
+      points,
+      team,
+      intents,
+      held,
+      numb,
+      dropped,
+      entry,
+      ..Self::new(self.role)
+    };
     self.rise(chance);
   }
 }

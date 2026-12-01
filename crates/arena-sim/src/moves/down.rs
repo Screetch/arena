@@ -7,18 +7,22 @@
 
 use super::{Chance, Fighter, Line, Start, Team, Turn};
 
-/// The points of the map where a fighter that was down rises, at its feet.
-pub const SPAWNS: [[f64; 2]; 9] = [
-  [200.0, 1799.0],
-  [1000.0, 1799.0],
-  [1140.0, 949.0],
-  [1800.0, 1219.0],
-  [2800.0, 1099.0],
-  [3250.0, 949.0],
-  [3650.0, 1199.0],
-  [3400.0, 1799.0],
-  [4500.0, 1619.0],
-];
+/// The points of the map where a fighter of the blue team rises, at its feet, at the left of the
+/// map.
+pub(super) const BLUE_SPAWNS: [[f64; 2]; 4] =
+  [[200.0, 1799.0], [1000.0, 1799.0], [1140.0, 949.0], [1800.0, 1219.0]];
+
+/// The points of the map where a fighter of the red team rises, at its feet, at the right of the
+/// map.
+pub(super) const RED_SPAWNS: [[f64; 2]; 4] =
+  [[3250.0, 949.0], [3650.0, 1199.0], [3400.0, 1799.0], [4500.0, 1619.0]];
+
+/// The points of the map where a fighter with no team rises, at its feet: the spawns of the blue
+/// team, one point in the middle of the map, and the spawns of the red team.
+pub const SPAWNS: [[f64; 2]; 9] = {
+  let ([b0, b1, b2, b3], [r0, r1, r2, r3]) = (BLUE_SPAWNS, RED_SPAWNS);
+  [b0, b1, b2, b3, [2800.0, 1099.0], r0, r1, r2, r3]
+};
 
 /// The steps that a fighter stays down.
 const DOWN: u32 = 100;

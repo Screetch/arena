@@ -337,13 +337,12 @@ fn a_new_round_sets_to_0_what_its_mode_says() {
   }
 }
 
-/// A round won by a team and a round with no winner name no fighter, and end the round.
+/// A round won by a team and a round with no winner name no fighter.
 #[test]
-fn the_lines_of_a_team_and_of_no_winner_end_the_round() {
-  let said =
-    |line: Line| (line.subject(), line.verb(), line.object(), line.fallen(), line.ends_round());
-  assert_eq!(said(Line::TeamWon(Team::Red)), (None, "won the round", None, None, true));
-  assert_eq!(said(Line::Ended), (None, "The round ended", None, None, true));
+fn the_lines_of_a_team_and_of_no_winner_name_no_fighter() {
+  let said = |line: Line| (line.subject(), line.verb(), line.object(), line.fallen());
+  assert_eq!(said(Line::TeamWon(Team::Red)), (None, "won the round", None, None));
+  assert_eq!(said(Line::Ended), (None, "The round ended", None, None));
   assert_eq!([Team::Blue, Team::Red].map(Team::name), ["Blue", "Red"]);
 }
 
@@ -729,8 +728,9 @@ fn a_round_won_pauses_20_seconds_and_the_next_round_starts_at_its_end() {
 /// In the pause at the end of a round, which the fall of the fighter 2 starts at the step 1 in
 /// [`Mode::LastManStanding`], the fighter 1 holds a key of a run, its special and its button, and
 /// asks the role 2 and the key 3: it stays where it stands, starts nothing, and keeps its role and
-/// its weapon. The pause of 10 seconds ends at the step 400, and the step after takes the keys, the
-/// button and the role that it holds, and drops the key of the weapon that it asked in the pause.
+/// its weapon. The pause of 10 seconds ends at the step 400, and the steps after take the role that
+/// it asks and drop the key of the weapon that it asked in the pause, but its keys and its button,
+/// which it held through the pause, start nothing until it lets them go and presses them again.
 #[test]
 fn a_fighter_takes_no_action_in_the_pause() {
   let mut world = World::new(FIRST, Seeded::new(1));
@@ -753,10 +753,92 @@ fn a_fighter_takes_no_action_in_the_pause() {
   assert_eq!(world.frame(), [Start::Round]);
   let (risen, seconds) = (world.fighters()[&ME].x, world.state().seconds_left());
   assert_eq!(seconds, 0);
+  for _ in 0..20 {
+    world.frame();
+  }
+  let me = &world.fighters()[&ME];
+  assert_eq!((me.role, me.weapon, me.slot, me.pressed), (2, 4, 1, false));
+  assert_eq!((me.held, me.x.to_bits()), ([false; 5], risen.to_bits()));
+  let me = world.state.fighters.get_mut(&ME).expect("the fighter 1 stands");
+  me.intents = Intents { keys: [false; 5], button: false, ..me.intents };
+  world.frame();
+  let me = world.state.fighters.get_mut(&ME).expect("the fighter 1 stands");
+  me.intents = Intents { keys, button: true, ..me.intents };
   world.frame();
   let me = &world.fighters()[&ME];
-  assert_eq!((me.role, me.weapon, me.slot, me.pressed), (2, 4, 1, true));
-  assert!(me.held[Key::Right as usize] && me.x.to_bits() != risen.to_bits());
+  assert_eq!((me.pressed, me.held[Key::Right as usize]), (true, true));
+  assert_ne!(me.x.to_bits(), risen.to_bits());
+}
+
+fn lines(started: Vec<Start>) -> impl Iterator<Item = Line> {
+  started
+    .into_iter()
+    .filter_map(|start| if let Start::Line(line) = start { Some(line) } else { None })
+}
+
+/// In [`Mode::TeamDeathMatch`] with the limit of 1 kill, the red fighter 2 takes a pack of death,
+/// and then the blue fighter 1 of the role 3 flies up, takes a pack of death in the air, rises and
+/// flies out of the top of the world: each death logs its line, and none gives a point to a team
+/// or ends the round.
+#[test]
+fn a_flight_out_of_the_top_and_a_pack_of_death_give_no_point_to_a_team() {
+  let mut world = World::new(FIRST, Seeded::new(1));
+  world.play(Mode::TeamDeathMatch);
+  world.end_rounds_at(1);
+  assert!(world.add(ME, 3) && world.add(Id(2), 1));
+  assert_eq!(teams(&world), [(1, BLUE), (2, RED)]);
+  world.place(Placing::Air(PackKind::Doom));
+  while world.packs().is_empty() {
+    world.frame();
+  }
+  let pack = world.packs()[0];
+  placed(&mut world, Id(2), [f64::from(pack.x), f64::from(pack.y) + 50.0]);
+  let mut keys = [false; 5];
+  keys[Key::Special as usize] = true;
+  let me = world.state.fighters.get_mut(&ME).expect("the fighter 1 stands");
+  me.intents = Intents { keys, aim: [START[0], -2000.0], ..me.intents };
+  let mut logged = Vec::new();
+  while !logged.contains(&Line::FlewTooNearTheSun(ME)) {
+    assert!(logged.len() < 4 && world.state().seconds_left() == 0, "{logged:?}");
+    logged.extend(lines(world.frame()));
+  }
+  assert_eq!(logged, [Line::Doomed(Id(2)), Line::Doomed(ME), Line::FlewTooNearTheSun(ME)]);
+  assert_eq!(world.state().team_points(), TeamPoints::default());
+  assert_eq!((world.fighters()[&ME].life, world.state().seconds_left()), (0, 0));
+}
+
+/// In [`Mode::DeathMatch`], only the kill that brings a fighter to the limit of kills exactly ends
+/// the round. The fighter 1 of the role 3 strikes the fighter 2 with lightnings under the limit of
+/// 5 kills, which falls to `limit` once it has 2 kills: with the limit of 3, its third kill ends
+/// the round and starts the pause, and with the limit of 1, which its kills passed already, its
+/// third kill ends nothing.
+#[test]
+fn deathmatch_ends_a_round_at_the_limit_of_kills_exactly() {
+  let third = |limit: u32| {
+    let mut world = World::new(FIRST, Seeded::new(1));
+    world.end_rounds_at(5);
+    assert!(world.add(ME, 3) && world.add(Id(2), 1));
+    let me = placed(&mut world, ME, [820.0, 1750.0]);
+    me.intents = Intents { slot: 2, button: true, aim: [950.0, 1700.0], ..me.intents };
+    placed(&mut world, Id(2), [900.0, 1749.0]);
+    let (mut logged, mut steps) = (Vec::new(), 0);
+    while world.fighters()[&ME].kills < 3 {
+      steps += 1;
+      assert!(steps < 2000, "{logged:?}");
+      if world.fighters()[&ME].kills == 2 {
+        world.end_rounds_at(limit);
+      }
+      let foe = world.state.fighters.get_mut(&Id(2)).expect("the foe stands");
+      if foe.safe != 0 {
+        (foe.x, foe.y, foe.safe) = (900.0, 1749.0, 0);
+      }
+      logged.extend(lines(world.frame()));
+    }
+    (logged, world.state().seconds_left())
+  };
+  let killed = Line::Killed { by: ME, of: Id(2) };
+  assert_eq!(third(3), (vec![killed, killed, killed, Line::Won(ME)], 20));
+  assert_eq!(third(1), (vec![killed, killed, killed], 0));
 }
 
 /// In [`Mode::TeamDeathMatch`] with the limit of 1 kill, the lightning of the blue fighter 1 kills
