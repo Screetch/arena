@@ -62,7 +62,8 @@ impl<C: Chance> World<C> {
   ///
   /// At the last step of the pause, each fighter rises as after a death, at a spawn of its team,
   /// else at one of the [`SPAWNS`], with its full life and with no death counted, the shots, the
-  /// effects, the drops in flight and the takes of packs end, and the packs place again at that
+  /// effects, the drops in flight and the takes of packs end, the flags stand at their spots with
+  /// no carrier, as [`Flag`] says, and the packs place again at that
   /// step, as the first check of a new world does, so that the round starts at the next step with
   /// its packs, whatever the step of the end is among the syncs. The new round sets to 0 the kills
   /// and the deaths of each fighter and of each [`Spectator`] in [`Mode::DeathMatch`] and
@@ -75,6 +76,7 @@ impl<C: Chance> World<C> {
   /// the stains stay: they are marks of the map that no fighter owns, as a fighter that leaves
   /// leaves its stuck shots, so the next round plays on the map as the last one left it.
   ///
+  /// [`Flag`]: super::Flag
   /// [`SPAWNS`]: super::SPAWNS
   /// [`Spectator`]: super::Spectator
   pub fn end_rounds_at(&mut self, kills: u32) {
@@ -188,6 +190,7 @@ impl<C: Chance> World<C> {
     shots.clear();
     bursts.clear();
     packs.again(&self.map, chance);
+    self.plant();
     self.calm();
   }
 

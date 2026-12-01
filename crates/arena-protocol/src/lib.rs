@@ -29,7 +29,7 @@ use serde::{Deserialize, Serialize};
 
 /// The version of the protocol. It comes first in a hello and in a welcome, and a side that
 /// decodes one of another version gives [`Error::Version`].
-pub const VERSION: u16 = 22;
+pub const VERSION: u16 = 23;
 
 /// The most characters of a name.
 pub const NAME_MOST: usize = 12;
@@ -394,8 +394,9 @@ pub struct Shared {
   /// The state of the world after its last step, with its fighters and its shots.
   pub world: moves::State<Seeded>,
   /// What each step since the last state started, the oldest first, and last what the step of
-  /// `world` started. A client plays them as [`World::start`] says, since the effects, the drops
-  /// and the lines of the log of the fights travel only as these starts.
+  /// `world` started. A client plays them as [`World::start`] says, since the effects, the drops,
+  /// the lines of the log of the fights and the takes, the returns and the captures of the flags
+  /// travel only as these starts.
   ///
   /// [`World::start`]: arena_sim::moves::World::start
   pub starts: Vec<Vec<Start>>,
