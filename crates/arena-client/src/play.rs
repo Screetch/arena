@@ -102,7 +102,8 @@ enum Was {
   Away,
   /// He played a fighter, down or not. A fighter drops each weapon that it asks while it is down,
   /// so the player asks the weapon that it holds once it rises, and a key then takes its weapon
-  /// again.
+  /// again. Only a weapon that a fighter takes while it stands shows the wheel, so a key pressed
+  /// while it was down shows none at its rise.
   Fighting { down: bool },
   /// He was a spectator, whose camera starts at the top left corner of the world.
   Watching,
@@ -426,7 +427,7 @@ impl<T: Transport> Play<T> {
     let mine = scene.fighters.get(&scene.me).map(|mine| [mine.x, mine.y]);
     let feet = self.watched().or(mine);
     scene.hit.zip(feet).map(|(clip, feet)| {
-      let [x, y] = hit::corner(feet, [FIRST.width, FIRST.height].map(f64::from));
+      let [x, y] = hit::corner(feet, self.level());
       Hit { clip: clip.clone(), matrix: mul(self.view.matrix(), [1.0, 0.0, 0.0, 1.0, x, y]) }
     })
   }
@@ -435,10 +436,15 @@ impl<T: Transport> Play<T> {
   /// pointer of the game plays the step of the fighter, and the camera moves a quarter of the way
   /// to the fighter, or to its killer while it is down and its killer plays. A spectator has no
   /// fighter to follow: the keys of a move move his camera by [`WATCH`] units at each step, in the
-  /// bounds that [`watched`] gives, and his camera starts at the top left corner of the world.
+  /// bounds that [`watched`] gives, and his camera starts at the top left corner of the world. His
+  /// intents aim at no point, since his view is the client's alone.
   fn step(&mut self) {
     let scale = self.view.scale();
-    self.intents.aim = [0, 1].map(|axis| self.camera[axis] + self.pixel[axis] / scale);
+    self.intents.aim = if self.session.watching() {
+      [0.0; 2]
+    } else {
+      [0, 1].map(|axis| self.camera[axis] + self.pixel[axis] / scale)
+    };
     let energy = self.session.me().map(|fighter| fighter.energy);
     self.session.step(self.intents);
     if self.session.watching() {
@@ -452,7 +458,8 @@ impl<T: Transport> Play<T> {
       self.was = Was::Away;
       return;
     };
-    self.pointer.choose(fighter.slot, fighter.role, self.intents.slot);
+    let asked = if self.was == (Was::Fighting { down: false }) { self.intents.slot } else { 0 };
+    self.pointer.choose(fighter.slot, fighter.role, asked);
     if self.was == (Was::Fighting { down: true }) && !fighter.downed() {
       self.intents.slot = fighter.slot;
     }
@@ -461,10 +468,10 @@ impl<T: Transport> Play<T> {
     let charging = fighter.pressed && fighter.charge > 0;
     let charge = charging.then(|| u16::try_from(fighter.charge).unwrap_or(u16::MAX));
     self.pointer.step(charge, energy.unwrap_or(fighter.energy));
-    let [width, height] = self.view.shown();
-    let target = framed(x - width / 2.0, width, f64::from(FIRST.width));
+    let ([width, height], [wide, high]) = (self.view.shown(), self.level());
+    let target = framed(x - width / 2.0, width, wide);
     self.camera[0] += (target - self.camera[0]) * 0.25;
-    let target = framed(y - height * 0.6, height, f64::from(FIRST.height));
+    let target = framed(y - height * 0.6, height, high);
     self.camera[1] += (target - self.camera[1]) * 0.25;
   }
 
@@ -474,10 +481,16 @@ impl<T: Transport> Play<T> {
     let keys = self.intents.keys;
     let held = |key: Move| if keys[key as usize] { WATCH } else { 0.0 };
     let moved = [held(Move::Right) - held(Move::Left), held(Move::Down) - held(Move::Up)];
-    let shown = self.view.shown();
-    let level = [FIRST.width, FIRST.height].map(f64::from);
+    let (shown, level) = (self.view.shown(), self.level());
     self.camera =
       [0, 1].map(|axis| watched(self.camera[axis] + moved[axis], shown[axis], level[axis], axis));
+  }
+
+  /// The width and the height in units of the map of the room of the player, which bounds the
+  /// camera, or of the first map while he is in no room.
+  fn level(&self) -> [f64; 2] {
+    let map = self.session.map().unwrap_or(FIRST);
+    [map.width, map.height].map(f64::from)
   }
 
   /// The feet of the killer of the fighter of the player, while the fighter is down and its killer

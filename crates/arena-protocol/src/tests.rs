@@ -239,6 +239,47 @@ fn a_hello_or_a_welcome_of_another_version_gives_that_version_and_no_more() {
   assert_eq!(Server::decode(&welcome), Err(Error::Version(other)));
 }
 
+/// The FNV-1a digest of `bytes`, which no release of Rust changes, as a new release can change the
+/// digest of `DefaultHasher`.
+fn digest(bytes: &[u8]) -> u64 {
+  let mix = |hash: u64, &byte: &u8| (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3);
+  bytes.iter().fold(0xcbf2_9ce4_8422_2325, mix)
+}
+
+/// The pin of the format of [`VERSION`]: the digest of the bytes of a state of a world in each
+/// mode, with a spectator and the teams of the mode, and of a message of each kind. postcard writes
+/// the fields by their place alone, so a field that a message adds, drops or moves changes the
+/// digest, and a side of the old version would read the bytes of the new as other values. When the
+/// pin changes, raise [`VERSION`] in the same change and pin the two again.
+#[test]
+fn the_format_of_this_version_keeps_its_bytes() {
+  let mut bytes = Vec::new();
+  for mode in [
+    Mode::DeathMatch,
+    Mode::TeamDeathMatch,
+    Mode::TeamDeathMatchNoRespawn,
+    Mode::CaptureTheFlag,
+    Mode::LastManStanding,
+  ] {
+    let mut world = World::new(FIRST, Seeded::new(11));
+    world.play(mode);
+    for id in 1..=FIGHTERS {
+      assert!(world.add(Id(id), role(id)));
+    }
+    assert!(world.add(Id(FIGHTERS + 1), 0));
+    let lines = [Line::Killed { by: Id(1), of: Id(2) }, Line::TeamWon(Team::Blue), Line::Ended];
+    let starts = vec![vec![Start::Round], lines.into_iter().map(Start::Line).collect()];
+    assert!(world.spectators().contains_key(&Id(FIGHTERS + 1)), "{mode:?}");
+    let teams = world.fighters().values().map(|fighter| fighter.team.is_some());
+    assert_eq!(teams.collect::<BTreeSet<_>>(), BTreeSet::from([mode.teams()]), "{mode:?}");
+    bytes.extend(shared(&world, &starts).encode().state(60));
+  }
+  let (clients, servers) = messages();
+  bytes.extend(clients.iter().flat_map(Client::encode));
+  bytes.extend(servers.iter().filter(|m| !matches!(m, Server::State(_))).flat_map(Server::encode));
+  assert_eq!((VERSION, digest(&bytes)), (23, 0x9eed_9960_0ad4_6d5b));
+}
+
 #[test]
 fn a_world_rebuilt_from_a_decoded_state_steps_as_the_world_of_the_server() {
   let (mut server, starts) = brawl(150);

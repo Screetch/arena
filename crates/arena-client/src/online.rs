@@ -38,7 +38,7 @@ use arena_protocol::{
   State, Steps, VERSION, Welcome,
 };
 use arena_sim::clip::Clip;
-use arena_sim::map::FIRST;
+use arena_sim::map::{FIRST, Map};
 use arena_sim::moves::{
   Drops, Fighter, Id, Intents, Pack, Seeded, Shot, Spawn, Start, Taking, World,
 };
@@ -172,6 +172,9 @@ enum Arrival {
 struct Playing {
   /// The settings of the room, as the server gave them when the player entered it.
   settings: Settings,
+  /// The map of the world of the room, from its settings, on which the client predicts and shows
+  /// the world.
+  map: Map,
   /// The sequence of the last step of intents.
   sequence: u32,
   /// The intents of the last steps, the oldest first.
@@ -429,6 +432,12 @@ impl<T: Transport> Session<T> {
     seen && self.me().is_none()
   }
 
+  /// The map of the room of the player, from the settings that the server gave when he entered it,
+  /// while he is in a room.
+  pub(crate) fn map(&self) -> Option<Map> {
+    self.room().map(|(_, playing)| playing.map)
+  }
+
   /// Says once whether the player entered a room since the last call.
   pub(crate) fn entered(&mut self) -> bool {
     let Link::Joined(joined) = &mut self.link else { return false };
@@ -560,7 +569,8 @@ impl Playing {
   /// The play of a player who entered the room of `settings`, which waits for its first state.
   fn new(settings: Settings) -> Self {
     let (sequence, recent, pending) = (0, None, VecDeque::new());
-    Self { settings, sequence, recent, pending, seen: None, roster: Vec::new() }
+    let map = settings.map.map().map_or(FIRST, |(_, map)| map);
+    Self { settings, map, sequence, recent, pending, seen: None, roster: Vec::new() }
   }
 
   fn step(&mut self, me: Id, intents: Intents, transport: &mut impl Transport) {
@@ -609,7 +619,7 @@ impl Playing {
       return;
     }
     self.pending.retain(|&(sequence, _)| sequence > applied);
-    let mut predicted = World::from_state(FIRST, shared.world.clone());
+    let mut predicted = World::from_state(self.map, shared.world.clone());
     let mut replayed = Vec::new();
     for &(_, intents) in &self.pending {
       predicted.intend(me, intents);
@@ -623,7 +633,8 @@ impl Playing {
       seen.timeline.take(shared);
     } else {
       let first = shared.starts.clone();
-      let (timeline, feed, veil) = (Timeline::new(shared), Feed::default(), Veil::default());
+      let (timeline, feed, veil) =
+        (Timeline::new(self.map, shared), Feed::default(), Veil::default());
       let forecast = Forecast::new(me);
       let mut seen = Seen { predicted, forecast, timeline, names, feed, veil, death: None };
       for started in &first {

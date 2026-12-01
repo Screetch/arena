@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, VecDeque};
 
 use arena_protocol::Shared;
 use arena_sim::clip::Effect;
-use arena_sim::map::FIRST;
+use arena_sim::map::Map;
 use arena_sim::moves::{Fighter, Id, Seeded, Start, World};
 
 use super::forecast::Forecast;
@@ -30,16 +30,18 @@ pub(super) struct Timeline {
   show: World<Seeded>,
   /// The shown step.
   step: u64,
+  /// The map of the world of the room.
+  map: Map,
 }
 
 impl Timeline {
   /// The timeline that shows the step of the first state that the client got. What started before
-  /// that step does not show.
-  pub(super) fn new(shared: Shared) -> Self {
+  /// that step does not show. Each state is a world on `map`.
+  pub(super) fn new(map: Map, shared: Shared) -> Self {
     let step = shared.world.step();
-    let show = World::new(FIRST, Seeded::new(0));
+    let show = World::new(map, Seeded::new(0));
     let (states, starts, jumped) = (VecDeque::new(), BTreeMap::new(), BTreeMap::new());
-    let mut timeline = Self { states, starts, jumped, show, step };
+    let mut timeline = Self { states, starts, jumped, show, step, map };
     timeline.take(shared);
     timeline
   }
@@ -52,7 +54,7 @@ impl Timeline {
   /// Takes a state that is newer than the last one.
   pub(super) fn take(&mut self, shared: Shared) {
     let last = shared.world.step();
-    let world = World::from_state(FIRST, shared.world);
+    let world = World::from_state(self.map, shared.world);
     for (step, started) in (0..=last).rev().zip(shared.starts.into_iter().rev()) {
       let mut jump = |id: Id| {
         let at = self.jumped.entry(id).or_insert(step);
