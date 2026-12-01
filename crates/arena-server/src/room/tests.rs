@@ -50,7 +50,7 @@ fn each_player_of_the_room_gets_its_state_after_each_state_every_steps_in_the_or
   let mut world = World::new(FIRST, Seeded::new(SEED));
   world.place(Placing::Spots);
   world.end_rounds_at(room.settings.kills.into());
-  assert!(world.add(Id(4), 0) && world.add(Id(2), 0));
+  assert!(world.add(Id(4)) && world.add(Id(2)));
   assert_eq!(ticked(&mut room, STATE_EVERY - 1), []);
   let first = world.frame();
   let done = ticked(&mut room, 1);

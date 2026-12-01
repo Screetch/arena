@@ -107,7 +107,13 @@ fn a_name_sent_with_enter_joins_and_the_play_shows_with_its_pointer_once_the_ser
     net.borrow_mut().step();
     shown = stage.frame(f64::from(step) / 40.0);
   }
-  continued(&mut stage);
+  assert!(matches!(stage.showing(), Showing::Menu(..)) && shown.names.is_empty());
+  press(&mut stage, &letter(KeyCode::Digit1, "1"));
+  assert!(matches!(stage.showing(), Showing::Play));
+  for step in 8..20 {
+    net.borrow_mut().step();
+    shown = stage.frame(f64::from(step) / 40.0);
+  }
   assert_eq!(stage.play().title(), "arena: connected");
   assert_eq!(
     shown.names.iter().map(|named| (named.name.as_str(), named.size)).collect::<Vec<_>>(),
@@ -682,7 +688,7 @@ fn a_card_or_its_key_on_the_menu_sends_its_role_and_closes_the_menu_and_c_sends_
 #[test]
 fn the_chosen_card_shows_the_role_that_the_player_asked_last() {
   let net = Net::new(Faults::default());
-  (net.borrow_mut().lobby, net.borrow_mut().seat) = (true, None);
+  net.borrow_mut().lobby = true;
   let mut stage = Stage::new([700, 500], Net::end(&net), None);
   for key in [letter(KeyCode::KeyH, "H"), letter(KeyCode::KeyI, "i"), enter()] {
     press(&mut stage, &key);
@@ -779,7 +785,6 @@ fn the_menu_hides_the_scores_and_takes_tab() {
 #[test]
 fn a_player_enters_a_room_as_a_spectator_on_the_menu() {
   let net = Net::new(Faults::default());
-  net.borrow_mut().seat = None;
   let mut stage = Stage::new([700, 500], Net::end(&net), Some("Hi"));
   let mut now = 0.0;
   for _ in 0..6 {
@@ -813,7 +818,7 @@ fn a_room_created_in_each_mode_plays_it_and_its_creator_changes_the_mode_from_th
   ];
   for (mode, row) in modes.into_iter().zip(0_u32..) {
     let net = Net::new(Faults::default());
-    (net.borrow_mut().lobby, net.borrow_mut().seat) = (true, None);
+    net.borrow_mut().lobby = true;
     let mut stage = Stage::new([700, 500], Net::end(&net), None);
     for key in [letter(KeyCode::KeyH, "H"), letter(KeyCode::KeyI, "i"), enter()] {
       press(&mut stage, &key);

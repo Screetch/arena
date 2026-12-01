@@ -1,6 +1,7 @@
 //! The flags of a world in Capture The Flag, with the values of the rules as plain numbers, which
 //! the reference gives with the same steps and the same chance.
 
+use super::super::tests::fighting;
 use super::{Flag, Flagged};
 use crate::map::FIRST;
 use crate::moves::{Change, Id, Intents, Mode, Seeded, Start, Team, TeamPoints, World};
@@ -20,7 +21,7 @@ fn world(mode: Mode, fighters: &[(u32, u8, Team, [f64; 2])]) -> World<Seeded> {
   let mut world = World::new(FIRST, Seeded::new(1));
   world.play(mode);
   for &(id, role, team, feet) in fighters {
-    assert!(world.add(Id(id), role));
+    fighting(&mut world, Id(id), role);
     world.state.fighters.get_mut(&Id(id)).expect("it entered").team = Some(team);
     placed(&mut world, Id(id), feet);
   }
@@ -68,7 +69,7 @@ fn a_foe_takes_carries_and_captures_the_flag_and_its_death_or_its_leave_returns_
   let fighters =
     [(1, 1, RED, [560.0, 1750.0]), (2, 1, BLUE, [330.0, 1799.0]), (3, 2, RED, [340.0, 1799.0])];
   let mut world = world(Mode::CaptureTheFlag, &fighters);
-  assert!(world.add(Id(9), 0));
+  assert!(world.add(Id(9)));
   world.state.fighters.get_mut(&Id(3)).expect("it entered").life = 0;
   let run =
     Intents { keys: [false, false, true, false, false], ..world.fighters()[&Id(1)].intents() };
