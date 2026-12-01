@@ -276,6 +276,21 @@ fn a_view_larger_than_the_map_centres_the_camera() {
   assert_eq!(play.camera, [-600.0, 525.0]);
 }
 
+/// The view of a spectator wider and higher than the map stays centred on it, whatever key of a
+/// move he holds.
+#[test]
+fn a_view_of_a_spectator_larger_than_the_map_stays_centred() {
+  let (mut play, net) = watching([4800, 1000]);
+  for _ in 0..4 {
+    assert!(give(&mut play, &letter(KeyCode::Minus, "-"), true));
+  }
+  give(&mut play, &letter(KeyCode::KeyD, "d"), true);
+  play_steps(&mut play, &net, 2);
+  let level = [FIRST.width, FIRST.height].map(f64::from);
+  let centre = [0, 1].map(|axis| (level[axis] - play.view().shown()[axis]) / 2.0);
+  assert_eq!((play.watching(), play.camera), (true, centre));
+}
+
 #[test]
 fn a_frame_measures_the_stuck_shots_the_stains_the_figure_the_shots_the_effects_and_the_drops() {
   let (mut play, net) = joined([1600, 1000]);
@@ -778,4 +793,74 @@ fn the_rows_of_the_board_follow_the_shown_state_of_the_server_and_not_the_predic
   let counted: Vec<(&str, u32, u32, bool)> =
     last.iter().map(|row| (row.0.as_str(), row.2, row.3, row.5)).collect();
   assert_eq!(counted, [("Other", 1, 0, false), ("Player", 0, 1, true)]);
+}
+
+/// A play of a player who enters a room as a spectator, on a window of `size` pixels, once it got
+/// its first state.
+fn watching(size: [u32; 2]) -> (Play<End>, Shared<Net>) {
+  let net = Net::new(Faults::default());
+  net.borrow_mut().seat = None;
+  let mut play = Play::new(size, Net::end(&net));
+  play.join("Player", true);
+  play_steps(&mut play, &net, 3);
+  (play, net)
+}
+
+/// Holds `key` and plays steps until the camera stands still, and gives the camera after each.
+#[expect(clippy::float_cmp, reason = "the view of a spectator moves by whole units")]
+fn looked(play: &mut Play<End>, net: &Shared<Net>, key: &Pressed) -> Vec<[f64; 2]> {
+  give(play, key, true);
+  let mut seen = vec![play.camera];
+  while seen.len() < 2 || seen[seen.len() - 1] != seen[seen.len() - 2] {
+    play_steps(play, net, 1);
+    seen.push(play.camera);
+  }
+  give(play, key, false);
+  seen
+}
+
+/// A spectator has no fighter to follow: his view starts at the top left corner of the world,
+/// and the keys of a move, by their place, move it by 20 units at each step. It stays in the world
+/// in x and at its bottom, and goes at most 150 units over its top, so it stops at each edge. He
+/// sees no pointer of the game, no figure, no name and no bar of life, and the wheel takes no
+/// weapon.
+#[test]
+#[expect(clippy::float_cmp, reason = "the view of a spectator moves by whole units")]
+fn the_keys_of_a_move_move_the_view_of_a_spectator_by_20_units_a_step_in_its_bounds() {
+  let (mut play, net) = watching([1600, 1000]);
+  assert!(play.watching() && play.session.me().is_none());
+  assert_eq!(play.camera, [0.0, 0.0]);
+  let [width, height] = play.view().shown();
+  let (right, bottom) = (f64::from(FIRST.width) - width, f64::from(FIRST.height) - height);
+  let to = |seen: &[[f64; 2]]| (seen[1], seen[seen.len() - 1]);
+  let d = letter(KeyCode::KeyD, "d");
+  let seen = looked(&mut play, &net, &d);
+  assert_eq!(to(&seen), ([20.0, 0.0], [right, 0.0]));
+  assert!(seen.windows(2).all(|pair| pair[1][0] - pair[0][0] <= 20.0));
+  let up = letter(KeyCode::KeyW, "z");
+  assert_eq!(to(&looked(&mut play, &net, &up)), ([right, -20.0], [right, -150.0]));
+  let down = named(KeyCode::ArrowDown, NamedKey::ArrowDown);
+  assert_eq!(to(&looked(&mut play, &net, &down)), ([right, -130.0], [right, bottom]));
+  let left = named(KeyCode::ArrowLeft, NamedKey::ArrowLeft);
+  assert_eq!(to(&looked(&mut play, &net, &left)), ([right - 20.0, bottom], [0.0, bottom]));
+  play.point([800.0, 500.0]);
+  play.wheel(true);
+  let shown = play.frame(1.0, Quality::High);
+  assert_eq!((shown.pointer, shown.sprites, shown.names), (None, vec![], vec![]));
+  assert_eq!(play.intents.slot, 1);
+  assert!(play.watching());
+}
+
+/// A fighter that becomes a spectator, as one of a mode with no respawn after its death, takes the
+/// view of a spectator from the top left corner of the world.
+#[test]
+#[expect(clippy::float_cmp, reason = "the view of a spectator starts at whole units")]
+fn a_fighter_that_becomes_a_spectator_takes_his_view_from_the_top_left_corner() {
+  let (mut play, net) = joined([1600, 1000]);
+  play_steps(&mut play, &net, 20);
+  assert!(!play.watching() && play.camera[1] > 0.0);
+  assert!(net.borrow_mut().world().remove(Id(1)) && net.borrow_mut().world().add(Id(1), 0));
+  play_steps(&mut play, &net, 4);
+  assert!(play.watching());
+  assert_eq!(play.camera, [0.0, 0.0]);
 }

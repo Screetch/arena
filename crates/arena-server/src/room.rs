@@ -32,7 +32,7 @@ pub(crate) struct Room {
   starts: Vec<Vec<Start>>,
 }
 
-/// A player of a room, who plays the fighter of his id.
+/// A player of a room, who plays the fighter of his id, or watches as the spectator of his id.
 struct Player {
   id: Id,
   name: String,
@@ -88,12 +88,10 @@ impl Room {
     self.players.is_empty()
   }
 
-  /// Adds the player `id`, whose fighter of `role` plays under `name`. The role lies in
-  /// [`ROLES`], and no fighter of the world holds the id, since the hall checks both.
-  ///
-  /// [`ROLES`]: arena_sim::moves::ROLES
-  pub(crate) fn enter(&mut self, id: Id, name: &str, role: u8) {
-    self.world.add(id, role);
+  /// Adds the player `id` under `name`, as a spectator of the world, whose intents ask the role of
+  /// his fighter. No player of the world holds the id, since the hall checks it.
+  pub(crate) fn enter(&mut self, id: Id, name: &str) {
+    self.world.add(id, 0);
     self.players.push(Player { id, name: name.to_owned(), queue: Queue::default() });
   }
 

@@ -1,0 +1,144 @@
+//! The spectators of a world: the players of the world with no fighter in it, the role 0. A
+//! spectator has no figure, takes no hit and no pack, falls out of nothing, counts no kill, no
+//! death and no point, has no team, and no line of the log names him, since only a fighter does
+//! these. So each mode counts only the fighters, and a spectator is never alive for the end of a
+//! round.
+//!
+//! A spectator who asks a role enters the world as a fighter at the next step, as
+//! [`World::frame`] says, unless a round of a mode with no respawn plays or the pause at the end of
+//! a round plays: then he enters at the start of the next round. In a mode with no respawn, a
+//! fighter that was down for the steps of a rise becomes a spectator until the next round.
+
+use std::collections::BTreeMap;
+use std::mem;
+
+use serde::{Deserialize, Serialize};
+
+use super::down::DOWN;
+use super::{Chance, Fighter, Id, Intents, Mode, ROLES, State, Team, World};
+
+/// A player of a world with no fighter in it, with the kills, the deaths and the points that he
+/// holds in the round: those of his fighter before it became a spectator, else none.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Spectator {
+  /// His kills, which a new round sets to 0 as for a fighter.
+  pub kills: u32,
+  /// His deaths, which a new round sets to 0 as for a fighter.
+  pub deaths: u32,
+  /// His points, in tenths of a point, as [`Fighter::points`] says.
+  pub points: i64,
+  /// The last intents that he got, whose role is the role of his next fighter.
+  pub(super) intents: Intents,
+  /// The team that his fighter had, which it takes again when it enters, else none.
+  pub(super) team: Option<Team>,
+  /// His rank of entry in his world, as for a fighter.
+  pub(super) entry: u64,
+}
+
+impl Spectator {
+  /// A spectator who asked no role and counts nothing, with the rank of entry `entry`.
+  pub(super) fn new(entry: u64) -> Self {
+    let intents = Intents { keys: [false; 5], aim: [0.0; 2], button: false, slot: 1, role: 0 };
+    Self { kills: 0, deaths: 0, points: 0, intents, team: None, entry }
+  }
+
+  /// The role that he asked last, from 1 to 3, or 0 while he asked none.
+  pub fn role(&self) -> u8 {
+    if ROLES.contains(&self.intents.role) { self.intents.role } else { 0 }
+  }
+
+  /// His score: his [`Spectator::points`] truncated toward 0, as for a fighter.
+  pub fn score(&self) -> i64 {
+    self.points / 10
+  }
+
+  /// Takes `intents`, whose role is the role of his next fighter.
+  pub(super) fn intend(&mut self, intents: Intents) {
+    self.intents = intents;
+  }
+
+  /// The spectator of `fighter`, with its counts, its intents and its team.
+  fn of(fighter: &Fighter) -> Self {
+    let Fighter { kills, deaths, points, intents, team, entry, .. } = *fighter;
+    Self { kills, deaths, points, intents, team, entry }
+  }
+
+  /// His fighter in the role that he asked, in `team`, with his counts and his intents, which
+  /// takes the weapon that it asks only once it asks another, as after a death.
+  fn fighter(&self, team: Option<Team>) -> Fighter {
+    let Self { kills, deaths, points, intents, entry, .. } = *self;
+    let dropped = Some(intents.slot);
+    Fighter { kills, deaths, points, team, intents, dropped, entry, ..Fighter::new(self.role()) }
+  }
+}
+
+impl<C: Chance> World<C> {
+  /// The spectators, in the order of their ids.
+  pub fn spectators(&self) -> &BTreeMap<Id, Spectator> {
+    &self.state.spectators
+  }
+
+  /// Puts in the world, in the order of the ids, the fighter of each spectator who asked a role,
+  /// at a spawn of its team, else of the map, unless the pause at the end of a round plays or the
+  /// fighters of a mode with no respawn still fight for the round.
+  pub(super) fn seat(&mut self) {
+    if self.state.pause != 0 || self.state.fought() {
+      return;
+    }
+    for id in self.asked() {
+      let mut fighter = self.entering(id);
+      fighter.rise(&mut self.state.chance);
+      self.state.fighters.insert(id, fighter);
+    }
+  }
+
+  /// Makes each fighter that its mode keeps down, once it was down for the steps of a rise, a
+  /// spectator with its counts, and ends its shots in flight.
+  pub(super) fn bench(&mut self) {
+    let State { fighters, shots, spectators, mode, .. } = &mut self.state;
+    if !mode.stays() {
+      return;
+    }
+    let (benched, kept): (BTreeMap<Id, Fighter>, _) =
+      mem::take(fighters).into_iter().partition(|(_, one)| one.down_time >= DOWN);
+    *fighters = kept;
+    for (id, fighter) in benched {
+      shots.retain(|shot| shot.by != id);
+      spectators.insert(id, Spectator::of(&fighter));
+    }
+  }
+
+  /// The ids of the spectators who asked a role.
+  pub(super) fn asked(&self) -> Vec<Id> {
+    let asked = self.state.spectators.iter().filter(|(_, one)| one.role() != 0);
+    asked.map(|(&id, _)| id).collect()
+  }
+
+  /// Takes the spectator `id` out of the world, and gives his fighter, in the team that it had,
+  /// else in the team that a fighter that enters joins, for the caller to put in the world.
+  #[expect(clippy::expect_used, reason = "the caller gives the id of a spectator")]
+  pub(super) fn entering(&mut self, id: Id) -> Fighter {
+    let spectator = self.state.spectators.remove(&id).expect("a spectator of the world");
+    spectator.fighter(spectator.team.or_else(|| self.joined()))
+  }
+}
+
+impl<C> State<C> {
+  /// Says whether the fighters of a mode with no respawn still fight for the round: in
+  /// [`Mode::TeamDeathMatchNoRespawn`] a fighter of each team is alive, and in
+  /// [`Mode::LastManStanding`] two fighters are, so that a death can still end the round.
+  fn fought(&self) -> bool {
+    let mut alive = self.fighters.values().filter(|one| one.life != 0);
+    match self.mode {
+      Mode::TeamDeathMatchNoRespawn => {
+        let teams: Vec<Option<Team>> = alive.map(|one| one.team).collect();
+        [Team::Blue, Team::Red].iter().all(|&team| teams.contains(&Some(team)))
+      }
+      Mode::LastManStanding => alive.nth(1).is_some(),
+      Mode::DeathMatch | Mode::TeamDeathMatch | Mode::CaptureTheFlag => false,
+    }
+  }
+}
+
+#[cfg(test)]
+mod tests;

@@ -96,7 +96,7 @@ fn messages() -> (Vec<Client>, Vec<Server>) {
   assert!(started.iter().any(|start| matches!(start, Start::Take(_))));
   let shared = Shared { world: world.state().clone(), starts, names: names() };
   let clients = vec![
-    Client::Hello(Hello { version: VERSION, role: 2, name: "Hello".to_owned() }),
+    Client::Hello(Hello { version: VERSION, name: "Hello".to_owned() }),
     Client::Intents(Steps { sequence: 7, intents: [5, 6, 7].map(|step| intents(4, step)) }),
     Client::Create(Settings {
       limit: 4,
@@ -128,9 +128,8 @@ fn messages() -> (Vec<Client>, Vec<Server>) {
   let servers = vec![
     welcome(Answer::Joined { player: Id(3), name: "Hello_1".to_owned() }),
     welcome(Answer::Refused(Refusal::Version)),
-    welcome(Answer::Refused(Refusal::Role)),
     welcome(Answer::Refused(Refusal::Name(Misnamed::Long))),
-    Server::State(State { applied: 9, shared }),
+    Server::State(Box::new(State { applied: 9, shared })),
     Server::Lobby(lobby),
     Server::Chat(vec![said("Hello", "Hi"), said("Other", &"é".repeat(200))]),
     Server::Entered(room(2, 3)),
@@ -177,7 +176,7 @@ fn the_seconds_left_of_the_pause_travel_with_the_state_of_a_world() {
   assert_eq!(lefts, [20, 1, 0]);
   let shared =
     Shared { world: seconds(&[0x9f, 0x06]), starts: starts[50..].to_vec(), names: names() };
-  let message = Server::State(State { applied: 4, shared });
+  let message = Server::State(Box::new(State { applied: 4, shared }));
   assert_eq!(Server::decode(&message.encode()), Ok(message));
 }
 
@@ -194,7 +193,7 @@ fn the_points_of_the_teams_travel_with_the_state_of_a_world() {
   let state: arena_sim::moves::State<Seeded> = postcard::from_bytes(&bytes).expect("a state");
   assert_eq!(state.team_points(), TeamPoints { blue: 30, red: 2 });
   let shared = Shared { world: state, starts: starts[50..].to_vec(), names: names() };
-  let message = Server::State(State { applied: 4, shared });
+  let message = Server::State(Box::new(State { applied: 4, shared }));
   assert_eq!(Server::decode(&message.encode()), Ok(message));
 }
 
@@ -204,7 +203,7 @@ fn the_shared_part_that_the_server_encodes_once_gives_the_state_of_each_client()
   let shared = shared(&world, &starts);
   let encoded = shared.encode();
   for applied in [0, 1, 58, u32::MAX] {
-    let message = Server::State(State { applied, shared: shared.clone() });
+    let message = Server::State(Box::new(State { applied, shared: shared.clone() }));
     assert_eq!(encoded.state(applied), message.encode(), "{applied}");
   }
 }
@@ -212,7 +211,7 @@ fn the_shared_part_that_the_server_encodes_once_gives_the_state_of_each_client()
 #[test]
 fn a_hello_or_a_welcome_of_another_version_gives_that_version_and_no_more() {
   let other = VERSION + 1;
-  let mut hello = Client::Hello(Hello { version: other, role: 1, name: String::new() }).encode();
+  let mut hello = Client::Hello(Hello { version: other, name: String::new() }).encode();
   let answer = Answer::Refused(Refusal::Version);
   let mut welcome = Server::Welcome(Welcome { version: other, answer }).encode();
   for bytes in [&mut hello, &mut welcome] {
@@ -227,7 +226,7 @@ fn a_world_rebuilt_from_a_decoded_state_steps_as_the_world_of_the_server() {
   let (mut server, starts) = brawl(150);
   let message = shared(&server, &starts).encode().state(150);
   let shared = match Server::decode(&message) {
-    Ok(Server::State(State { applied: 150, shared })) => shared,
+    Ok(Server::State(state)) if state.applied == 150 => state.shared,
     other => panic!("{other:?}"),
   };
   assert_eq!(shared.world.step(), 150);

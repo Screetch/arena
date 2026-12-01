@@ -213,10 +213,10 @@ mod tests {
   }
 
   /// Opens a connection, which says hello as soon as it opens, then asks a quick join.
-  fn open(socket: &mut Socket, role: u8) {
+  fn open(socket: &mut Socket) {
     socket.open();
     let name = "Player".to_owned();
-    socket.send(Client::Hello(Hello { version: VERSION, role, name }).encode());
+    socket.send(Client::Hello(Hello { version: VERSION, name }).encode());
     socket.send(Client::QuickJoin.encode());
   }
 
@@ -231,8 +231,8 @@ mod tests {
     heard.iter().filter_map(decoded).collect()
   }
 
-  /// The fighters of the last state that `heard` holds.
-  fn fighters(heard: &[Heard]) -> Option<BTreeSet<Id>> {
+  /// The players of the last state that `heard` holds: its fighters and its spectators.
+  fn players(heard: &[Heard]) -> Option<BTreeSet<Id>> {
     let world = |message: Server| {
       if let Server::State(state) = message {
         Some(World::from_state(FIRST, state.shared.world))
@@ -242,14 +242,14 @@ mod tests {
     };
     let mut worlds: Vec<World<_>> = messages(heard).into_iter().filter_map(world).collect();
     let last = worlds.pop()?;
-    Some(last.fighters().keys().copied().collect())
+    Some(last.fighters().keys().chain(last.spectators().keys()).copied().collect())
   }
 
-  /// Opens a connection as the fighter `me`, and gives the fighters of the first state that `done`
+  /// Opens a connection as the player `me`, and gives the players of the first state that `done`
   /// accepts.
   fn join(socket: &mut Socket, me: Id, done: impl Fn(&BTreeSet<Id>) -> bool) -> BTreeSet<Id> {
-    open(socket, 1);
-    let heard = until(socket, |heard| fighters(heard).is_some_and(|ids| done(&ids)));
+    open(socket);
+    let heard = until(socket, |heard| players(heard).is_some_and(|ids| done(&ids)));
     assert_eq!(heard[0], Heard::Opened);
     let welcome = &messages(&heard)[0];
     let joined = Answer::Joined { player: me, name: "Player".to_owned() };
@@ -257,7 +257,50 @@ mod tests {
       matches!(welcome, Server::Welcome(Welcome { answer: Answer::Joined { player, .. }, .. }) if *player == me),
       "{welcome:?} is not {joined:?}"
     );
-    fighters(&heard).expect("a state")
+    players(&heard).expect("a state")
+  }
+
+  /// The feet of the fighter of the player of `session` at the shown step, while he has one.
+  fn feet(session: &Session<Socket>) -> Option<[f64; 2]> {
+    let fighter = seen(session).and_then(|(me, seen)| seen.timeline.state().fighters().get(&me));
+    fighter.map(|fighter| [fighter.x, fighter.y])
+  }
+
+  /// Steps the player of `sessions[at]` with `asking`, which asks a role, until his fighter stands
+  /// at the shown step, and takes him back to the lobby and into the room 1 again, to ask again,
+  /// until it enters at the x `x`, when it is given, which is the x of a spawn. The other session
+  /// hears the server meanwhile. Gives the feet of the fighter. A spawn comes from the chance of
+  /// the world, so a test puts a fighter where another stands this way.
+  fn seated(
+    sessions: &mut [Session<Socket>; 2],
+    at: usize,
+    asking: Intents,
+    x: Option<f64>,
+  ) -> [f64; 2] {
+    let end = Instant::now() + LIMIT;
+    loop {
+      assert!(Instant::now() < end, "the fighter enters at its place in time");
+      if let Some([x_at, y]) = feet(&sessions[at]) {
+        if x.is_none_or(|x| (x_at - x).abs() < 0.5) {
+          return [x_at, y];
+        }
+        sessions[at].back();
+        heeded(sessions, |sessions| sessions[at].lobby().is_some());
+        sessions[at].ask(Asked::Join(RoomId(1)));
+        heeded(sessions, |sessions| sessions[at].playing());
+      }
+      for session in sessions.iter_mut() {
+        session.hear();
+      }
+      wait(&mut sessions[at], end);
+      paced(&mut sessions[at], |session| session.step(asking));
+    }
+  }
+
+  /// The point at which a fighter whose feet stand at `[x, y]` aims to strike a fighter that stands
+  /// where it stands: 100 units to its right and 109 over its feet.
+  fn aimed([x, y]: [f64; 2]) -> [f64; 2] {
+    [x + 100.0, y - 109.0]
   }
 
   /// Lets `sessions` hear the server until `done` holds of them, as the frames of a window do.
@@ -270,7 +313,7 @@ mod tests {
     while !done(sessions) {
       assert!(Instant::now() < end, "the server gives no more in time");
       for session in sessions.iter_mut() {
-        session.hear(1);
+        session.hear();
       }
       thread::sleep(Duration::from_millis(5));
     }
@@ -284,7 +327,7 @@ mod tests {
     let left = end.saturating_duration_since(Instant::now());
     let heard = session.transport.heard.recv_timeout(left);
     // A timeout, or a connection that ended, gives nothing, and the loop then fails at its bound.
-    heard.map(|heard| session.heed(heard, 1)).unwrap_or_default();
+    heard.map(|heard| session.heed(heard)).unwrap_or_default();
   }
 
   fn names(session: &Session<Socket>) -> BTreeMap<Id, String> {
@@ -375,7 +418,8 @@ mod tests {
   }
 
   /// The creator of a room chooses the row of the second player on the menu and kicks him, who
-  /// stands in the lobby again with the line of the kick, then changes the map on the menu, and
+  /// stands in the lobby again with the line of the kick, then asks a role, and once her fighter
+  /// stands, changes the map on the menu, and
   /// the room ends its round, whose line of the change his log shows, with each fighter at its
   /// full life and with no kill, since nobody fought.
   #[test]
@@ -399,6 +443,7 @@ mod tests {
     };
     heeded(&mut sessions, |sessions| told(&sessions[1]));
     heeded(&mut sessions, |sessions| sessions[0].roster().is_some_and(|(_, all)| all.len() == 1));
+    seated(&mut sessions, 0, intents(1, 1, &[], false, [0.0; 2]), None);
     let change = Change::Map(MapId(0));
     assert_eq!(picked(&mut menu, &sessions[0], [600.0, 205.0]), Some(Picked::Change(change)));
     sessions[0].change(change);
@@ -463,26 +508,30 @@ mod tests {
     Intents { keys: held, aim, button, slot, role }
   }
 
-  /// Two players join under the names of `players`, and each session hears the next message of the
-  /// server, then sends the steps of intents that `intents` gives for it while fewer than 3 steps
-  /// wait for the server, as the frames of a window do, until each player sees a line in his log.
+  /// Two players join under the names of `players`, as spectators, and `seat` puts their fighters
+  /// in the room, and gives the point that a fighter aims at. Each session then hears the next
+  /// message of the server, and sends the steps of intents that `intents` gives for it, with that
+  /// point, while fewer than 3 steps wait for the server, as the frames of a window do, until each
+  /// player sees a line in his log.
   fn play_until_logged(
     placing: Placing,
     players: [&str; 2],
-    mut intents: impl FnMut(usize, &Session<Socket>) -> Intents,
+    seat: impl FnOnce(&mut [Session<Socket>; 2]) -> [f64; 2],
+    mut intents: impl FnMut(usize, &Session<Socket>, [f64; 2]) -> Intents,
   ) -> [(Vec<Logged>, Option<String>); 2] {
     let (_server, url) = server(placing);
     let mut sessions = [Session::new(Socket::new(&url)), Session::new(Socket::new(&url))];
     sessions[0].join(players[0], true);
     sessions[1].join(players[1], true);
     heeded(&mut sessions, |sessions| sessions.iter().all(|session| names(session).len() == 2));
+    let aim = seat(&mut sessions);
     let end = Instant::now() + LIMIT;
     while sessions.iter().any(|session| log(session).0.is_empty()) {
       assert!(Instant::now() < end, "each player sees a line of the log in time");
       for (at, session) in sessions.iter_mut().enumerate() {
         wait(session, end);
         paced(session, |session| {
-          let wanted = intents(at, session);
+          let wanted = intents(at, session, aim);
           session.step(wanted);
         });
       }
@@ -490,14 +539,25 @@ mod tests {
     sessions.each_ref().map(log)
   }
 
-  /// One player runs under the doom of the air at x 1894, stops, and jumps until he takes it: each
-  /// player sees its line with his name, in the colour that it has for him.
+  /// One player runs from the first spawn, at x 200, under the doom of the air at x 1894, stops,
+  /// and jumps until he takes it: each player sees its line with his name, in the colour that it
+  /// has for him.
   #[test]
   fn a_doom_that_one_player_takes_logs_its_line_on_each_client() {
     let aim = [900.0, 1500.0];
     let (mut steps, mut stopped) = (0_u32, None);
-    let logs =
-      play_until_logged(Placing::Air(PackKind::Doom), ["Runner", "Watcher"], |at, session| {
+    // The first check of the packs, at the step 40, draws the points of the dooms from the chance
+    // of the world, so the runner asks his role after it, and the dooms stand where they stand
+    // with no fighter.
+    let first = |sessions: &mut [Session<Socket>; 2]| {
+      heeded(sessions, |sessions| latest(&sessions[0]).is_some_and(|step| step > 44));
+      seated(sessions, 0, intents(1, 1, &[], false, aim), Some(arena_sim::moves::SPAWNS[0][0]))
+    };
+    let logs = play_until_logged(
+      Placing::Air(PackKind::Doom),
+      ["Runner", "Watcher"],
+      first,
+      |at, session, _| {
         if at == 1 {
           return intents(1, 1, &[], false, aim);
         }
@@ -515,20 +575,21 @@ mod tests {
           &[]
         };
         intents(1, 1, keys, false, aim)
-      });
+      },
+    );
     let line = |colour| (vec![logged("Runner", "may R.I.P", None, colour)], None);
     assert_eq!(logs, [line(HURT), line(OTHER)]);
   }
 
   /// One player of the role 3 strikes the other with his lightning, from the point where both
-  /// start: both see the line of the kill, each in its colour, and the killer sees the name of the
+  /// stand: both see the line of the kill, each in its colour, and the killer sees the name of the
   /// fighter that he killed.
   #[test]
   fn a_kill_logs_its_line_on_each_client_and_tells_the_killer_whom_he_killed() {
-    let aim = [START[0] + 100.0, START[1] - 60.0];
-    let logs = play_until_logged(Placing::Spots, ["Killer", "Target"], |at, _| {
-      if at == 0 { intents(3, 2, &[], true, aim) } else { intents(1, 1, &[], false, aim) }
-    });
+    let logs =
+      play_until_logged(Placing::Spots, ["Killer", "Target"], side_by_side, |at, _, aim| {
+        if at == 0 { intents(3, 2, &[], true, aim) } else { intents(1, 1, &[], false, aim) }
+      });
     let line = |colour| logged("Killer", "killed", Some("Target"), colour);
     assert_eq!(logs[0].1.as_deref(), Some("Target"));
     assert_eq!(
@@ -542,13 +603,18 @@ mod tests {
   #[test]
   fn a_leave_of_the_world_logs_its_line_on_each_client() {
     let up = [START[0], -2000.0];
-    let logs = play_until_logged(Placing::Spots, ["Flyer", "Watcher"], |at, _| {
-      if at == 0 {
-        intents(3, 1, &[Key::Special], false, up)
-      } else {
-        intents(1, 1, &[], false, up)
-      }
-    });
+    let logs = play_until_logged(
+      Placing::Spots,
+      ["Flyer", "Watcher"],
+      |_| up,
+      |at, _, up| {
+        if at == 0 {
+          intents(3, 1, &[Key::Special], false, up)
+        } else {
+          intents(1, 1, &[], false, up)
+        }
+      },
+    );
     let line = |colour| (vec![logged("Flyer", "flew too near the sun", None, colour)], None);
     assert_eq!(logs, [line(HURT), line(OTHER)]);
   }
@@ -576,9 +642,11 @@ mod tests {
   fn the_server_that_refuses_a_player_ends_the_connection_and_the_socket_says_so() {
     let (_server, url) = server(Placing::Spots);
     let mut socket = Socket::new(&url);
-    open(&mut socket, 9);
-    let refused =
-      Server::Welcome(Welcome { version: VERSION, answer: Answer::Refused(Refusal::Role) });
+    socket.open();
+    let name = "Player_1".to_owned();
+    socket.send(Client::Hello(Hello { version: VERSION, name }).encode());
+    let misnamed = Refusal::Name(arena_protocol::Misnamed::Character);
+    let refused = Server::Welcome(Welcome { version: VERSION, answer: Answer::Refused(misnamed) });
     let ended = Heard::Closed("the server ended the connection".to_owned());
     assert_eq!(
       until(&mut socket, closed),
@@ -622,6 +690,14 @@ mod tests {
     assert_eq!(until(&mut socket, closed), [Heard::Opened, Heard::Message(vec![1, 2, 3]), broke]);
   }
 
+  /// The fighter of the role 3 of `sessions[0]`, and the fighter of the role 1 of `sessions[1]`
+  /// where it stands, and the point at which the first aims to strike the second.
+  fn side_by_side(sessions: &mut [Session<Socket>; 2]) -> [f64; 2] {
+    let shooter = seated(sessions, 0, intents(3, 1, &[], false, [0.0; 2]), None);
+    seated(sessions, 1, intents(1, 1, &[], false, [0.0; 2]), Some(shooter[0]));
+    aimed(shooter)
+  }
+
   /// The opacity of the veil that `session` shows.
   fn veil(session: &Session<Socket>) -> f64 {
     session.scene().map_or(0.0, |scene| scene.veil)
@@ -629,8 +705,7 @@ mod tests {
 
   /// The fighter of `session` and what it shows, from its first state.
   fn seen(session: &Session<Socket>) -> Option<(Id, &Seen)> {
-    let (me, playing) = session.room()?;
-    playing.seen.as_ref().map(|seen| (me, seen))
+    session.room().and_then(|(me, playing)| playing.seen.as_ref().map(|seen| (me, seen)))
   }
 
   /// The life of each fighter but the fighter of `session` in the world that it predicts, from its
@@ -673,8 +748,8 @@ mod tests {
     let mut sessions = [Session::new(Socket::new(&url)), Session::new(Socket::new(&url))];
     sessions[0].join("Shooter", true);
     sessions[1].join("Target", true);
-    heeded(&mut sessions, |sessions| sessions.iter().all(|session| lives(session).len() == 1));
-    let aim = [START[0] + 100.0, START[1] - 60.0];
+    heeded(&mut sessions, |sessions| sessions.iter().all(|session| names(session).len() == 2));
+    let aim = side_by_side(&mut sessions);
     let firing = Intents { keys: [false; 5], aim, button: true, slot: 2, role: 3 };
     let still = Intents { button: false, slot: 1, role: 1, ..firing };
     let end = Instant::now() + LIMIT;

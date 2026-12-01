@@ -29,7 +29,7 @@ use serde::{Deserialize, Serialize};
 
 /// The version of the protocol. It comes first in a hello and in a welcome, and a side that
 /// decodes one of another version gives [`Error::Version`].
-pub const VERSION: u16 = 20;
+pub const VERSION: u16 = 21;
 
 /// The most characters of a name.
 pub const NAME_MOST: usize = 12;
@@ -66,11 +66,12 @@ const STATE: u32 = 1;
 pub enum Client {
   /// The first message of a client.
   Hello(Hello),
-  /// The intents of its player, in a room. The intents of a player in the lobby, as one whom the
-  /// creator of his room kicked while his client still played, change nothing.
+  /// The intents of its player, in a room: of his fighter, or, while he is a spectator, the role
+  /// that he asks, as [`moves::World::intend`] says. The intents of a player in the lobby, as one
+  /// whom the creator of his room kicked while his client still played, change nothing.
   Intents(Steps),
   /// The player in the lobby creates a room with the settings, which [`settled`] checks, and
-  /// enters it at once.
+  /// enters it at once, as a spectator, as each player enters a room.
   Create(Settings),
   /// The player in the lobby enters the room of the id.
   Join(RoomId),
@@ -104,14 +105,11 @@ pub enum Change {
   Mode(Mode),
 }
 
-/// The first message of a client: the version of its protocol, the role that its player
-/// chooses, and the name that he asks.
+/// The first message of a client: the version of its protocol and the name that its player asks.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Hello {
   /// The version of the protocol of the client.
   pub version: u16,
-  /// The role of the fighter of the player, from 1 to 3.
-  pub role: u8,
   /// The name that the player asks, which [`named`] checks.
   pub name: String,
 }
@@ -133,8 +131,9 @@ pub struct Steps {
 pub enum Server {
   /// The answer to a hello.
   Welcome(Welcome),
-  /// The state of the world of the room of the player.
-  State(State),
+  /// The state of the world of the room of the player, in a box, since it is much larger than
+  /// each other message.
+  State(Box<State>),
   /// The rooms and the players of the lobby, which each player in the lobby gets when he enters it
   /// and each time it changes.
   Lobby(Lobby),
@@ -169,7 +168,8 @@ pub struct Welcome {
 pub enum Answer {
   /// The player `player` enters the lobby under the name `name`.
   Joined {
-    /// The player, whose fighter takes this id in each room that he enters.
+    /// The player, who takes this id in each room that he enters, as a spectator, then as a
+    /// fighter.
     player: Id,
     /// The name of the hello, or, when a player of the server holds that name with no regard to
     /// the case of its letters, the first of the name of that player with `_1`, `_2` and so on
@@ -185,8 +185,6 @@ pub enum Answer {
 pub enum Refusal {
   /// The client speaks another version of the protocol.
   Version,
-  /// The role lies out of 1 to 3.
-  Role,
   /// The name breaks a rule of the names.
   Name(Misnamed),
 }
@@ -401,7 +399,7 @@ pub struct Shared {
   ///
   /// [`World::start`]: arena_sim::moves::World::start
   pub starts: Vec<Vec<Start>>,
-  /// The name of each fighter of `world`.
+  /// The name of each player of the room: of each fighter and of each spectator of `world`.
   pub names: BTreeMap<Id, String>,
 }
 

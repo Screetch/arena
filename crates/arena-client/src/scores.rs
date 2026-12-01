@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 
 use arena_protocol::{Member, Settings};
 use arena_sim::clip::FPS;
-use arena_sim::moves::{Fighter, Id};
+use arena_sim::moves::{Fighter, Id, Spectator};
 
 use crate::creation::alone;
 use crate::font::{Family, Font};
@@ -108,13 +108,16 @@ pub struct Row {
   pub name: String,
   /// The role of his fighter, from 1 to 3, or 0, the spectator, while he has no fighter.
   pub role: u8,
-  /// The kills of his fighter, as [`arena_sim::moves::Fighter::kills`] counts them.
+  /// His kills in the round, as [`arena_sim::moves::Fighter::kills`] counts them.
   pub kills: u32,
-  /// The deaths of his fighter, as [`arena_sim::moves::Fighter::deaths`] counts them.
+  /// His deaths in the round, as [`arena_sim::moves::Fighter::deaths`] counts them.
   pub deaths: u32,
-  /// The score of his fighter, as [`arena_sim::moves::Fighter::score`] gives it.
+  /// His score, as [`arena_sim::moves::Fighter::score`] gives it.
   pub score: i64,
 }
+
+/// The fighters, the spectators and the names of a world that a board shows.
+type Shown<'a> = (&'a BTreeMap<Id, Fighter>, &'a BTreeMap<Id, Spectator>, &'a BTreeMap<Id, String>);
 
 /// What the board shows of a room.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -125,7 +128,8 @@ pub struct Board {
   pub room: String,
   /// The step of the world of the room, which counts from the start of its game.
   pub step: u64,
-  /// The rows, the most kills first, in the order of the roster for the same kills.
+  /// The rows: the fighters, then the spectators, each the most kills first, in the order of the
+  /// roster for the same kills.
   pub rows: Vec<Row>,
 }
 
@@ -140,31 +144,38 @@ pub enum Scores {
 
 impl Board {
   /// The board of the room of `settings` at the `step` of its world, whose `roster` holds the
-  /// player `me`, with the `fighters` and the `names` of the world that the client shows as the
-  /// server decided it. A player with no fighter shows as a spectator with nothing counted, and a
-  /// player whose fighter no state named shows with his name in the roster.
+  /// player `me`, with the fighters, the spectators and the names of the world that the client
+  /// shows as the server decided it. The fighters come first, the most kills first, then the
+  /// spectators, each with the kills, the deaths and the score that he holds in the round, the most
+  /// kills first too. A player of the roster that the world does not hold yet shows as a spectator
+  /// with nothing counted, and a player that no state named shows with his name in the roster.
   pub(crate) fn new(
     settings: &Settings,
     step: u64,
     (me, roster): (Id, &[Member]),
-    (fighters, names): (&BTreeMap<Id, Fighter>, &BTreeMap<Id, String>),
+    (fighters, spectators, names): Shown<'_>,
   ) -> Self {
     let mut rows: Vec<Row> = roster
       .iter()
       .map(|member| {
         let fighter = fighters.get(&member.id);
+        let watcher = spectators.get(&member.id);
+        let counted = fighter.map(|one| (one.kills, one.deaths, one.score()));
+        let (kills, deaths, score) = counted
+          .or_else(|| watcher.map(|one| (one.kills, one.deaths, one.score())))
+          .unwrap_or_default();
         Row {
           me: member.id == me,
           dead: fighter.is_some_and(Fighter::downed),
           name: names.get(&member.id).unwrap_or(&member.name).clone(),
           role: fighter.map_or(0, |fighter| fighter.role),
-          kills: fighter.map_or(0, |fighter| fighter.kills),
-          deaths: fighter.map_or(0, |fighter| fighter.deaths),
-          score: fighter.map_or(0, Fighter::score),
+          kills,
+          deaths,
+          score,
         }
       })
       .collect();
-    rows.sort_by_key(|row| Reverse(row.kills));
+    rows.sort_by_key(|row| (row.role == 0, Reverse(row.kills)));
     let map = settings.map.map().map_or("", |(name, _)| name);
     let heading = format!("{} \u{b7} {map}", settings.mode.name());
     Self { heading, room: settings.name.clone(), step, rows }

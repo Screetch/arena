@@ -15,6 +15,7 @@ mod modes;
 mod packs;
 mod round;
 mod shot;
+mod spectators;
 mod step;
 
 use std::collections::BTreeMap;
@@ -34,6 +35,7 @@ use packs::{Packs, SYNC};
 pub use round::Change;
 use shot::{HOLD, Kind, Launch, Recoil};
 pub use shot::{Impact, Shot};
+pub use spectators::Spectator;
 
 use crate::clip::{At, Book, Clip, Effect, FIGURE, FPS};
 use crate::map::Map;
@@ -230,7 +232,8 @@ pub struct Fighter {
   /// The steps since it went down, from 2 to 100 while it is down, else 0. The first step at 0
   /// life puts its weapon away and puts it down, the count stops while the pause at the end of a
   /// round plays, and the step after its 100th step down makes it rise, unless its mode keeps it
-  /// down at 100 until the next round, as [`Mode::stays`] says. It rises at a spawn of its team,
+  /// down until the next round, as [`Mode::stays`] says: then its 100th step down makes it a
+  /// [`Spectator`] until the next round. It rises at a spawn of its team,
   /// else at one of the [`SPAWNS`], which the chance of its world chooses, with its full life, 99
   /// of energy, the first weapon of its role, no last hitter and a protection of 10.
   pub down_time: u32,
@@ -380,6 +383,7 @@ pub enum Start {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct State<C> {
   fighters: BTreeMap<Id, Fighter>,
+  spectators: BTreeMap<Id, Spectator>,
   chance: C,
   shots: Vec<Shot>,
   stuck: Vec<Shot>,
@@ -410,8 +414,6 @@ pub struct World<C> {
 struct Turn<'a, C> {
   id: Id,
   early: bool,
-  /// Whether the mode of the world keeps a fighter down until the next round.
-  stays: bool,
   /// Whether the pause at the end of a round plays.
   paused: bool,
   fighter: &'a mut Fighter,
@@ -720,6 +722,7 @@ impl<C: Chance> World<C> {
   pub fn new(map: Map, chance: C) -> Self {
     let state = State {
       fighters: BTreeMap::new(),
+      spectators: BTreeMap::new(),
       chance,
       shots: Vec::new(),
       stuck: Vec::new(),
@@ -790,28 +793,42 @@ impl<C: Chance> World<C> {
     &self.drops
   }
 
-  /// Adds a fighter of `role`, from 1 to 3, with the first weapon of its role, at [`START`], in the
-  /// team with fewer fighters in a mode of teams, and in the blue team on a tie. Says whether it
-  /// came: a role out of 1 to 3, or an id that a fighter holds, adds nothing.
+  /// Adds the player `id` in `role`: a fighter of the role from 1 to 3, with the first weapon of
+  /// its role, at [`START`], in the team with fewer fighters in a mode of teams, and in the blue
+  /// team on a tie, or with the role 0 a [`Spectator`]. Says whether he came: a role out of 0 to 3,
+  /// or an id that a fighter or a spectator holds, adds nothing.
   pub fn add(&mut self, id: Id, role: u8) -> bool {
-    if !ROLES.contains(&role) || self.state.fighters.contains_key(&id) {
+    let State { fighters, spectators, .. } = &self.state;
+    if role > *ROLES.end() || fighters.contains_key(&id) || spectators.contains_key(&id) {
       return false;
     }
-    let entry = self.state.fighters.values().map(|fighter| fighter.entry + 1).max().unwrap_or(0);
-    let fighter = Fighter { team: self.joined(), entry, ..Fighter::new(role) };
-    self.state.fighters.insert(id, fighter);
+    let entries =
+      fighters.values().map(|one| one.entry).chain(spectators.values().map(|one| one.entry));
+    let entry = entries.map(|entry| entry + 1).max().unwrap_or(0);
+    if role == 0 {
+      self.state.spectators.insert(id, Spectator::new(entry));
+    } else {
+      let fighter = Fighter { team: self.joined(), entry, ..Fighter::new(role) };
+      self.state.fighters.insert(id, fighter);
+    }
     true
   }
 
-  /// Removes the fighter `id` and its shots in flight, which follow its hand. Says whether it
-  /// stood.
+  /// Removes the fighter or the spectator `id`, and the shots in flight of a fighter, which follow
+  /// its hand. Says whether he stood.
   pub fn remove(&mut self, id: Id) -> bool {
     self.state.shots.retain(|shot| shot.by != id);
-    self.state.fighters.remove(&id).is_some()
+    let spectator = self.state.spectators.remove(&id).is_some();
+    self.state.fighters.remove(&id).is_some() || spectator
   }
 
-  /// Gives the fighter `id` the intents of the next steps. Says whether it stands.
+  /// Gives the fighter or the spectator `id` the intents of the next steps. Says whether he
+  /// stands.
   pub fn intend(&mut self, id: Id, intents: Intents) -> bool {
+    if let Some(spectator) = self.state.spectators.get_mut(&id) {
+      spectator.intend(intents);
+      return true;
+    }
     let Some(fighter) = self.state.fighters.get_mut(&id) else { return false };
     fighter.intents = intents;
     true
@@ -844,14 +861,16 @@ impl<C: Chance> World<C> {
     }
   }
 
-  /// Plays one step: the intents of each fighter, the clips, the shots and their hits, the moves of
+  /// Plays one step: the entry of each spectator who asked a role, as [`Spectator`] says, the
+  /// intents of each fighter, the clips, the shots and their hits, the moves of
   /// each fighter in the order of the ids, then its death, its fall or its rise, as
   /// [`Fighter::down_time`] and [`Mode::stays`] say, then each fourth step a fall of each
   /// protection, and a gain of energy and a shot for each fighter, the drops,
   /// the bursts that a caller or a hit asked, a sync of the packs each fourth step, the takes of
   /// the packs by each fighter in the order of the ids, and last the kills of the step, which can
-  /// end the round, and the count of the pause at the end of a round, whose last step starts the
-  /// next round, as [`World::end_rounds_at`] says. Gives what the step started: the
+  /// end the round, the count of the pause at the end of a round, whose last step starts the next
+  /// round, as [`World::end_rounds_at`] says, and last the fighters that become spectators in a
+  /// mode with no respawn. Gives what the step started: the
   /// effects, the bursts of drops, the takes, the lines of the log, each line at the point of
   /// the step that made it, and the start of a new round.
   #[expect(
@@ -862,6 +881,7 @@ impl<C: Chance> World<C> {
   pub fn frame(&mut self) -> Vec<Start> {
     self.state.tick += 1;
     let tick = self.state.tick;
+    self.seat();
     self.each(true, |turn| turn.heed());
     let state = &mut self.state;
     for fighter in state.fighters.values_mut() {
@@ -902,6 +922,7 @@ impl<C: Chance> World<C> {
     }
     self.pick(tick);
     self.score();
+    self.bench();
     std::mem::take(&mut self.started)
   }
 
@@ -928,13 +949,12 @@ impl<C: Chance> World<C> {
   }
 
   fn each(&mut self, early: bool, mut act: impl FnMut(&mut Turn<'_, C>)) {
-    let State { fighters, chance, shots, serial, mode, pause, .. } = &mut self.state;
-    let (stays, paused) = (mode.stays(), *pause != 0);
+    let State { fighters, chance, shots, serial, pause, .. } = &mut self.state;
+    let paused = *pause != 0;
     for (&id, fighter) in fighters.iter_mut() {
       act(&mut Turn {
         id,
         early,
-        stays,
         paused,
         fighter,
         map: self.map,
@@ -1302,6 +1322,7 @@ fn point<'de, D: Deserializer<'de>>(deserializer: D) -> Result<[f64; 2], D::Erro
 #[derive(Deserialize)]
 struct Held<C> {
   fighters: BTreeMap<Id, Fighter>,
+  spectators: BTreeMap<Id, Spectator>,
   chance: C,
   shots: Vec<Shot>,
   stuck: Vec<Shot>,
@@ -1320,6 +1341,7 @@ impl<'de, C: Deserialize<'de>> Deserialize<'de> for State<C> {
     Held::deserialize(deserializer).and_then(|held| {
       let Held {
         fighters,
+        spectators,
         chance,
         shots,
         stuck,
@@ -1340,6 +1362,7 @@ impl<'de, C: Deserialize<'de>> Deserialize<'de> for State<C> {
       }
       Ok(Self {
         fighters,
+        spectators,
         chance,
         shots,
         stuck,

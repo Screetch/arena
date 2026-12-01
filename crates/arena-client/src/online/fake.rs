@@ -43,6 +43,10 @@ pub(crate) struct Net {
   pub(crate) deaf: bool,
   /// Says whether the server holds each player in the lobby until he asks a quick join.
   pub(crate) lobby: bool,
+  /// The role of the fighter at the start of the map that the server gives to each player who
+  /// enters the room, as a test of the play of a fighter needs, or none to keep him a spectator
+  /// until he asks a role, as the server does. It is 1 in a new net.
+  pub(crate) seat: Option<u8>,
   /// The name of the fighter of each client, as its hello asked it.
   names: BTreeMap<Id, String>,
   /// What each step played, from the step 1.
@@ -65,7 +69,6 @@ struct Link {
   up: Vec<(u64, Vec<u8>)>,
   down: Vec<(u64, Heard)>,
   joined: bool,
-  role: u8,
   applied: u32,
   waiting: VecDeque<(u32, Intents)>,
 }
@@ -87,6 +90,7 @@ impl Net {
       chance: Seeded::new(7),
       deaf: false,
       lobby: false,
+      seat: Some(1),
       names: BTreeMap::new(),
       played: Vec::new(),
     }))
@@ -135,16 +139,17 @@ impl Net {
       for bytes in due(&mut link.up, tick) {
         match Client::decode(&bytes) {
           Ok(Client::Hello(hello)) => {
-            link.role = hello.role;
             self.names.insert(id, hello.name.clone());
             let answer = Answer::Joined { player: id, name: hello.name };
             let welcome = Server::Welcome(Welcome { version: VERSION, answer }).encode();
             link.down.push((tick, Heard::Message(welcome)));
             if !self.lobby {
-              enter(&mut self.world, id, link, tick);
+              enter(&mut self.world, id, link, tick, self.seat);
             }
           }
-          Ok(Client::QuickJoin) if !link.joined => enter(&mut self.world, id, link, tick),
+          Ok(Client::QuickJoin) if !link.joined => {
+            enter(&mut self.world, id, link, tick, self.seat);
+          }
           Ok(Client::Intents(steps)) if !self.deaf => link.take(&steps),
           _ => {}
         }
@@ -219,9 +224,10 @@ impl Transport for End {
   }
 }
 
-/// Puts the player of the link `id` in the room of the world, and tells him.
-fn enter(world: &mut World<Seeded>, id: Id, link: &mut Link, tick: u64) {
-  world.add(id, link.role);
+/// Puts the player of the link `id` in the room of the world, as a spectator, as the server does,
+/// or as a fighter of the role `seat` at [`START`](arena_sim::moves::START), and tells him.
+fn enter(world: &mut World<Seeded>, id: Id, link: &mut Link, tick: u64, seat: Option<u8>) {
+  world.add(id, seat.unwrap_or(0));
   link.joined = true;
   let settings = Settings::new("Quiet Harbor".to_owned());
   let room = Room { id: RoomId(1), settings, creator: String::new(), players: 1 };

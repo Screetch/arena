@@ -1012,8 +1012,8 @@ fn a_state_travels_whole_and_not_with_a_fighter_or_a_shot_out_of_its_range() {
 #[test]
 fn a_world_adds_a_fighter_once_in_a_role_and_removes_it_with_its_shots_in_flight() {
   let mut world = World::new(FIRST, Seeded::new(1));
-  assert!(!world.add(ME, 0) && !world.add(ME, 4));
-  assert!(world.add(ME, 2) && !world.add(ME, 1));
+  assert!(!world.add(ME, 4));
+  assert!(world.add(ME, 2) && !world.add(ME, 1) && !world.add(ME, 0));
   let fighter = me(&world);
   let ([x, y], role, weapon, slot) =
     ([fighter.x, fighter.y], fighter.role, fighter.weapon, fighter.slot);

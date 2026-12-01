@@ -104,7 +104,6 @@ enum Fault {
 fn refused(refusal: Refusal) -> String {
   match refusal {
     Refusal::Version => "it speaks another version of the protocol".to_owned(),
-    Refusal::Role => "the role lies out of 1 to 3".to_owned(),
     Refusal::Name(misnamed) => misnamed.to_string(),
   }
 }
@@ -126,7 +125,7 @@ enum Link {
 
 /// A player who signed in on the server.
 struct Joined {
-  /// The fighter of the player.
+  /// The player, whose fighter or spectator in a room takes this id.
   me: Id,
   /// The name that the player plays under.
   name: String,
@@ -137,6 +136,8 @@ struct Joined {
   /// Why the server refused the last create, or the last kick or change of the room of the
   /// player, until the stage takes it.
   refusal: Option<Declined>,
+  /// Says whether the player entered a room, until the stage takes it.
+  entered: bool,
 }
 
 /// Where the player is on the server, as the client knows it. The server closes the link of a
@@ -284,18 +285,18 @@ impl<T: Transport> Session<T> {
     Some(&joined.name)
   }
 
-  /// Hears what the transport gave. The hello asks the role `role`.
-  pub(crate) fn hear(&mut self, role: u8) {
+  /// Hears what the transport gave.
+  pub(crate) fn hear(&mut self) {
     for heard in self.transport.heard() {
-      self.heed(heard, role);
+      self.heed(heard);
     }
   }
 
-  /// Takes one thing that the transport gave. The hello asks the role `role`.
-  fn heed(&mut self, heard: Heard, role: u8) {
+  /// Takes one thing that the transport gave.
+  fn heed(&mut self, heard: Heard) {
     match heard {
       Heard::Opened => {
-        let hello = Hello { version: VERSION, role, name: self.name.clone() };
+        let hello = Hello { version: VERSION, name: self.name.clone() };
         self.transport.send(Client::Hello(hello).encode());
         self.link = Link::Greeting;
       }
@@ -421,6 +422,19 @@ impl<T: Transport> Session<T> {
     playing.seen.as_ref()?.predicted.fighters().get(&me)
   }
 
+  /// Says whether the player is in a room, from the first state that the client got there, with no
+  /// fighter that the client predicts: a spectator.
+  pub(crate) fn watching(&self) -> bool {
+    let seen = self.room().is_some_and(|(_, playing)| playing.seen.is_some());
+    seen && self.me().is_none()
+  }
+
+  /// Says once whether the player entered a room since the last call.
+  pub(crate) fn entered(&mut self) -> bool {
+    let Link::Joined(joined) = &mut self.link else { return false };
+    mem::take(&mut joined.entered)
+  }
+
   /// What a frame draws, from the first state that the client got.
   pub(crate) fn scene(&self) -> Option<Scene<'_>> {
     let (me, playing) = self.room()?;
@@ -434,7 +448,7 @@ impl<T: Transport> Session<T> {
     let (me, playing) = self.room()?;
     let seen = playing.seen.as_ref()?;
     let world = seen.timeline.state();
-    let shown = (world.fighters(), &seen.names);
+    let shown = (world.fighters(), world.spectators(), &seen.names);
     Some(Board::new(&playing.settings, world.state().step(), (me, &playing.roster), shown))
   }
 
@@ -455,8 +469,9 @@ impl<T: Transport> Session<T> {
             }
             let place = if self.quick { Place::Asking } else { Place::Lobby };
             let (hall, arrival) = (Hall::default(), Arrival::Lobby);
-            let refusal = None;
-            Link::Joined(Box::new(Joined { me: player, name, hall, place, arrival, refusal }))
+            let (refusal, entered) = (None, false);
+            let joined = Joined { me: player, name, hall, place, arrival, refusal, entered };
+            Link::Joined(Box::new(joined))
           }
           Answer::Refused(refusal) => Link::Ended(Fault::Refused(refusal)),
         };
@@ -495,7 +510,7 @@ impl Joined {
     }
     match (&mut self.place, message) {
       (Place::Room(playing) | Place::Leaving(playing), Server::State(state)) => {
-        playing.take(self.me, state);
+        playing.take(self.me, *state);
       }
       (
         Place::Lobby | Place::Asking | Place::Creating | Place::Leaving(_),
@@ -525,6 +540,7 @@ impl Joined {
       }
       (Place::Asking | Place::Creating, Server::Entered(room)) => {
         self.place = Place::Room(Box::new(Playing::new(room.settings)));
+        self.entered = true;
       }
       (Place::Creating, Server::Declined(declined)) => {
         self.refusal = Some(declined);
