@@ -813,11 +813,12 @@ fn a_flight_out_of_the_top_and_a_take_of_a_pack_of_death_count_for_nobody() {
   assert_eq!(tally(&world), [(0, 1, -50), (0, 1, -50)]);
 }
 
-/// A fighter that goes down with the button held throws no shot, takes no role and no weapon
-/// while it is down, and takes the role that it asks once it rises, with the full life of that
-/// role and its first weapon.
+/// A fighter that asks another role keeps its role and its weapon while it stands. Once it goes
+/// down with the button held, it throws no shot and takes no weapon, and it rises in the role that
+/// it asked last, with the full life of that role and its first weapon. A role over 3 changes
+/// nothing at the next rise.
 #[test]
-fn a_fighter_that_is_down_throws_no_shot_and_takes_its_role_once_it_rises() {
+fn a_fighter_keeps_its_role_until_it_rises_in_the_role_that_it_asked_last() {
   let mut world = World::new(FIRST, Seeded::new(1));
   assert!(world.add(ME, 3));
   let intents = Intents { button: true, slot: 2, ..me(&world).intents };
@@ -825,8 +826,14 @@ fn a_fighter_that_is_down_throws_no_shot_and_takes_its_role_once_it_rises() {
   for _ in 0..8 {
     world.frame();
   }
+  assert!(world.intend(ME, Intents { role: 1, ..intents }));
+  for _ in 0..20 {
+    world.frame();
+  }
+  let fighter = me(&world);
   assert!(!world.shots().is_empty());
-  fighter(&mut world.state).life = 0;
+  assert_eq!((fighter.role, fighter.life, fighter.slot, fighter.weapon), (3, 100, 2, 8));
+  self::fighter(&mut world.state).life = 0;
   assert!(world.intend(ME, Intents { role: 2, slot: 3, ..intents }));
   for _ in 0..99 {
     world.frame();
@@ -836,15 +843,22 @@ fn a_fighter_that_is_down_throws_no_shot_and_takes_its_role_once_it_rises() {
   assert_eq!((fighter.role, fighter.life, fighter.weapon, fighter.down_time), (3, 0, 0, 100));
   world.frame();
   let fighter = me(&world);
-  assert_eq!((fighter.role, fighter.life, fighter.weapon, fighter.down_time), (3, 100, 7, 0));
+  assert_eq!((fighter.role, fighter.life, fighter.weapon, fighter.down_time), (2, 150, 4, 0));
   world.frame();
   let fighter = me(&world);
   assert_eq!((fighter.role, fighter.life, fighter.slot, fighter.weapon), (2, 150, 1, 4));
+  self::fighter(&mut world.state).life = 0;
+  assert!(world.intend(ME, Intents { role: 4, ..intents }));
+  for _ in 0..100 {
+    world.frame();
+  }
+  let fighter = me(&world);
+  assert_eq!((fighter.role, fighter.life, fighter.down_time), (2, 150, 0));
 }
 
 /// The intents of the fighter `id` at `step` of a brawl: it runs, jumps, plays its special,
-/// shoots, takes each weapon and, from the step 160, the next role, and asks a weapon and a role
-/// out of their range on the way.
+/// shoots, takes each weapon, asks from the step 160 the next role, which it takes at its next
+/// rise, and asks a weapon and a role out of their range on the way.
 fn brawl(id: u32, step: u32) -> Intents {
   let mut keys = [false; 5];
   keys[Key::Right as usize] = step % 60 < 25;
@@ -854,7 +868,7 @@ fn brawl(id: u32, step: u32) -> Intents {
   let slot = if step % 100 == 99 { 0 } else { (step / 70 + id) % 3 + 1 };
   let role = match step {
     0..150 => id % 3 + 1,
-    150..160 => 0,
+    150..160 => 4,
     _ => (id + 1) % 3 + 1,
   };
   Intents {
@@ -872,7 +886,7 @@ fn brawl(id: u32, step: u32) -> Intents {
 fn brawl_step(world: &mut World<Seeded>, step: u32) -> Vec<Start> {
   match step {
     0 => {
-      for (id, role) in [(3, 3), (1, 1), (2, 2)] {
+      for (id, role) in [(3, 1), (1, 2), (2, 3)] {
         assert!(world.add(Id(id), role));
       }
     }
@@ -895,6 +909,11 @@ fn brawl_step(world: &mut World<Seeded>, step: u32) -> Vec<Start> {
 fn two_worlds_that_get_the_same_intents_stay_equal() {
   let (mut one, mut two) = (World::new(FIRST, Seeded::new(5)), World::new(FIRST, Seeded::new(5)));
   for step in 0..300 {
+    if step == 165 {
+      for fighter in one.state.fighters.values_mut().chain(two.state.fighters.values_mut()) {
+        fighter.life = 0;
+      }
+    }
     assert_eq!(brawl_step(&mut one, step), brawl_step(&mut two, step), "step {step}");
     assert_eq!(one.state(), two.state(), "step {step}");
   }

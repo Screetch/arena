@@ -5,7 +5,7 @@
 //!
 //! [`Mode::stays`]: super::Mode::stays
 
-use super::{Chance, Fighter, Line, Start, Team, Turn};
+use super::{Chance, Fighter, Line, ROLES, Start, Team, Turn};
 
 /// The points of the map where a fighter of the blue team rises, at its feet, at the left of the
 /// map.
@@ -36,9 +36,9 @@ const RISEN: f64 = 99.0;
 impl<C: Chance> Turn<'_, C> {
   /// Kills a fighter that left the world through its bottom or its top, with no killer and with
   /// its line of the log, puts a fighter at 0 life down, and makes a fighter that was down for
-  /// [`DOWN`] steps rise. A mode that keeps a fighter down until the next round makes it a
-  /// spectator at the end of the step of its [`DOWN`]th step down, so it never rises here. The
-  /// pause at the end of a round stops the count of the steps down.
+  /// [`DOWN`] steps rise. A mode that keeps a fighter down until the next round, and the role 0
+  /// that its intents ask, make it a spectator at the end of the step of its [`DOWN`]th step down,
+  /// so it never rises here. The pause at the end of a round stops the count of the steps down.
   pub(super) fn cycle(&mut self) {
     let (height, fighter) = (f64::from(self.map.height), &mut *self.fighter);
     if fighter.life != 0 {
@@ -61,15 +61,20 @@ impl<C: Chance> Turn<'_, C> {
       fighter.down_time += u32::from(!self.paused);
       return;
     }
-    fighter.rise(&mut *self.chance);
+    if fighter.intents.role != 0 {
+      fighter.rise(&mut *self.chance);
+    }
   }
 }
 
 impl Fighter {
   /// Puts the fighter at a spawn of its team, else at one of the [`SPAWNS`], which `chance`
-  /// chooses, with its full life, the energy of a rise, the first weapon of its role, no last
-  /// hitter and its protection.
+  /// chooses, in the role that its intents ask, from 1 to 3, else in its own, with its full life,
+  /// the energy of a rise, the first weapon of its role, no last hitter and its protection.
   pub(super) fn rise(&mut self, chance: &mut impl Chance) {
+    if ROLES.contains(&self.intents.role) {
+      self.role = self.intents.role;
+    }
     let spawns = self.team.map_or(&SPAWNS[..], Team::spawns);
     let [x, y] = spawns[spawn(chance.chance(), spawns.len())];
     (self.x, self.y, self.life, self.energy) = (x, y, self.most(), RISEN);

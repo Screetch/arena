@@ -612,12 +612,13 @@ fn class<T: Transport>(stage: &Stage<T>) -> u8 {
 /// A choice of a role on the menu: a click on its card or a press of its key.
 type Pick = fn(&mut Stage<Shared<Script>>);
 
-/// On the menu, a click on the card of a role, or its key of the row or of the numpad by its place,
-/// closes the menu, as CONTINUE does, and the next step sends that role with the first weapon, also
-/// the role that the fighter plays already, and no key that the player held before the menu opened.
-/// The card of the spectator and the key 0 send no other role, and the menu stays open.
+/// C in a room sends no role. On the menu, a click on the card of a role, or its key of the row or
+/// of the numpad by its place, closes the menu, as CONTINUE does, and the next step sends that
+/// role with the weapon that the player asked, also the role that he asked already, and no key
+/// that he held before the menu opened. The key 0 sends nothing, and the menu stays open, while a
+/// click on the card of the spectator closes the menu and sends the role 0.
 #[test]
-fn a_card_or_its_key_on_the_menu_sends_its_role_and_closes_the_menu_but_the_spectator_does_not() {
+fn a_card_or_its_key_on_the_menu_sends_its_role_and_closes_the_menu_and_c_sends_none() {
   let script = Script::new();
   let mut stage = Stage::new([700, 500], Rc::clone(&script), None);
   for key in [letter(KeyCode::KeyH, "H"), letter(KeyCode::KeyI, "i"), enter()] {
@@ -654,7 +655,7 @@ fn a_card_or_its_key_on_the_menu_sends_its_role_and_closes_the_menu_but_the_spec
     (|stage| press(stage, &letter(KeyCode::Digit3, "\"")), 3),
     (|stage| press(stage, &letter(KeyCode::Numpad3, "3")), 3),
   ];
-  let mut played = 1;
+  let mut played = 0;
   for (pick, role) in picks {
     give(&mut stage, &up, true);
     press(&mut stage, &letter(KeyCode::Digit3, "3"));
@@ -664,28 +665,28 @@ fn a_card_or_its_key_on_the_menu_sends_its_role_and_closes_the_menu_but_the_spec
     assert!(matches!(stage.showing(), Showing::Play), "role {role}");
     // The menu played a step at Escape, which the next frame owes, so that frame plays none.
     let sent = [step(&mut stage), step(&mut stage)];
-    assert_eq!(sent, [Some((played, 3, [false; 5])), Some((role, 1, [false; 5]))], "role {role}");
+    assert_eq!(sent, [Some((played, 3, [false; 5])), Some((role, 3, [false; 5]))], "role {role}");
     give(&mut stage, &up, false);
     played = role;
   }
   press(&mut stage, &escape);
-  click(&mut stage, [52.0, 112.0]);
   press(&mut stage, &letter(KeyCode::Digit0, "0"));
   assert!(matches!(stage.showing(), Showing::Menu(..)));
-  assert_eq!([step(&mut stage), step(&mut stage)], [Some((3, 1, [false; 5])); 2]);
+  click(&mut stage, [52.0, 112.0]);
+  assert!(matches!(stage.showing(), Showing::Play));
+  let sent = [step(&mut stage), step(&mut stage)];
+  assert_eq!(sent, [Some((3, 3, [false; 5])), Some((0, 3, [false; 5]))]);
 }
 
-/// The chosen card of the menu shows the role of the fighter that the client predicts for the
-/// player: the spectator while it has none, on the menu that opens at the entry, then the role of
-/// the fighter that the server gives, the role that C asked
-/// before the menu opened, and the role that a card or its key asked before the menu closed, once
-/// it opens again. The card of the spectator and the key 0 change nothing, and the server takes the
-/// same role. The figure of each card has played the steps that its card was chosen or under the
-/// pointer since the menu opened.
+/// The chosen card of the menu shows the role that the player asked last: the spectator on the
+/// menu that opens at the entry, then the role that a card or its key asked, once the menu opens
+/// again, while his fighter keeps the role that it plays until its next rise, and the spectator
+/// once its card asked it. C asks nothing. The figure of each card has played the steps that its
+/// card was chosen or under the pointer since the menu opened.
 #[test]
-fn the_chosen_card_follows_the_role_of_the_fighter_of_the_player() {
+fn the_chosen_card_shows_the_role_that_the_player_asked_last() {
   let net = Net::new(Faults::default());
-  net.borrow_mut().lobby = true;
+  (net.borrow_mut().lobby, net.borrow_mut().seat) = (true, None);
   let mut stage = Stage::new([700, 500], Net::end(&net), None);
   for key in [letter(KeyCode::KeyH, "H"), letter(KeyCode::KeyI, "i"), enter()] {
     press(&mut stage, &key);
@@ -713,28 +714,30 @@ fn the_chosen_card_follows_the_role_of_the_fighter_of_the_player() {
   });
   assert!(entered.is_some());
   assert_eq!(class(&stage), 0);
-  let first = (0..20).map(|_| step(&mut stage)).find(|&role| role != 0);
-  assert_eq!(first, Some(1));
-  press(&mut stage, &escape);
+  click(&mut stage, [106.0, 112.0]);
+  for _ in 0..4 {
+    step(&mut stage);
+  }
+  let role = |net: &Shared<Net>| net.borrow_mut().world().fighters()[&Id(1)].role;
+  assert_eq!(role(&net), 1);
   press(&mut stage, &letter(KeyCode::KeyC, "c"));
   press(&mut stage, &escape);
-  assert_eq!(class(&stage), 2);
-  click(&mut stage, [52.0, 112.0]);
-  press(&mut stage, &letter(KeyCode::Digit0, "0"));
-  assert_eq!([step(&mut stage), step(&mut stage)], [2, 2]);
-  click(&mut stage, [106.0, 112.0]);
-  assert_eq!(class(&stage), 0);
-  press(&mut stage, &escape);
-  assert_eq!([class(&stage), step(&mut stage)], [1, 1]);
+  assert_eq!(class(&stage), 1);
   press(&mut stage, &letter(KeyCode::Numpad3, "3"));
   for _ in 0..4 {
     step(&mut stage);
   }
-  assert_eq!(net.borrow_mut().world().fighters()[&Id(1)].role, 3);
+  assert_eq!(role(&net), 1);
   press(&mut stage, &escape);
   assert_eq!([class(&stage), step(&mut stage), step(&mut stage)], [3, 3, 3]);
   let Showing::Menu(menu, roster, _) = stage.showing() else { panic!("the menu shows") };
   assert_eq!(menu.figures(roster.role).map(|figure| figure.steps), [0, 0, 1]);
+  click(&mut stage, [52.0, 112.0]);
+  for _ in 0..4 {
+    step(&mut stage);
+  }
+  press(&mut stage, &escape);
+  assert_eq!((class(&stage), role(&net)), (0, 1));
 }
 
 /// The menu hides the button and the board of the scores, and takes Tab: once it closes, the board

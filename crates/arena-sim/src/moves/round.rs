@@ -66,9 +66,11 @@ impl<C: Chance> World<C> {
   /// step, as the first check of a new world does, so that the round starts at the next step with
   /// its packs, whatever the step of the end is among the syncs. The new round sets to 0 the kills
   /// and the deaths of each fighter and of each [`Spectator`] in [`Mode::DeathMatch`] and
-  /// [`Mode::LastManStanding`], and the points of each team in [`Mode::TeamDeathMatch`], and the
-  /// fighter of each spectator who asked a role, as one that stayed down in a mode with no respawn,
-  /// rises then in the role that he asked last, in the order of the ids among the fighters. It
+  /// [`Mode::LastManStanding`], and the points of each team in [`Mode::TeamDeathMatch`]. Each
+  /// fighter rises then in the role that its intents ask last, and one that asks the role 0 becomes
+  /// a spectator in place of its rise, while the fighter of each spectator who asked a role, as one
+  /// that stayed down in a mode with no respawn, rises in the role that he asked last, in the order
+  /// of the ids among the fighters. It
   /// sets nothing else to 0: the points of each fighter go on in each mode. The stuck shots and
   /// the stains stay: they are marks of the map that no fighter owns, as a fighter that leaves
   /// leaves its stuck shots, so the next round plays on the map as the last one left it.
@@ -164,6 +166,7 @@ impl<C: Chance> World<C> {
   /// [`World::end_rounds_at`] says, and ends the pause.
   pub(super) fn restart(&mut self) {
     self.started.push(Start::Round);
+    self.retire(|one| one.intents.role == 0);
     for id in self.asked() {
       let fighter = self.entering(id);
       self.state.fighters.insert(id, fighter);

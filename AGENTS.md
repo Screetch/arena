@@ -57,11 +57,11 @@ logs `<name> won the round` in DeathMatch and in Last Man Standing, with the nam
 team won the round` or `Red team won the round` in the two modes of Team DeathMatch, while `The round ended` is the line of a round that ends with no winner.
 That step starts a pause of 20 seconds, or 10 in Last Man Standing, whose seconds left the state of the world gives to
 each client. During it, each fighter takes only its aim: its keys and its button count as let go, and it takes no weapon
-and no role, until the first step after the pause, which takes the role that its player asks then. A key or the button
+until the first step after the pause. A key or the button
 that its player holds through the pause acts again only once he lets it go and presses it again. A fighter that is down
 stays down, and a death counts for its fighter but for no mode: it ends no round and gives
-no point to a team. At the last step of the pause, each fighter, and the fighter of each spectator who asked a role,
-comes back at a point of the map with its full life and with no death counted, the shots, the effects and the drops in
+no point to a team. At the last step of the pause, each fighter, in the role that its player asked last, unless he
+asked the spectator and becomes one, and the fighter of each spectator who asked a role, comes back at a point of the map with its full life and with no death counted, the shots, the effects and the drops in
 flight end, and the packs place again. The new round sets to 0 the kills and the deaths of each fighter and of each
 spectator in DeathMatch and in Last Man Standing, and the points of the teams in Team DeathMatch, and nothing else: in each mode, the points of
 each fighter go on, and in Team DeathMatch w/ no respawn and in Capture The Flag, nothing goes back to 0. The next
@@ -118,22 +118,26 @@ It also shows the four cards of the classes, Spectator, Ninja, Warrior and Mage,
 under the pointer, else of the chosen class: its life and what its special and its three weapons do. Each card of a role
 shows the figure of its class in characters, with its first weapon. The figure of the chosen card and of the card under
 the pointer shows in full light and moves at each step of the world, and the others stay still and faded. The chosen
-card follows the role of the fighter of the player, as the client predicts it, so a change by C shows there from the next
-step, and the card of the spectator is the chosen one while the client has no fighter for him. A click on the card of a
-role, or 1, 2 or 3 of the row or of the numpad by their place, asks that role with its first weapon, as C does, and the
-menu closes, as CONTINUE does, also for the role that the fighter plays already and while it is down. The card of the
-spectator does nothing, and the menu stays open. The keys of a move count by their
+card shows the role that the player asked last, and the card of the spectator is the chosen one while he asked none or
+asked the spectator. A click on the card of a role, or 1, 2 or 3 of the row or of the numpad by their place, asks that
+role, and the menu closes, as CONTINUE does, also for the role that he asked already and while his fighter is down. His
+fighter keeps its role and its weapon until its next rise, after its death or at the start of the next round, and rises
+then in the role that he asked last, with its first weapon: only a spectator enters at once, as below. A click on the
+card of the spectator closes the menu too: the fighter plays on until its next death, then its player becomes a
+spectator in place of its rise, and a spectator stays one. The keys of a move count by their
 place on the keyboard: the places of W, A, S and D of a QWERTY keyboard, which are Z, Q, S and D on an AZERTY
 keyboard, move the
 fighter, as the arrows do. Space, Shift and 0 of the numpad play the special. 1, 2 and 3 of the row and of the numpad
-take a weapon, by their place too, and the wheel takes the next or the last weapon. C takes the next role, and + and -
-zoom, by their character. The web client takes the same keys. It draws the world of the server as characters, with the
+take a weapon, by their place too, and the wheel takes the next or the last weapon. + and - zoom, by their character. C
+does nothing, since the class changes only on the menu. The web client takes the same keys. It draws the world of the server as characters, with the
 name of each fighter over its figure, the bar of the life of the player over his own fighter, a red veil over the whole
 view that fades in a quarter of a second each time a shot wounds his own fighter, the word "HIT!" over his own fighter,
 a short white streak and the word with a yellow glow, which shrinks and fades in less than a second, each time a shot of
 his own fighter strikes another fighter, a parried shot too, each fighter that is down at half opacity, while his own
 fighter is down a screen with the name of his killer over the full veil, with the view on that killer, a log of the
-fights at the top right of the view, and a pointer of the game in place of the pointer of the system. The log shows the
+fights at the top right of the view, and a pointer of the game in place of the pointer of the system, which shows the wheel of the three weapons for a moment
+each time the player takes a weapon, by 1, 2 or 3 or by the wheel of the mouse, and only its round aim at a change of
+the role and at a rise. The log shows the
 last 4 lines that the server sent, one for each kill, each fall out of the world, each flight out of its top, each take
 of a pack of death, each end of a round and each change of the map or of the mode, with the names that the fighters had
 then, the names of the fighters and of the teams in bold, in yellow when the fighter of the player killed, won the round

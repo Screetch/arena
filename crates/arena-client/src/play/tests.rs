@@ -48,6 +48,7 @@ fn online(size: [u32; 2]) -> (Play<End>, Shared<Net>) {
   let net = Net::new(Faults::default());
   let mut play = Play::new(size, Net::end(&net));
   play.join("Player", true);
+  play.choose(1);
   (play, net)
 }
 
@@ -188,10 +189,11 @@ fn the_arrows_and_the_places_of_w_a_s_d_move_the_fighter_on_each_layout() {
 }
 
 /// Space, Shift and 0 of the numpad play the special. 1, 2 and 3 of the row and of the numpad take
-/// a weapon by their place, whatever character the layout or Num Lock gives there. The wheel and
-/// C take a weapon or a role.
+/// a weapon by their place, whatever character the layout or Num Lock gives there. The wheel takes
+/// a weapon too. C is no key of the play: it asks no role, and the fighter keeps its role and its
+/// weapon.
 #[test]
-fn the_keys_of_the_special_and_of_the_weapons_and_the_wheel_take_a_weapon_or_a_role() {
+fn the_keys_of_the_special_and_of_the_weapons_and_the_wheel_take_a_weapon_and_c_takes_nothing() {
   let (mut play, net) = joined([1600, 1000]);
   play_steps(&mut play, &net, 30);
   for key in [
@@ -227,11 +229,11 @@ fn the_keys_of_the_special_and_of_the_weapons_and_the_wheel_take_a_weapon_or_a_r
   play.wheel(false);
   assert_eq!(weapon(&mut play), 2);
   assert!(
-    give(&mut play, &letter(KeyCode::KeyC, "C"), true)
-      && give(&mut play, &letter(KeyCode::KeyC, "c"), false)
+    !give(&mut play, &letter(KeyCode::KeyC, "C"), true)
+      && !give(&mut play, &letter(KeyCode::KeyC, "c"), false)
   );
-  assert_eq!(weapon(&mut play), 4);
-  assert_eq!((fighter(&play).role, fighter(&play).slot), (2, 1));
+  assert_eq!(weapon(&mut play), 2);
+  assert_eq!((play.intents.role, fighter(&play).role, fighter(&play).slot), (1, 1, 2));
   assert!(
     !give(&mut play, &letter(KeyCode::KeyX, "x"), true)
       && !give(&mut play, &named(KeyCode::Enter, NamedKey::Enter), true)
@@ -468,6 +470,42 @@ fn killed(name: Option<&str>) -> (Play<End>, Shared<Net>, Intents) {
     assert!(steps < 100, "the fighter of the player dies");
   }
   (play, net, firing)
+}
+
+/// The fighter of the player, killed in the role 1 while its player asks the role 2 on the menu,
+/// rises in the role 2 with its first weapon, and the pointer of the game shows its round aim with
+/// no wheel, as long after the rise. The wheel shows once the player takes a weapon, by its key or
+/// by the wheel of the mouse.
+#[test]
+fn a_rise_in_a_new_role_shows_no_wheel_and_a_weapon_taken_shows_it() {
+  let (mut play, net, _) = killed(None);
+  net.borrow_mut().leave(OTHER);
+  play.choose(2);
+  play.point([800.0, 500.0]);
+  let mut steps = 0;
+  while fighter(&play).downed() {
+    play_steps(&mut play, &net, 1);
+    steps += 1;
+    assert!(steps < 200, "the fighter of the player rises");
+  }
+  assert_eq!((fighter(&play).role, fighter(&play).slot), (2, 1));
+  let pointer = |play: &mut Play<End>| play.frame(play.last.unwrap_or(0.0), Quality::High).pointer;
+  play_steps(&mut play, &net, 8);
+  let risen = pointer(&mut play);
+  play_steps(&mut play, &net, 30);
+  let round = pointer(&mut play);
+  assert!(round.is_some());
+  assert_eq!(risen, round);
+  assert!(give(&mut play, &letter(KeyCode::Digit2, "2"), true));
+  play_steps(&mut play, &net, 1);
+  assert_eq!(fighter(&play).slot, 2);
+  assert_ne!(pointer(&mut play), round);
+  play_steps(&mut play, &net, 30);
+  assert_eq!(pointer(&mut play), round);
+  play.wheel(true);
+  play_steps(&mut play, &net, 1);
+  assert_eq!(fighter(&play).slot, 3);
+  assert_ne!(pointer(&mut play), round);
 }
 
 /// A killer that no name names shows the death of the fighter of the player as one with no killer,
@@ -851,14 +889,15 @@ fn the_keys_of_a_move_move_the_view_of_a_spectator_by_20_units_a_step_in_its_bou
   assert!(play.watching());
 }
 
-/// A fighter that becomes a spectator, as one of a mode with no respawn after its death, takes the
-/// view of a spectator from the top left corner of the world.
+/// A fighter that becomes a spectator, as one whose player asked the card of the spectator, takes
+/// the view of a spectator from the top left corner of the world.
 #[test]
 #[expect(clippy::float_cmp, reason = "the view of a spectator starts at whole units")]
 fn a_fighter_that_becomes_a_spectator_takes_his_view_from_the_top_left_corner() {
   let (mut play, net) = joined([1600, 1000]);
   play_steps(&mut play, &net, 20);
   assert!(!play.watching() && play.camera[1] > 0.0);
+  play.choose(0);
   assert!(net.borrow_mut().world().remove(Id(1)) && net.borrow_mut().world().add(Id(1), 0));
   play_steps(&mut play, &net, 4);
   assert!(play.watching());

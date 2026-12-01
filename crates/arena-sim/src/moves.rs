@@ -116,8 +116,9 @@ pub struct Intents {
   /// The key of its weapon, from 1 to 3. A stunned fighter takes it when its stun ends, and a
   /// value out of 1 to 3 changes nothing.
   pub slot: u8,
-  /// Its role, from 1 to 3. A new role takes the first weapon of the role, then the weapon of
-  /// `slot`. A value out of 1 to 3 changes nothing.
+  /// The role of its next rise, after its death or at the start of the next round: from 1 to 3,
+  /// which it takes then with the first weapon of the role, or 0, the spectator, which its player
+  /// becomes in place of that rise, as [`Spectator`] says. A value over 3 changes nothing.
   pub role: u8,
 }
 
@@ -870,7 +871,7 @@ impl<C: Chance> World<C> {
   /// the packs by each fighter in the order of the ids, and last the kills of the step, which can
   /// end the round, the count of the pause at the end of a round, whose last step starts the next
   /// round, as [`World::end_rounds_at`] says, and last the fighters that become spectators in a
-  /// mode with no respawn. Gives what the step started: the
+  /// mode with no respawn or by the role 0. Gives what the step started: the
   /// effects, the bursts of drops, the takes, the lines of the log, each line at the point of
   /// the step that made it, and the start of a new round.
   #[expect(
@@ -1033,17 +1034,15 @@ impl<C: Chance> World<C> {
 }
 
 impl<C: Chance> Turn<'_, C> {
-  /// Takes the intents of the fighter: its role, its weapon, its aim, its keys and its button. A
-  /// fighter that is down, or that the pause at the end of a round holds, takes no role and no
-  /// weapon, and drops the weapon that it asks then. The pause lets go each of its keys and its
-  /// button, and a key or the button that its player holds through the pause acts again only once
-  /// he lets it go and presses it again, so a held key starts nothing at the first step after it.
+  /// Takes the intents of the fighter: its weapon, its aim, its keys and its button. Its role waits
+  /// for its next rise. A fighter that is down, or that the pause at the end of a round holds,
+  /// takes no weapon, and drops the weapon that it asks then. The pause lets go each of its keys
+  /// and its button, and a key or the button that its player holds through the pause acts again
+  /// only once he lets it go and presses it again, so a held key starts nothing at the first step
+  /// after it.
   fn heed(&mut self) {
     let (intents, fighter) = (self.fighter.intents, &mut *self.fighter);
     let stands = fighter.life != 0 && !self.paused;
-    if stands && (1..=3).contains(&intents.role) && intents.role != fighter.role {
-      fighter.choose(intents.role);
-    }
     if !stands {
       fighter.dropped = Some(intents.slot);
     } else if fighter.dropped != Some(intents.slot) {
