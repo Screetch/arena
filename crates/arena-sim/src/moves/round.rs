@@ -1,10 +1,12 @@
 //! The rounds of a world: each fighter counts the kills, the deaths and the points that the log of
 //! the fights and the hits of its shots give to him, each team counts its points, and the death
 //! that leaves a team or a fighter last standing, or in a world with a limit of kills the kill that
-//! brings a fighter or a team to the points that win, ends the round, as its mode says. A change
-//! of the map or of the mode starts a new round at once.
+//! brings a fighter or a team to the points that win, ends the round, as its mode says. The end of
+//! a round starts a pause, and the next round starts at its end. A change of the map or of the
+//! mode starts a new round at once.
 
 use super::{Chance, Fighter, Id, Line, Mode, Start, State, Team, TeamPoints, World};
+use crate::clip::FPS;
 use crate::map::Map;
 
 /// The tenths of a point that a fighter loses at each death.
@@ -45,32 +47,38 @@ impl<C: Chance> World<C> {
   /// round, else that killer, else nobody, with [`Line::Ended`]. The line of the win comes last.
   /// [`Mode::CaptureTheFlag`] ends no round.
   ///
-  /// Then each fighter rises as after a death, at a spawn of its team, else at one of the
-  /// [`SPAWNS`], with its full life, the shots, the effects, the drops in flight and the takes of
-  /// packs end, and the packs place again at that step, as the first check of a new world does, so
-  /// that the round starts at the next step with its packs, whatever the step of the end is among
-  /// the syncs. The new round sets to 0 the kills and the deaths of each fighter in
-  /// [`Mode::DeathMatch`] and [`Mode::LastManStanding`], and the points of each team in
-  /// [`Mode::TeamDeathMatch`], and a fighter that stayed down rises then. It sets nothing else
-  /// to 0: the points of each fighter go on in each
-  /// mode. The stuck shots and the stains stay: they are marks of the map that no fighter owns, as
-  /// a fighter that leaves leaves its stuck shots, so the next round plays on the map as the last
-  /// one left it.
+  /// The step that ends a round starts a pause of [`Mode::pause`] seconds of [`FPS`] steps, which
+  /// counts that step, and [`State::seconds_left`] gives its seconds left. While it plays, each
+  /// fighter takes its aim and no other intent: its keys and its button count as let go, and it
+  /// takes no weapon and no role. A fighter that is down stays down, and a death still counts for
+  /// its fighter, but for no mode: it ends no round and gives no point to a team.
+  ///
+  /// At the last step of the pause, each fighter rises as after a death, at a spawn of its team,
+  /// else at one of the [`SPAWNS`], with its full life and with no death counted, the shots, the
+  /// effects, the drops in flight and the takes of packs end, and the packs place again at that
+  /// step, as the first check of a new world does, so that the round starts at the next step with
+  /// its packs, whatever the step of the end is among the syncs. The new round sets to 0 the kills
+  /// and the deaths of each fighter in [`Mode::DeathMatch`] and [`Mode::LastManStanding`], and the
+  /// points of each team in [`Mode::TeamDeathMatch`], and a fighter that stayed down rises then. It
+  /// sets nothing else to 0: the points of each fighter go on in each mode. The stuck shots and
+  /// the stains stay: they are marks of the map that no fighter owns, as a fighter that leaves
+  /// leaves its stuck shots, so the next round plays on the map as the last one left it.
   ///
   /// [`SPAWNS`]: super::SPAWNS
   pub fn end_rounds_at(&mut self, kills: u32) {
     self.state.limit = Some(kills);
   }
 
-  /// Starts a new round at once for the `change` of the fighter `by`, as the end of a round does
-  /// after the step that ends it, in the mode that the world plays after the change, also when the
-  /// world plays that map already: the next step logs
+  /// Starts a new round at once for the `change` of the fighter `by`, as the end of a pause does,
+  /// in the mode that the world plays after the change, also when the world plays that map
+  /// already or a pause plays, which then ends: the next step logs
   /// [`Line::ChangedMap`] or [`Line::ChangedMode`] first. A new map takes the place of the old
   /// one with no mark: the stuck shots and the stains of the old map end.
   pub fn change(&mut self, by: Id, change: Change) {
     let line = match change {
       Change::Map(map) => {
         self.map = map;
+        self.unmark();
         Line::ChangedMap(by)
       }
       Change::Mode(mode) => {
@@ -78,17 +86,20 @@ impl<C: Chance> World<C> {
         Line::ChangedMode(by)
       }
     };
-    self.restart(line);
+    self.started.push(Start::Line(line));
+    self.restart();
   }
 
   /// Counts each line of the step: a death, and [`DEATH`] tenths of a point less, for the fighter
-  /// whose life it put at 0, a kill for its killer, and in [`Mode::TeamDeathMatch`] [`PER_KILL`]
-  /// points for the team of its killer. Ends the round at the first kill that wins it, else at the
-  /// death that leaves too few fighters standing, as [`World::end_rounds_at`] says.
+  /// whose life it put at 0, and a kill for its killer. While a round plays, also gives
+  /// [`PER_KILL`] points to the team of the killer in [`Mode::TeamDeathMatch`], and ends the round
+  /// at the first kill that wins it, else at the death that leaves too few fighters standing.
+  /// Then counts a step of the pause, whose last step starts the next round, as
+  /// [`World::end_rounds_at`] says.
   #[expect(clippy::expect_used, reason = "a fighter stands in the world at the step of its lines")]
   pub(super) fn score(&mut self) {
-    let State { fighters, limit, mode, team_points, .. } = &mut self.state;
-    let (mut won, mut first) = (None, None);
+    let State { fighters, limit, mode, team_points, pause, .. } = &mut self.state;
+    let (playing, mut won, mut first) = (*pause == 0, None, None);
     for start in &self.started {
       let Start::Line(line) = start else { continue };
       if let Some(fallen) = line.fallen() {
@@ -102,6 +113,9 @@ impl<C: Chance> World<C> {
       let Line::Killed { by, .. } = line else { continue };
       let killer = fighters.get_mut(by).expect("a fighter that leaves takes its shots in flight");
       killer.kills += 1;
+      if !playing || won.is_some() {
+        continue;
+      }
       let wins =
         |count: u32, per: u32| limit.is_some_and(|limit| count >= limit.saturating_mul(per));
       won = match (*mode, killer.team) {
@@ -113,20 +127,26 @@ impl<C: Chance> World<C> {
         }
         _ => None,
       };
-      if won.is_some() {
-        break;
-      }
     }
-    if let Some(line) = won.or_else(|| first.and_then(|(_, line)| self.state.standing(line))) {
-      self.restart(line);
+    let standing = first.filter(|_| playing);
+    if let Some(line) = won.or_else(|| standing.and_then(|(_, line)| self.state.standing(line))) {
+      self.started.push(Start::Line(line));
+      self.state.pause = self.state.mode.pause() * FPS;
+    }
+    if self.state.pause != 0 {
+      self.state.pause -= 1;
+      if self.state.pause == 0 {
+        self.restart();
+      }
     }
   }
 
-  /// Logs `line`, which ends the round, and starts the next one, with what the mode of the world
-  /// sets to 0, as [`World::end_rounds_at`] says.
-  pub(super) fn restart(&mut self, line: Line) {
-    self.started.push(Start::Line(line));
-    let State { fighters, chance, shots, bursts, packs, mode, team_points, .. } = &mut self.state;
+  /// Starts the next round, with what the mode of the world sets to 0, as
+  /// [`World::end_rounds_at`] says, and ends the pause.
+  pub(super) fn restart(&mut self) {
+    self.started.push(Start::Round);
+    let State { fighters, chance, shots, bursts, packs, mode, team_points, pause, .. } =
+      &mut self.state;
     let tallies = matches!(mode, Mode::DeathMatch | Mode::LastManStanding);
     for fighter in fighters.values_mut() {
       fighter.renew(tallies, &mut *chance);
@@ -134,22 +154,25 @@ impl<C: Chance> World<C> {
     if *mode == Mode::TeamDeathMatch {
       *team_points = TeamPoints::default();
     }
+    *pause = 0;
     shots.clear();
     bursts.clear();
     packs.again(&self.map, chance);
-    self.calm(line);
+    self.calm();
   }
 
-  /// Ends the effects, the drops in flight and the takes of packs that play at the end of a round
-  /// that `line` logs, and also the stuck shots and the stains when it changed the map.
-  pub(super) fn calm(&mut self, line: Line) {
+  /// Ends the effects, the drops in flight and the takes of packs that play at the start of a new
+  /// round.
+  pub(super) fn calm(&mut self) {
     self.effects.clear();
     self.drops.live.clear();
     self.takes.clear();
-    if let Line::ChangedMap(_) = line {
-      self.state.stuck.clear();
-      self.drops.stamps.clear();
-    }
+  }
+
+  /// Ends the stuck shots and the stains, the marks of a map that a change of the map leaves.
+  pub(super) fn unmark(&mut self) {
+    self.state.stuck.clear();
+    self.drops.stamps.clear();
   }
 }
 

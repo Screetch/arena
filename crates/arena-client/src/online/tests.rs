@@ -502,8 +502,9 @@ fn the_other_fighters_move_between_two_states_about_100_ms_in_the_past_and_jump_
 }
 
 /// The player kills the other fighter with lightnings in a world that ends its rounds at 1 kill:
-/// the shown step of the end logs his kill and his win in yellow, and shows the other fighter at
-/// once at the point where it rose, never as a slide.
+/// the shown step of the end logs his kill and his win in yellow, and the shown step of the new
+/// round, at the end of the pause, shows the other fighter at once at the point where it rose,
+/// never as a slide.
 #[test]
 fn the_end_of_a_round_logs_the_win_and_shows_each_fighter_at_once_where_it_rose() {
   const OTHER: Id = Id(9);
@@ -517,20 +518,27 @@ fn the_end_of_a_round_logs_the_win_and_shows_each_fighter_at_once_where_it_rose(
   let mut session = connected(&net);
   let aim = [START[0] + 100.0, START[1] - 60.0];
   let firing = Intents { keys: [false; 5], aim, button: true, slot: 2, role: 3 };
-  for _ in 0..400 {
+  let mut won = false;
+  for _ in 0..1400 {
     play(&mut session, &net, firing);
     let Some(scene) = session.scene() else { continue };
     let lines = scene.feed.lines();
-    if lines.back().is_none_or(|line| line.verb != "won the round") {
+    if !won {
+      if lines.back().is_none_or(|line| line.verb != "won the round") {
+        continue;
+      }
+      let ended: Vec<_> = lines
+        .iter()
+        .map(|line| (line.subject.clone().unwrap_or_default(), line.verb, line.colour))
+        .collect();
+      let player = || "Player".to_owned();
+      assert_eq!(ended, [(player(), "killed", MINE), (player(), "won the round", MINE)]);
+      won = true;
+    }
+    let shown = &scene.fighters[&OTHER];
+    if shown.life != shown.most() {
       continue;
     }
-    let ended: Vec<_> = lines
-      .iter()
-      .map(|line| (line.subject.clone().unwrap_or_default(), line.verb, line.colour))
-      .collect();
-    let player = || "Player".to_owned();
-    assert_eq!(ended, [(player(), "killed", MINE), (player(), "won the round", MINE)]);
-    let shown = &scene.fighters[&OTHER];
     assert!(SPAWNS.iter().any(|&[x, _]| shown.x.to_bits() == x.to_bits()), "{}", shown.x);
     return;
   }
@@ -538,8 +546,8 @@ fn the_end_of_a_round_logs_the_win_and_shows_each_fighter_at_once_where_it_rose(
 }
 
 /// The player kills the other fighter in a world that ends its rounds at 1 kill: at the step where
-/// the server raises the player at the end, the predicted fighter of the player shows at that
-/// point, with its full life, no kill and the protection of a fighter that rose.
+/// the server raises the player at the end of the pause, the predicted fighter of the player shows
+/// at that point, with its full life, no kill and the protection of a fighter that rose.
 #[test]
 fn the_predicted_fighter_of_the_player_shows_at_the_point_where_the_server_raised_it() {
   const OTHER: Id = Id(9);
@@ -554,7 +562,7 @@ fn the_predicted_fighter_of_the_player_shows_at_the_point_where_the_server_raise
   let aim = [START[0] + 100.0, START[1] - 60.0];
   let firing = Intents { keys: [false; 5], aim, button: true, slot: 2, role: 3 };
   let mut wounded = false;
-  for step in 0..400 {
+  for step in 0..1400 {
     play(&mut session, &net, firing);
     let (raised, other) = (server(&net, ME), server(&net, OTHER));
     if wounded && other.life == other.most() {
@@ -611,13 +619,19 @@ fn air_jump(by: Id) -> Start {
   Start::Effect(Cue { effect: Effect::AirJump, at, rotation, scale_y, by, wounded, early, impact })
 }
 
-/// A predicted effect of the player that the server confirms plays on, unless the server ends a
-/// round at its step, by a win or by a change of the map or of the mode, which ends it.
+/// A predicted effect of the player that the server confirms plays on, also through the win of a
+/// round, whose pause plays on, unless the server starts a new round at its step, at the end of a
+/// pause or at a change of the map or of the mode, which ends it.
 #[test]
-fn the_end_of_a_round_ends_each_effect_that_the_client_predicted_before_it() {
-  let ends = [Line::Won(Id(9)), Line::ChangedMap(Id(9)), Line::ChangedMode(Id(9))];
-  let ended = ends.map(|line| (vec![Start::Line(line)], false));
-  for (end, plays) in [(Vec::new(), true)].into_iter().chain(ended) {
+fn a_new_round_ends_each_effect_that_the_client_predicted_before_it() {
+  let ends = [
+    (Vec::new(), true),
+    (vec![Start::Line(Line::Won(Id(9)))], true),
+    (vec![Start::Round], false),
+    (vec![Start::Line(Line::ChangedMap(Id(9))), Start::Round], false),
+    (vec![Start::Line(Line::ChangedMode(Id(9))), Start::Round], false),
+  ];
+  for (end, plays) in ends {
     let mut forecast = super::forecast::Forecast::new(ME);
     forecast.step(1, &[air_jump(ME)], 0);
     let mut starts = vec![air_jump(ME)];
@@ -1015,7 +1029,7 @@ fn foreseen(start: &Start) -> bool {
   match start {
     Start::Effect(cue) => cue.by == ME && !cue.hit(),
     Start::Take(take) => take.by == ME,
-    Start::Burst { .. } | Start::Line(_) => false,
+    Start::Burst { .. } | Start::Line(_) | Start::Round => false,
   }
 }
 

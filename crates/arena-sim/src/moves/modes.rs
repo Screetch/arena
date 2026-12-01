@@ -63,6 +63,12 @@ impl Mode {
   pub fn stays(self) -> bool {
     matches!(self, Self::TeamDeathMatchNoRespawn | Self::LastManStanding)
   }
+
+  /// The seconds of the pause after the end of a round in the mode: 10 in
+  /// [`Self::LastManStanding`], else 20.
+  pub fn pause(self) -> u32 {
+    if self == Self::LastManStanding { 10 } else { 20 }
+  }
 }
 
 impl TeamPoints {

@@ -102,7 +102,8 @@ impl Line {
     }
   }
 
-  /// Says whether the line ends the round, after which each fighter rises at once for the next.
+  /// Says whether the line ends the round: a win or an end with no winner, after which the pause of
+  /// the round plays, or a change, after which the next round starts at once.
   pub fn ends_round(self) -> bool {
     matches!(
       self,

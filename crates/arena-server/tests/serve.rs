@@ -711,11 +711,9 @@ async fn ended(socket: &mut Socket, seen: &mut BTreeMap<Id, u32>) -> State {
 /// In a room with the limit of 10 kills and no packs, one kills the other with lightnings. The
 /// other leaves for the lobby at each death and enters the room again, so that his new fighter
 /// stands at once before the first, with no protection. The tenth kill ends the round: both see
-/// the same state, whose last line is the win of the first, with each fighter at one of the
-/// [`SPAWNS`] with its full life and no kill, one step later when the state holds a step after the
-/// end, and the first held 9 kills before it.
+/// the same state, whose last line is the win of the first, who holds 10 kills while the other is
+/// down, in the pause of 20 seconds that the end starts, and the first held 9 kills before it.
 #[tokio::test]
-#[expect(clippy::float_cmp, reason = "a point of the spawns and a step of fall are whole units")]
 async fn a_fighter_that_reaches_the_limit_of_kills_of_the_room_wins_the_round() {
   let address = started().await;
   let (mut one, shooter) = signed(address, "One").await;
@@ -753,11 +751,10 @@ async fn a_fighter_that_reaches_the_limit_of_kills_of_the_room_wins_the_round() 
     [Line::Killed { by: shooter, of: target }, Line::Won(shooter)]
   );
   assert_eq!((seen[&shooter], seen[&target]), (9, 0));
-  for fighter in fighters(&first.shared).values() {
-    assert_eq!((fighter.life, fighter.kills, fighter.down_time), (fighter.most(), 0, 0));
-    let spawned = |&[x, y]: &[f64; 2]| fighter.x == x && (fighter.y == y || fighter.y == y + 1.0);
-    assert!(SPAWNS.iter().any(spawned), "{:?}", [fighter.x, fighter.y]);
-  }
+  assert_eq!(first.shared.world.seconds_left(), 20);
+  let fighters = fighters(&first.shared);
+  let (won, lost) = (&fighters[&shooter], &fighters[&target]);
+  assert_eq!((won.life, won.kills, lost.life, lost.kills), (won.most(), 10, 0, 0));
 }
 
 #[tokio::test]

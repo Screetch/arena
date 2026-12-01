@@ -35,7 +35,7 @@ pub use round::Change;
 use shot::{HOLD, Kind, Launch, Recoil};
 pub use shot::{Impact, Shot};
 
-use crate::clip::{At, Book, Clip, Effect, FIGURE};
+use crate::clip::{At, Book, Clip, Effect, FIGURE, FPS};
 use crate::map::Map;
 
 /// The roles of a fighter.
@@ -228,11 +228,11 @@ pub struct Fighter {
   /// shot, no change of weapon or of role, no special and no pack, and no shot touches it.
   pub life: u32,
   /// The steps since it went down, from 2 to 100 while it is down, else 0. The first step at 0
-  /// life puts its weapon away and puts it down, and the step after its 100th step down makes it
-  /// rise, unless its mode keeps it down at 100 until the next round, as [`Mode::stays`] says. It
-  /// rises at a spawn of its team, else at one of the [`SPAWNS`], which the chance of its world
-  /// chooses, with its full life, 99 of energy, the first weapon of its role, no last hitter and a
-  /// protection of 10.
+  /// life puts its weapon away and puts it down, the count stops while the pause at the end of a
+  /// round plays, and the step after its 100th step down makes it rise, unless its mode keeps it
+  /// down at 100 until the next round, as [`Mode::stays`] says. It rises at a spawn of its team,
+  /// else at one of the [`SPAWNS`], which the chance of its world chooses, with its full life, 99
+  /// of energy, the first weapon of its role, no last hitter and a protection of 10.
   pub down_time: u32,
   /// Its protection: while it is not 0, no shot touches the fighter. It falls by 1 at each fourth
   /// step.
@@ -356,17 +356,21 @@ pub enum Start {
   },
   /// A take of a pack, which plays its clip.
   Take(Take),
-  /// A line of the log of the fights, which plays nothing in a world.
+  /// A line of the log of the fights, which plays nothing in a world but the end of the stuck shots
+  /// and of the stains at a change of the map.
   Line(Line),
+  /// The start of a new round, at the end of the pause of the last round or at a change, as
+  /// [`World::end_rounds_at`] says: the effects, the drops in flight and the takes of packs end.
+  Round,
 }
 
 /// The state that decides the next steps of a world: its fighters, its shots, its stuck shots, the
-/// bursts that its next step throws, its packs, its step, its chance, its limit of kills, its mode
-/// and the points of its teams. A world on the same map that a caller makes from a copy gives the
-/// same steps, and starts the same, as the world that the copy came from, when it gets the same
-/// intents. The effects, the drops and the takes of packs that play only show the world, and no
-/// step reads them, so they are not part of it: a world starts them again from what each step
-/// started, as [`World::start`] says.
+/// bursts that its next step throws, its packs, its step, its chance, its limit of kills, its mode,
+/// the points of its teams and the pause at the end of a round. A world on the same map that a
+/// caller makes from a copy gives the same steps, and starts the same, as the world that the copy
+/// came from, when it gets the same intents. The effects, the drops and the takes of packs that
+/// play only show the world, and no step reads them, so they are not part of it: a world starts
+/// them again from what each step started, as [`World::start`] says.
 ///
 /// A state travels with serde, each number bit for bit. A state in which a shot in flight has no
 /// fighter, or in which a fighter holds more life than its most, does not travel.
@@ -383,6 +387,8 @@ pub struct State<C> {
   limit: Option<u32>,
   mode: Mode,
   team_points: TeamPoints,
+  /// The steps left of the pause at the end of a round, or 0 while a round plays.
+  pause: u32,
 }
 
 /// The fighters on a map, with their shots, their effects, the drops and the packs, which the
@@ -403,6 +409,8 @@ struct Turn<'a, C> {
   early: bool,
   /// Whether the mode of the world keeps a fighter down until the next round.
   stays: bool,
+  /// Whether the pause at the end of a round plays.
+  paused: bool,
   fighter: &'a mut Fighter,
   map: Map,
   chance: &'a mut C,
@@ -693,6 +701,12 @@ impl<C> State<C> {
   pub fn team_points(&self) -> TeamPoints {
     self.team_points
   }
+
+  /// The whole seconds left of the pause at the end of a round, rounded up, or 0 while a round
+  /// plays, as [`World::end_rounds_at`] says.
+  pub fn seconds_left(&self) -> u32 {
+    self.pause.div_ceil(FPS)
+  }
 }
 
 impl<C: Chance> World<C> {
@@ -712,6 +726,7 @@ impl<C: Chance> World<C> {
       limit: None,
       mode: Mode::DeathMatch,
       team_points: TeamPoints::default(),
+      pause: 0,
     };
     Self::from_state(map, state)
   }
@@ -805,10 +820,9 @@ impl<C: Chance> World<C> {
   }
 
   /// Starts what a step of another world started, as it stands at the end of that step, and lists
-  /// nothing. A line that ends a round, as [`Line::ends_round`] says, ends the effects, the drops
-  /// in flight and the takes of packs that play, and also the stuck shots and the stains when it
-  /// changed the map. A caller gives each start that the step listed, in its order, after
-  /// the same step of this world.
+  /// nothing. A new round ends the effects, the drops in flight and the takes of packs that play,
+  /// and a change of the map ends the stuck shots and the stains. A caller gives each start that
+  /// the step listed, in its order, after the same step of this world.
   pub fn start(&mut self, start: &Start) {
     match start {
       Start::Effect(cue) => {
@@ -820,8 +834,9 @@ impl<C: Chance> World<C> {
       }
       Start::Burst { burst, seed } => self.drops.burst(burst, *seed),
       Start::Take(take) => self.takes.push(take.taking()),
-      Start::Line(line) if line.ends_round() => self.calm(*line),
+      Start::Line(Line::ChangedMap(_)) => self.unmark(),
       Start::Line(_) => {}
+      Start::Round => self.calm(),
     }
   }
 
@@ -831,9 +846,10 @@ impl<C: Chance> World<C> {
   /// protection, and a gain of energy and a shot for each fighter, the drops,
   /// the bursts that a caller or a hit asked, a sync of the packs each fourth step, the takes of
   /// the packs by each fighter in the order of the ids, and last the kills of the step, which can
-  /// end the round, as [`World::end_rounds_at`] says. Gives what the step started: the
-  /// effects, the bursts of drops, the takes and the lines of the log, each line at the point of
-  /// the step that made it.
+  /// end the round, and the count of the pause at the end of a round, whose last step starts the
+  /// next round, as [`World::end_rounds_at`] says. Gives what the step started: the
+  /// effects, the bursts of drops, the takes, the lines of the log, each line at the point of
+  /// the step that made it, and the start of a new round.
   #[expect(
     clippy::redundant_closure_for_method_calls,
     reason = "each turn borrows the world for a lifetime of its own, which a path to the method \
@@ -908,13 +924,14 @@ impl<C: Chance> World<C> {
   }
 
   fn each(&mut self, early: bool, mut act: impl FnMut(&mut Turn<'_, C>)) {
-    let State { fighters, chance, shots, serial, mode, .. } = &mut self.state;
-    let stays = mode.stays();
+    let State { fighters, chance, shots, serial, mode, pause, .. } = &mut self.state;
+    let (stays, paused) = (mode.stays(), *pause != 0);
     for (&id, fighter) in fighters.iter_mut() {
       act(&mut Turn {
         id,
         early,
         stays,
+        paused,
         fighter,
         map: self.map,
         chance: &mut *chance,
@@ -988,10 +1005,12 @@ impl<C: Chance> World<C> {
 
 impl<C: Chance> Turn<'_, C> {
   /// Takes the intents of the fighter: its role, its weapon, its aim, its keys and its button. A
-  /// fighter that is down takes no role and no weapon, and drops the weapon that it asks then.
+  /// fighter that is down, or that the pause at the end of a round holds, takes no role and no
+  /// weapon, and drops the weapon that it asks then. The pause lets go each of its keys and its
+  /// button, so the first step after it takes the keys and the button that are held.
   fn heed(&mut self) {
     let (intents, fighter) = (self.fighter.intents, &mut *self.fighter);
-    let stands = fighter.life != 0;
+    let stands = fighter.life != 0 && !self.paused;
     if stands && (1..=3).contains(&intents.role) && intents.role != fighter.role {
       fighter.choose(intents.role);
     }
@@ -1004,18 +1023,20 @@ impl<C: Chance> Turn<'_, C> {
       }
     }
     [self.fighter.aim_x, self.fighter.aim_y] = intents.aim;
+    let (keys, button) =
+      if self.paused { ([false; 5], false) } else { (intents.keys, intents.button) };
     let special = Key::Special as usize;
-    let held = std::mem::replace(&mut self.fighter.held, intents.keys)[special];
-    if intents.keys[special] && !held {
+    let held = std::mem::replace(&mut self.fighter.held, keys)[special];
+    if keys[special] && !held {
       self.special();
     }
-    if !intents.keys[special] {
+    if !keys[special] {
       self.fighter.thrust = false;
     }
-    if intents.button && !self.fighter.pressed {
+    if button && !self.fighter.pressed {
       self.fighter.press();
     }
-    if !intents.button {
+    if !button {
       self.fighter.release();
     }
   }
@@ -1273,6 +1294,7 @@ struct Held<C> {
   limit: Option<u32>,
   mode: Mode,
   team_points: TeamPoints,
+  pause: u32,
 }
 
 impl<'de, C: Deserialize<'de>> Deserialize<'de> for State<C> {
@@ -1290,6 +1312,7 @@ impl<'de, C: Deserialize<'de>> Deserialize<'de> for State<C> {
         limit,
         mode,
         team_points,
+        pause,
       } = held;
       if let Some(shot) = shots.iter().find(|shot| !fighters.contains_key(&shot.by)) {
         return Err(de::Error::custom(format!("a shot in flight has no fighter {:?}", shot.by)));
@@ -1309,6 +1332,7 @@ impl<'de, C: Deserialize<'de>> Deserialize<'de> for State<C> {
         limit,
         mode,
         team_points,
+        pause,
       })
     })
   }

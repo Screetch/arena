@@ -86,9 +86,9 @@ fn shared(world: &World<Seeded>, starts: &[Vec<Start>]) -> Shared {
 /// A message of each kind, and of each answer to a hello.
 fn messages() -> (Vec<Client>, Vec<Server>) {
   let (world, mut starts) = brawl(200);
-  let ends = [Line::TeamWon(Team::Blue), Line::TeamWon(Team::Red), Line::Ended];
-  starts[199]
-    .extend([Line::Killed { by: Id(1), of: Id(2) }, ends[0], ends[1], ends[2]].map(Start::Line));
+  let lines = [Line::Killed { by: Id(1), of: Id(2) }, Line::TeamWon(Team::Blue), Line::Ended];
+  starts[199].extend([Line::TeamWon(Team::Red)].into_iter().chain(lines).map(Start::Line));
+  starts[199].push(Start::Round);
   assert!(!world.shots().is_empty() && !world.stuck().is_empty());
   let started = starts.concat();
   assert!(started.iter().any(|start| matches!(start, Start::Effect(_))));
@@ -158,15 +158,39 @@ fn each_message_encodes_and_decodes_to_an_equal_value() {
   }
 }
 
+/// The steps left of the pause at the end of a round travel with the state of a world: the bytes of
+/// a state end with them, and a client decodes 799 steps left as 20 seconds left, 40 as 1 and none
+/// as 0, as the server set them.
+#[test]
+fn the_seconds_left_of_the_pause_travel_with_the_state_of_a_world() {
+  let (world, starts) = brawl(60);
+  let mut bytes = postcard::to_allocvec(world.state()).expect("a state encodes");
+  assert_eq!(world.state().seconds_left(), 0);
+  assert_eq!(bytes.split_off(bytes.len() - 1), [0]);
+  let seconds = |pause: &[u8]| {
+    let bytes = [&bytes[..], pause].concat();
+    let state: arena_sim::moves::State<Seeded> = postcard::from_bytes(&bytes).expect("a state");
+    state
+  };
+  let lefts: Vec<_> =
+    [&[0x9f, 0x06][..], &[40], &[0]].map(|pause| seconds(pause).seconds_left()).to_vec();
+  assert_eq!(lefts, [20, 1, 0]);
+  let shared =
+    Shared { world: seconds(&[0x9f, 0x06]), starts: starts[50..].to_vec(), names: names() };
+  let message = Server::State(State { applied: 4, shared });
+  assert_eq!(Server::decode(&message.encode()), Ok(message));
+}
+
 /// The points of the teams travel with the state of a world: the bytes of a state end with the
-/// points of the blue and of the red team, which a client decodes as the server set them.
+/// points of the blue and of the red team, before the pause, which a client decodes as the server
+/// set them.
 #[test]
 fn the_points_of_the_teams_travel_with_the_state_of_a_world() {
   let (world, starts) = brawl(60);
   let mut bytes = postcard::to_allocvec(world.state()).expect("a state encodes");
   assert_eq!(world.state().team_points(), TeamPoints::default());
-  assert_eq!(bytes.split_off(bytes.len() - 2), [0, 0]);
-  bytes.extend([30, 2]);
+  assert_eq!(bytes.split_off(bytes.len() - 3), [0, 0, 0]);
+  bytes.extend([30, 2, 0]);
   let state: arena_sim::moves::State<Seeded> = postcard::from_bytes(&bytes).expect("a state");
   assert_eq!(state.team_points(), TeamPoints { blue: 30, red: 2 });
   let shared = Shared { world: state, starts: starts[50..].to_vec(), names: names() };
