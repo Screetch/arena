@@ -145,7 +145,7 @@ fn a_doom_puts_the_life_at_zero_logs_its_line_and_the_air_gets_a_pack_again() {
   let pack = Pack { id: 9, kind: PackKind::Doom, x: 1188, y: 1755 };
   let line = Line::Doomed(ME);
   assert_eq!(world.frame(), [Start::Take(Take { pack, by: ME }), Start::Line(line)]);
-  assert_eq!((line.subject(), line.verb(), line.object()), (ME, "may R.I.P", None));
+  assert_eq!((line.subject(), line.verb(), line.object()), (Some(ME), "may R.I.P", None));
   assert_eq!((world.fighters()[&ME].life, world.packs().len()), (0, 9));
   for _ in 0..40 {
     world.frame();

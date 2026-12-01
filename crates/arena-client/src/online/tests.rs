@@ -524,8 +524,10 @@ fn the_end_of_a_round_logs_the_win_and_shows_each_fighter_at_once_where_it_rose(
     if lines.back().is_none_or(|line| line.verb != "won the round") {
       continue;
     }
-    let ended: Vec<_> =
-      lines.iter().map(|line| (line.subject.clone(), line.verb, line.colour)).collect();
+    let ended: Vec<_> = lines
+      .iter()
+      .map(|line| (line.subject.clone().unwrap_or_default(), line.verb, line.colour))
+      .collect();
     let player = || "Player".to_owned();
     assert_eq!(ended, [(player(), "killed", MINE), (player(), "won the round", MINE)]);
     let shown = &scene.fighters[&OTHER];
@@ -590,7 +592,7 @@ fn a_change_of_the_mode_logs_its_line_and_shows_each_fighter_at_once_where_it_ro
     let Some(last) = scene.feed.lines().back() else { continue };
     let shown = &scene.fighters[&FOE];
     assert_eq!(
-      (last.subject.as_str(), last.verb, last.colour),
+      (last.subject.as_deref().unwrap_or_default(), last.verb, last.colour),
       ("Player", "changed the mode", MINE)
     );
     assert!(SPAWNS.iter().any(|&[x, _]| shown.x.to_bits() == x.to_bits()), "{}", shown.x);
@@ -668,7 +670,7 @@ type Logs = (Vec<(String, &'static str, Option<String>, [u8; 3])>, Option<(Strin
 fn logs(session: &Scripted) -> Logs {
   let feed = session.scene().expect("the scene").feed;
   let line = |line: &crate::feed::Logged| {
-    (line.subject.clone(), line.verb, line.object.clone(), line.colour)
+    (line.subject.clone().unwrap_or_default(), line.verb, line.object.clone(), line.colour)
   };
   let said = feed.said().map(|said| (said.name.clone(), said.age));
   (feed.lines().iter().map(line).collect(), said)

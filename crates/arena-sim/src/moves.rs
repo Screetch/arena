@@ -28,7 +28,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 pub use down::SPAWNS;
 pub use drops::{Burst, Drop, Drops, Spray};
 pub use log::Line;
-pub use modes::{Mode, Team};
+pub use modes::{Mode, Team, TeamPoints};
 pub use packs::{Pack, PackKind, Placing, Take, Taking};
 use packs::{Packs, SYNC};
 pub use round::Change;
@@ -239,13 +239,16 @@ pub struct Fighter {
   /// The fighter whose shot last touched it since it last rose. No shot touches a fighter that is
   /// down, so its last hitter is its killer, or none when it killed itself or left the world.
   pub last_hit: Option<Id>,
-  /// Its kills in the round: each line [`Line::Killed`] that names it as the killer.
+  /// Its kills: each line [`Line::Killed`] that names it as the killer, since it entered the world
+  /// or since the last new round that set them to 0, as [`World::end_rounds_at`] says.
   pub kills: u32,
-  /// Its deaths in the round: each line of the log that names it as [`Line::fallen`].
+  /// Its deaths: each line of the log that names it as [`Line::fallen`], since it entered the
+  /// world or since the last new round that set them to 0, as for its kills.
   pub deaths: u32,
-  /// Its points in the round, in tenths of a point, which fall under 0 too: a tenth of a point for
-  /// each point of damage of each hit of its shots on another fighter, a parried hit too, and 5
-  /// points less for each death. [`Fighter::score`] gives its whole points.
+  /// Its points since it entered the world, which no new round sets to 0, in tenths of a point,
+  /// which fall under 0 too: a tenth of a point for each point of damage of each hit of its shots
+  /// on another fighter, a parried hit too, and 5 points less for each death.
+  /// [`Fighter::score`] gives its whole points.
   pub points: i64,
   /// Its team in a mode of teams, and none in another mode. It keeps its team until the world
   /// splits its fighters again, as [`World::play`] says. No shot of the fighter strikes a fighter
@@ -357,11 +360,12 @@ pub enum Start {
 }
 
 /// The state that decides the next steps of a world: its fighters, its shots, its stuck shots, the
-/// bursts that its next step throws, its packs, its step, its chance, its limit of kills and its
-/// mode. A world on the same map that a caller makes from a copy gives the same steps, and starts
-/// the same, as the world that the copy came from, when it gets the same intents. The effects, the
-/// drops and the takes of packs that play only show the world, and no step reads them, so they are
-/// not part of it: a world starts them again from what each step started, as [`World::start`] says.
+/// bursts that its next step throws, its packs, its step, its chance, its limit of kills, its mode
+/// and the points of its teams. A world on the same map that a caller makes from a copy gives the
+/// same steps, and starts the same, as the world that the copy came from, when it gets the same
+/// intents. The effects, the drops and the takes of packs that play only show the world, and no
+/// step reads them, so they are not part of it: a world starts them again from what each step
+/// started, as [`World::start`] says.
 ///
 /// A state travels with serde, each number bit for bit. A state in which a shot in flight has no
 /// fighter, or in which a fighter holds more life than its most, does not travel.
@@ -377,6 +381,7 @@ pub struct State<C> {
   serial: u64,
   limit: Option<u32>,
   mode: Mode,
+  team_points: TeamPoints,
 }
 
 /// The fighters on a map, with their shots, their effects, the drops and the packs, which the
@@ -516,7 +521,7 @@ impl Fighter {
     if self.downed() { 0.5 } else { 1.0 }
   }
 
-  /// Its score in the round: its [`Fighter::points`] truncated toward 0, so -45 tenths give -4.
+  /// Its score: its [`Fighter::points`] truncated toward 0, so -45 tenths give -4.
   pub fn score(&self) -> i64 {
     self.points / 10
   }
@@ -680,6 +685,11 @@ impl<C> State<C> {
   pub fn step(&self) -> u64 {
     self.tick
   }
+
+  /// The points of each team, as [`World::end_rounds_at`] says.
+  pub fn team_points(&self) -> TeamPoints {
+    self.team_points
+  }
 }
 
 impl<C: Chance> World<C> {
@@ -698,6 +708,7 @@ impl<C: Chance> World<C> {
       serial: 0,
       limit: None,
       mode: Mode::DeathMatch,
+      team_points: TeamPoints::default(),
     };
     Self::from_state(map, state)
   }
@@ -1256,19 +1267,44 @@ struct Held<C> {
   serial: u64,
   limit: Option<u32>,
   mode: Mode,
+  team_points: TeamPoints,
 }
 
 impl<'de, C: Deserialize<'de>> Deserialize<'de> for State<C> {
   fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
     Held::deserialize(deserializer).and_then(|held| {
-      let Held { fighters, chance, shots, stuck, bursts, packs, tick, serial, limit, mode } = held;
+      let Held {
+        fighters,
+        chance,
+        shots,
+        stuck,
+        bursts,
+        packs,
+        tick,
+        serial,
+        limit,
+        mode,
+        team_points,
+      } = held;
       if let Some(shot) = shots.iter().find(|shot| !fighters.contains_key(&shot.by)) {
         return Err(de::Error::custom(format!("a shot in flight has no fighter {:?}", shot.by)));
       }
       if let Some((id, _)) = fighters.iter().find(|(_, fighter)| fighter.life > fighter.most()) {
         return Err(de::Error::custom(format!("the fighter {id:?} holds more than its most life")));
       }
-      Ok(Self { fighters, chance, shots, stuck, bursts, packs, tick, serial, limit, mode })
+      Ok(Self {
+        fighters,
+        chance,
+        shots,
+        stuck,
+        bursts,
+        packs,
+        tick,
+        serial,
+        limit,
+        mode,
+        team_points,
+      })
     })
   }
 }

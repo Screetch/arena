@@ -1,7 +1,7 @@
 //! The modes of a world and the teams of its fighters, with the values of the rules as plain
 //! numbers, which the reference gives with the same steps and the same chance.
 
-use super::{Mode, Team};
+use super::{Mode, Team, TeamPoints};
 use crate::map::FIRST;
 use crate::moves::{Change, Fighter, Id, Intents, Line, PackKind, Placing, Seeded, Start, World};
 
@@ -215,4 +215,190 @@ fn each_mode_has_its_name_and_its_teams() {
     ("Last Man Standing", false),
   ];
   assert_eq!(named, wanted);
+}
+
+/// A line of the log of a bout at its step, with the points of the blue and of the red team and
+/// the kills, the deaths and the points of each fighter after that step.
+#[derive(Debug, PartialEq)]
+struct Logged {
+  step: u32,
+  line: Line,
+  teams: [u32; 2],
+  tally: Vec<(u32, u32, i64)>,
+}
+
+/// The kills, the deaths and the points of each fighter, in the order of the ids.
+fn tally(world: &World<Seeded>) -> Vec<(u32, u32, i64)> {
+  world.fighters().values().map(|fighter| (fighter.kills, fighter.deaths, fighter.points)).collect()
+}
+
+/// A step of a bout: the red fighter 4 falls out of the world at the step 1, and a hand puts the
+/// red fighter 2 back before the fighter with no protection at each of its rises.
+fn bout_step(world: &mut World<Seeded>, step: u32) -> Vec<Start> {
+  if step == 1 {
+    placed(world, Id(4), [4450.0, 99_999.0]);
+  }
+  let foe = world.state.fighters.get_mut(&Id(2)).expect("the foe stands");
+  if foe.safe != 0 {
+    (foe.x, foe.y, foe.safe) = (900.0, 1749.0, 0);
+  }
+  world.frame()
+}
+
+/// A bout of `steps` steps in `mode` with the limit of `limit` kills: the blue fighter of the role
+/// 3 strikes with lightnings the red fighter 2, while the blue fighter 3 stands far away. Gives
+/// each line of the log with its step, and the world after the step of the last line. A world from
+/// a copy of the state at the step 100 gives the same steps and the same state.
+fn bout(mode: Mode, limit: u32, steps: u32) -> (Vec<Logged>, World<Seeded>) {
+  let mut world = World::new(FIRST, Seeded::new(1));
+  world.play(mode);
+  world.end_rounds_at(limit);
+  assert!(world.add(ME, 3) && world.add(Id(2), 1) && world.add(Id(3), 1) && world.add(Id(4), 1));
+  let me = placed(&mut world, ME, [820.0, 1750.0]);
+  me.intents = Intents { slot: 2, button: true, aim: [950.0, 1700.0], ..me.intents };
+  placed(&mut world, Id(2), [900.0, 1749.0]);
+  placed(&mut world, Id(3), [4450.0, 1569.0]);
+  placed(&mut world, Id(4), [4450.0, 1569.0]);
+  let (mut copy, mut logged, mut last) = (None::<World<Seeded>>, Vec::new(), None);
+  for step in 1..=steps {
+    let started = bout_step(&mut world, step);
+    if let Some(copy) = &mut copy {
+      assert_eq!(bout_step(copy, step), started, "step {step}");
+      assert_eq!(copy.state(), world.state(), "step {step}");
+    } else if step == 100 {
+      copy = Some(World::from_state(FIRST, world.state().clone()));
+    }
+    let TeamPoints { blue, red } = world.state().team_points();
+    for start in started {
+      if let Start::Line(line) = start {
+        logged.push(Logged { step, line, teams: [blue, red], tally: tally(&world) });
+        last = Some(World::from_state(FIRST, world.state().clone()));
+      }
+    }
+  }
+  assert!(copy.is_some());
+  (logged, last.expect("the bout logs a line"))
+}
+
+/// In [`Mode::TeamDeathMatch`] with the limit of 2 kills, each kill gives 10 points to the blue
+/// team of its killer, and a fall out of the world gives none. The kill that brings the blue team
+/// to 20 points ends the round with its line last. The new round sets the points of the teams to 0
+/// and keeps the kills, the deaths and the points of each fighter, at the steps and the values that
+/// the reference gives, and each fighter rises at a spawn of its team with its full life. The drops
+/// of the hits draw the chance of the world at other steps than in the reference, so the spawn that
+/// each fighter takes differs from it.
+#[test]
+fn a_kill_in_team_deathmatch_gives_10_points_to_the_team_of_its_killer() {
+  let (logged, world) = bout(Mode::TeamDeathMatch, 2, 300);
+  let killed = Line::Killed { by: ME, of: Id(2) };
+  let fell = (0, 1, -50);
+  let won = vec![(2, 0, 200), (0, 2, -100), (0, 0, 0), fell];
+  let wanted = [
+    Logged {
+      step: 1,
+      line: Line::FellOffMap(Id(4)),
+      teams: [0, 0],
+      tally: vec![(0, 0, 0), (0, 0, 0), (0, 0, 0), fell],
+    },
+    Logged {
+      step: 41,
+      line: killed,
+      teams: [10, 0],
+      tally: vec![(1, 0, 100), fell, (0, 0, 0), fell],
+    },
+    Logged { step: 237, line: killed, teams: [0, 0], tally: won.clone() },
+    Logged { step: 237, line: Line::TeamWon(Team::Blue), teams: [0, 0], tally: won },
+  ];
+  assert_eq!(logged, wanted);
+  let teams: Vec<_> = world.fighters().values().map(|fighter| fighter.team).collect();
+  assert_eq!(teams, [BLUE, RED, BLUE, RED]);
+  for fighter in world.fighters().values() {
+    let spawns = fighter.team.map(Team::spawns).unwrap_or_default();
+    assert!(spawns.contains(&[fighter.x, fighter.y]), "{fighter:?}");
+    assert_eq!((fighter.life, fighter.down_time), (fighter.most(), 0), "{fighter:?}");
+  }
+}
+
+/// In Capture The Flag with the limit of 1 kill, no kill gives a point to a team, and no kill ends
+/// the round, unlike in [`Mode::DeathMatch`]: the fighter counts its 3 kills, as the reference
+/// does.
+#[test]
+fn a_kill_in_capture_the_flag_ends_no_round() {
+  let (logged, _) = bout(Mode::CaptureTheFlag, 1, 600);
+  let killed = Line::Killed { by: ME, of: Id(2) };
+  let said: Vec<_> = logged.iter().map(|logged| (logged.step, logged.line, logged.teams)).collect();
+  let lines = [(1, Line::FellOffMap(Id(4))), (41, killed), (237, killed), (433, killed)];
+  assert_eq!(said, lines.map(|(step, line)| (step, line, [0, 0])));
+  let last = logged.last().map(|logged| logged.tally.clone());
+  assert_eq!(last, Some(vec![(3, 0, 300), (0, 3, -150), (0, 0, 0), (0, 1, -50)]));
+}
+
+/// A new round with no winner, in each mode, sets to 0 what the reference sets to 0: the kills and
+/// the deaths of each fighter in [`Mode::DeathMatch`] and in [`Mode::LastManStanding`], and the
+/// points of the teams in [`Mode::TeamDeathMatch`]. The points of each fighter go on, and the line
+/// of the end shows first in the log. A change of the mode sets the points of the teams to 0 in
+/// each mode.
+#[test]
+fn a_new_round_sets_to_0_what_its_mode_says() {
+  let wanted = [
+    (Mode::DeathMatch, (0, 0), TeamPoints { blue: 30, red: 2 }),
+    (Mode::TeamDeathMatch, (3, 2), TeamPoints::default()),
+    (Mode::TeamDeathMatchNoRespawn, (3, 2), TeamPoints { blue: 30, red: 2 }),
+    (Mode::CaptureTheFlag, (3, 2), TeamPoints { blue: 30, red: 2 }),
+    (Mode::LastManStanding, (0, 0), TeamPoints { blue: 30, red: 2 }),
+  ];
+  for (mode, (kills, deaths), teams) in wanted {
+    let mut world = World::new(FIRST, Seeded::new(1));
+    assert!(world.add(ME, 1) && world.add(Id(2), 2));
+    world.state.team_points = TeamPoints { blue: 30, red: 2 };
+    world.play(mode);
+    assert_eq!(world.state().team_points(), TeamPoints::default(), "{mode:?}");
+    world.state.team_points = TeamPoints { blue: 30, red: 2 };
+    for fighter in world.state.fighters.values_mut() {
+      (fighter.kills, fighter.deaths, fighter.points) = (3, 2, 415);
+    }
+    world.restart(Line::Ended);
+    assert_eq!(world.started, [Start::Line(Line::Ended)], "{mode:?}");
+    assert_eq!(tally(&world), [(kills, deaths, 415); 2], "{mode:?}");
+    assert_eq!(world.state().team_points(), teams, "{mode:?}");
+  }
+}
+
+/// A round won by a team and a round with no winner name no fighter, and end the round.
+#[test]
+fn the_lines_of_a_team_and_of_no_winner_end_the_round() {
+  let said =
+    |line: Line| (line.subject(), line.verb(), line.object(), line.fallen(), line.ends_round());
+  assert_eq!(said(Line::TeamWon(Team::Red)), (None, "won the round", None, None, true));
+  assert_eq!(said(Line::Ended), (None, "The round ended", None, None, true));
+  assert_eq!([Team::Blue, Team::Red].map(Team::name), ["Blue", "Red"]);
+}
+
+/// In [`Mode::TeamDeathMatch`] with the limit of 1 kill, the first kill by a fighter of the red
+/// team gives it 10 points and ends the round at its step, as the reference gives.
+#[test]
+fn a_kill_by_a_red_fighter_wins_the_round_for_the_red_team() {
+  let mut world = World::new(FIRST, Seeded::new(1));
+  world.play(Mode::TeamDeathMatch);
+  world.end_rounds_at(1);
+  assert!(world.add(ME, 3) && world.add(Id(2), 1));
+  world
+    .state
+    .fighters
+    .values_mut()
+    .zip([RED, BLUE])
+    .for_each(|(fighter, team)| fighter.team = team);
+  let me = placed(&mut world, ME, [820.0, 1750.0]);
+  me.intents = Intents { slot: 2, button: true, aim: [950.0, 1700.0], ..me.intents };
+  placed(&mut world, Id(2), [900.0, 1749.0]);
+  let mut lines = Vec::new();
+  for step in 1..=60 {
+    for start in world.frame() {
+      if let Start::Line(line) = start {
+        lines.push((step, line));
+      }
+    }
+  }
+  let killed = Line::Killed { by: ME, of: Id(2) };
+  assert_eq!(lines, [(41, killed), (41, Line::TeamWon(Team::Red))]);
 }

@@ -1,13 +1,16 @@
-//! The rounds of a world: each fighter counts the kills, the deaths and the points of the round
-//! that the log of the fights and the hits of its shots give to him, and in a world with a limit
-//! of kills, the kill that brings a fighter to the limit ends the round. A change of the map or of
-//! the mode starts a new round at once.
+//! The rounds of a world: each fighter counts the kills, the deaths and the points that the log of
+//! the fights and the hits of its shots give to him, each team counts its points, and in a world
+//! with a limit of kills, the kill that brings a fighter or a team to the points that win ends the
+//! round, as its mode says. A change of the map or of the mode starts a new round at once.
 
-use super::{Chance, Fighter, Id, Line, Mode, Start, State, World};
+use super::{Chance, Fighter, Id, Line, Mode, Start, State, TeamPoints, World};
 use crate::map::Map;
 
 /// The tenths of a point that a fighter loses at each death.
 const DEATH: i64 = 50;
+
+/// The points that a kill in [`Mode::TeamDeathMatch`] gives to the team of its killer.
+const PER_KILL: u32 = 10;
 
 /// What the creator of the room of a world changes, which starts a new round at once.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -19,16 +22,23 @@ pub enum Change {
 }
 
 impl<C: Chance> World<C> {
-  /// Ends a round at the step where a kill brings a fighter to `kills` kills, from now on. That
-  /// step logs [`Line::Won`] last. Then each fighter rises as after a death, at a spawn of its
-  /// team, else at one of the [`SPAWNS`], with its full life and no kill, no death and no point,
-  /// the shots, the effects, the drops in flight and the takes of packs end, and the packs place
-  /// again at that step, as the first check of a new world does, so that the round starts at the
-  /// next step with its packs, whatever the step of the end is among the syncs. Only a kill counts
-  /// toward the limit: a flight out of the top, a fall out of the world and a take of a pack of
-  /// death count for nobody. The stuck shots and the stains stay: they are marks of the map that no
-  /// fighter owns, as a fighter that leaves leaves its stuck shots, so the next round plays on the
-  /// map as the last one left it.
+  /// Ends a round with the limit of `kills` kills, from now on. In [`Mode::DeathMatch`], the step
+  /// where a kill brings a fighter to `kills` kills ends it and logs [`Line::Won`] last. In
+  /// [`Mode::TeamDeathMatch`], each kill gives [`PER_KILL`] points to the team of its killer, and
+  /// the step where a kill brings a team to `kills` times [`PER_KILL`] points ends it and logs
+  /// [`Line::TeamWon`] last. No other mode ends a round at a kill. Only a kill counts: a flight out
+  /// of the top, a fall out of the world and a take of a pack of death count for nobody.
+  ///
+  /// Then each fighter rises as after a death, at a spawn of its team, else at one of the
+  /// [`SPAWNS`], with its full life, the shots, the effects, the drops in flight and the takes of
+  /// packs end, and the packs place again at that step, as the first check of a new world does, so
+  /// that the round starts at the next step with its packs, whatever the step of the end is among
+  /// the syncs. The new round sets to 0 the kills and the deaths of each fighter in
+  /// [`Mode::DeathMatch`] and [`Mode::LastManStanding`], and the points of each team in
+  /// [`Mode::TeamDeathMatch`]. It sets nothing else to 0: the points of each fighter go on in each
+  /// mode. The stuck shots and the stains stay: they are marks of the map that no fighter owns, as
+  /// a fighter that leaves leaves its stuck shots, so the next round plays on the map as the last
+  /// one left it.
   ///
   /// [`SPAWNS`]: super::SPAWNS
   pub fn end_rounds_at(&mut self, kills: u32) {
@@ -36,7 +46,8 @@ impl<C: Chance> World<C> {
   }
 
   /// Starts a new round at once for the `change` of the fighter `by`, as the end of a round does
-  /// after the step that ends it, also when the world plays that map already: the next step logs
+  /// after the step that ends it, in the mode that the world plays after the change, also when the
+  /// world plays that map already: the next step logs
   /// [`Line::ChangedMap`] or [`Line::ChangedMode`] first. A new map takes the place of the old
   /// one with no mark: the stuck shots and the stains of the old map end.
   pub fn change(&mut self, by: Id, change: Change) {
@@ -53,12 +64,13 @@ impl<C: Chance> World<C> {
     self.restart(line);
   }
 
-  /// Counts each line of the step for the round: a death, and [`DEATH`] tenths of a point less, for
-  /// the fighter whose life it put at 0, and a kill for its killer. Ends the round at the first
-  /// kill that brings a fighter to the limit.
+  /// Counts each line of the step: a death, and [`DEATH`] tenths of a point less, for the fighter
+  /// whose life it put at 0, a kill for its killer, and in [`Mode::TeamDeathMatch`] [`PER_KILL`]
+  /// points for the team of its killer. Ends the round at the first kill that wins it, as
+  /// [`World::end_rounds_at`] says.
   #[expect(clippy::expect_used, reason = "a fighter stands in the world at the step of its lines")]
   pub(super) fn score(&mut self) {
-    let State { fighters, limit, .. } = &mut self.state;
+    let State { fighters, limit, mode, team_points, .. } = &mut self.state;
     let mut won = None;
     for start in &self.started {
       let Start::Line(line) = start else { continue };
@@ -70,22 +82,37 @@ impl<C: Chance> World<C> {
       let Line::Killed { by, .. } = line else { continue };
       let killer = fighters.get_mut(by).expect("a fighter that leaves takes its shots in flight");
       killer.kills += 1;
-      if limit.is_some_and(|limit| killer.kills >= limit) {
-        won = Some(*by);
+      let wins =
+        |count: u32, per: u32| limit.is_some_and(|limit| count >= limit.saturating_mul(per));
+      won = match (*mode, killer.team) {
+        (Mode::DeathMatch, _) => wins(killer.kills, 1).then_some(Line::Won(*by)),
+        (Mode::TeamDeathMatch, Some(team)) => {
+          let points = team_points.of(team);
+          *points += PER_KILL;
+          wins(*points, PER_KILL).then_some(Line::TeamWon(team))
+        }
+        _ => None,
+      };
+      if won.is_some() {
         break;
       }
     }
-    if let Some(winner) = won {
-      self.restart(Line::Won(winner));
+    if let Some(line) = won {
+      self.restart(line);
     }
   }
 
-  /// Logs `line`, which ends the round, and starts the next one.
-  fn restart(&mut self, line: Line) {
+  /// Logs `line`, which ends the round, and starts the next one, with what the mode of the world
+  /// sets to 0, as [`World::end_rounds_at`] says.
+  pub(super) fn restart(&mut self, line: Line) {
     self.started.push(Start::Line(line));
-    let State { fighters, chance, shots, bursts, packs, .. } = &mut self.state;
+    let State { fighters, chance, shots, bursts, packs, mode, team_points, .. } = &mut self.state;
+    let tallies = matches!(mode, Mode::DeathMatch | Mode::LastManStanding);
     for fighter in fighters.values_mut() {
-      fighter.renew(&mut *chance);
+      fighter.renew(tallies, &mut *chance);
+    }
+    if *mode == Mode::TeamDeathMatch {
+      *team_points = TeamPoints::default();
     }
     shots.clear();
     bursts.clear();
@@ -107,13 +134,17 @@ impl<C: Chance> World<C> {
 }
 
 impl Fighter {
-  /// Comes back as a new fighter of its role and of its team that rises, with no kill, no death and
-  /// no point. It keeps its intents, so a key that it holds plays nothing again, and it takes the
-  /// weapon that it asks only once it asks another, as after a death.
-  fn renew(&mut self, chance: &mut impl Chance) {
-    let (intents, held, team, entry) = (self.intents, self.held, self.team, self.entry);
+  /// Comes back as a new fighter of its role and of its team that rises, with its points, and with
+  /// its kills and its deaths unless `tallies` sets them to 0. It keeps its intents, so a key that
+  /// it holds plays nothing again, and it takes the weapon that it asks only once it asks another,
+  /// as after a death.
+  fn renew(&mut self, tallies: bool, chance: &mut impl Chance) {
+    let (intents, held, team, entry, points) =
+      (self.intents, self.held, self.team, self.entry, self.points);
+    let (kills, deaths) = if tallies { (0, 0) } else { (self.kills, self.deaths) };
+    let dropped = Some(intents.slot);
     *self =
-      Self { intents, held, team, entry, dropped: Some(intents.slot), ..Self::new(self.role) };
+      Self { kills, deaths, points, team, intents, held, dropped, entry, ..Self::new(self.role) };
     self.rise(chance);
   }
 }

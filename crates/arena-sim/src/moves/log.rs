@@ -1,15 +1,15 @@
 //! The lines of the log of the fights, which a step of the world makes as [`Start::Line`] for
-//! each kill, each leave of the world, each take of a doom and each end of a round, by a win or
-//! by a change of the map or of the mode.
+//! each kill, each leave of the world, each take of a doom and each end of a round, by the win of
+//! a fighter or of a team, with no winner, or by a change of the map or of the mode.
 //!
 //! [`Start::Line`]: super::Start::Line
 
 use serde::{Deserialize, Serialize};
 
-use super::Id;
+use super::{Id, Team};
 
 /// A line of the log of the fights: a fighter, what it did, and the fighter that it killed, if
-/// any.
+/// any, or the end of a round that no fighter made.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Line {
   /// A shot of `by` put the life of `of` at 0 from more than 0.
@@ -27,6 +27,10 @@ pub enum Line {
   Doomed(Id),
   /// The kill of the fighter brought it to the limit of kills of its world, and ended the round.
   Won(Id),
+  /// A kill brought the team to the points that win, and ended the round.
+  TeamWon(Team),
+  /// The round ended with no winner.
+  Ended,
   /// The fighter, the creator of the room of the world, changed its map, and ended the round.
   ChangedMap(Id),
   /// The fighter, the creator of the room of the world, changed its mode, and ended the round.
@@ -34,26 +38,30 @@ pub enum Line {
 }
 
 impl Line {
-  /// The fighter that the line names first.
-  pub fn subject(self) -> Id {
-    let (Self::Killed { by: id, .. }
-    | Self::FellOffMap(id)
-    | Self::FlewTooNearTheSun(id)
-    | Self::Doomed(id)
-    | Self::Won(id)
-    | Self::ChangedMap(id)
-    | Self::ChangedMode(id)) = self;
-    id
+  /// The fighter that the line names first, if any.
+  pub fn subject(self) -> Option<Id> {
+    match self {
+      Self::Killed { by: id, .. }
+      | Self::FellOffMap(id)
+      | Self::FlewTooNearTheSun(id)
+      | Self::Doomed(id)
+      | Self::Won(id)
+      | Self::ChangedMap(id)
+      | Self::ChangedMode(id) => Some(id),
+      Self::TeamWon(_) | Self::Ended => None,
+    }
   }
 
-  /// What the first fighter did, as the log says it.
+  /// What the first fighter or the team did, as the log says it, or the whole line when it names
+  /// neither.
   pub fn verb(self) -> &'static str {
     match self {
       Self::Killed { .. } => "killed",
       Self::FellOffMap(_) => "fell off map",
       Self::FlewTooNearTheSun(_) => "flew too near the sun",
       Self::Doomed(_) => "may R.I.P",
-      Self::Won(_) => "won the round",
+      Self::Won(_) | Self::TeamWon(_) => "won the round",
+      Self::Ended => "The round ended",
       Self::ChangedMap(_) => "changed the map",
       Self::ChangedMode(_) => "changed the mode",
     }
@@ -67,6 +75,8 @@ impl Line {
       | Self::FlewTooNearTheSun(_)
       | Self::Doomed(_)
       | Self::Won(_)
+      | Self::TeamWon(_)
+      | Self::Ended
       | Self::ChangedMap(_)
       | Self::ChangedMode(_) => None,
     }
@@ -80,12 +90,19 @@ impl Line {
       | Self::FellOffMap(id)
       | Self::FlewTooNearTheSun(id)
       | Self::Doomed(id) => Some(id),
-      Self::Won(_) | Self::ChangedMap(_) | Self::ChangedMode(_) => None,
+      Self::Won(_)
+      | Self::TeamWon(_)
+      | Self::Ended
+      | Self::ChangedMap(_)
+      | Self::ChangedMode(_) => None,
     }
   }
 
   /// Says whether the line ends the round, after which each fighter rises at once for the next.
   pub fn ends_round(self) -> bool {
-    matches!(self, Self::Won(_) | Self::ChangedMap(_) | Self::ChangedMode(_))
+    matches!(
+      self,
+      Self::Won(_) | Self::TeamWon(_) | Self::Ended | Self::ChangedMap(_) | Self::ChangedMode(_)
+    )
   }
 }

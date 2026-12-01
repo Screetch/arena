@@ -3,15 +3,16 @@
 //!
 //! The server decides each line, and the log keeps the last 4 lines, each with the names that its
 //! fighters had at its step and the colour that it has for the player: yellow when his fighter
-//! killed another, won the round or changed the map or the mode of the room, red when his fighter
-//! is the second fighter of the line, or the first with no second, and grey else. The log and the
-//! message stand on stages of 700 by 500 units at one scale, the least of the two stretches of the
-//! view: the stage of the log at the top right of the view, and the stage of the message at its
+//! killed another, won the round or changed the map or the mode of the room, or when his team won
+//! the round, red when his fighter is the second fighter of the line, or the first with no second,
+//! and grey else, as for a round that another team won or that ended with no winner. The log and
+//! the message stand on stages of 700 by 500 units at one scale, the least of the two stretches of
+//! the view: the stage of the log at the top right of the view, and the stage of the message at its
 //! top, in its middle.
 
 use std::collections::{BTreeMap, VecDeque};
 
-use arena_sim::moves::{Id, Line};
+use arena_sim::moves::{Id, Line, Team};
 
 use crate::font::{Family, Font};
 use crate::veil::STAGE;
@@ -80,8 +81,9 @@ pub struct Feed {
 /// A line of the log, as the player sees it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Logged {
-  /// The name of the first fighter, as it was at the step of the line.
-  pub(crate) subject: String,
+  /// The name of the first fighter, as it was at the step of the line, or of the team that won the
+  /// round, if any.
+  pub(crate) subject: Option<String>,
   pub(crate) verb: &'static str,
   /// The name of the second fighter, if any, as it was at the step of the line.
   pub(crate) object: Option<String>,
@@ -134,23 +136,34 @@ struct Row {
 }
 
 impl Feed {
-  /// Adds `line`, with the names of `names`, as the player of the fighter `me` sees it. A fighter
-  /// with no name shows an empty name. A kill by `me` starts its message again with the name of
-  /// the fighter that it killed.
-  pub(crate) fn add(&mut self, line: Line, me: Id, names: &BTreeMap<Id, String>) {
+  /// Adds `line`, with the names of `names`, as the player of the fighter `me` of the team `team`
+  /// sees it. A fighter with no name shows an empty name. A kill by `me` starts its message again
+  /// with the name of the fighter that it killed.
+  pub(crate) fn add(
+    &mut self,
+    line: Line,
+    me: Id,
+    team: Option<Team>,
+    names: &BTreeMap<Id, String>,
+  ) {
     let name = |id: Id| names.get(&id).cloned().unwrap_or_default();
     let (subject, object) = (line.subject(), line.object());
-    let colour = match object {
-      Some(object) if subject == me => {
+    let colour = match (line, object) {
+      (Line::TeamWon(won), _) if team == Some(won) => MINE,
+      (_, Some(object)) if subject == Some(me) => {
         self.said = Some(Said { name: name(object), age: 0 });
         MINE
       }
-      _ if line.ends_round() && subject == me => MINE,
-      _ if object.unwrap_or(subject) == me => HURT,
+      _ if line.ends_round() && subject == Some(me) => MINE,
+      _ if object.or(subject) == Some(me) => HURT,
       _ => OTHER,
     };
+    let subject = match line {
+      Line::TeamWon(won) => Some(format!("{} team", won.name())),
+      _ => subject.map(name),
+    };
     let (verb, object) = (line.verb(), object.map(name));
-    self.lines.push_back(Logged { subject: name(subject), verb, object, colour });
+    self.lines.push_back(Logged { subject, verb, object, colour });
     if self.lines.len() > SHOWN {
       self.lines.pop_front();
     }
@@ -188,13 +201,17 @@ impl Feed {
   }
 
   /// The log on a view of `size` pixels, on the stage at the top right of the view: each line in
-  /// Arial at 10 units, the names in bold, aligned right, with a shadow. `width` measures a text
+  /// Arial at 10 units, the names of the fighters and of the teams in bold, aligned right, with a
+  /// shadow. `width` measures a text
   /// in a font of a size, in units of the stage.
   pub(crate) fn log(&self, size: [u32; 2], width: impl Fn(&str, Font, f64) -> f64) -> Block {
     let mut rows: Vec<(u32, &Logged)> = (0..ROWS).rev().zip(self.lines.iter().rev()).collect();
     rows.reverse();
     let pieces = rows.into_iter().flat_map(|(row, line)| {
-      let mut parts = vec![(line.subject.clone(), true), (format!(" {}", line.verb), false)];
+      let mut parts = match &line.subject {
+        Some(subject) => vec![(subject.clone(), true), (format!(" {}", line.verb), false)],
+        None => vec![(line.verb.to_owned(), false)],
+      };
       if let Some(object) = &line.object {
         parts.extend([(" ".to_owned(), false), (object.clone(), true)]);
       }

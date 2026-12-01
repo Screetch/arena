@@ -443,7 +443,7 @@ mod tests {
   fn log(session: &Session<Socket>) -> (Vec<Logged>, Option<String>) {
     let scene = session.scene().expect("each session shows the game");
     let line = |line: &crate::feed::Logged| {
-      (line.subject.clone(), line.verb, line.object.clone(), line.colour)
+      (line.subject.clone().unwrap_or_default(), line.verb, line.object.clone(), line.colour)
     };
     let said = scene.feed.said().map(|said| said.name.clone());
     (scene.feed.lines().iter().map(line).collect(), said)

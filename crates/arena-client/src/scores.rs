@@ -2,7 +2,7 @@
 //! the interface of the player, and the board that it opens over the view while the pointer stands
 //! over it or while the player holds Tab, over a veil. The board holds the mode, the map, the time
 //! and the name of the room, and one row for each player of the room, with his rank, his name, his
-//! class, his kills, his deaths and his score in the round. The scores hold no font and no device:
+//! class, his kills, his deaths and his score. The scores hold no font and no device:
 //! they give the parts that draw the button in its units and the board in its own, as the menu
 //! does.
 
@@ -97,7 +97,7 @@ const COLUMNS: [Column; 5] = [
   Column { head: ("Score", 572.35), at: 610.0, right: true, size: 15.0, most: None },
 ];
 
-/// A player of a room on the board, in the round that its world plays.
+/// A player of a room on the board, in the world that the room plays.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Row {
   /// Says whether the row is the row of the player himself.
@@ -108,11 +108,11 @@ pub struct Row {
   pub name: String,
   /// The role of his fighter, from 1 to 3, or 0, the spectator, while he has no fighter.
   pub role: u8,
-  /// The kills of his fighter in the round.
+  /// The kills of his fighter, as [`arena_sim::moves::Fighter::kills`] counts them.
   pub kills: u32,
-  /// The deaths of his fighter in the round.
+  /// The deaths of his fighter, as [`arena_sim::moves::Fighter::deaths`] counts them.
   pub deaths: u32,
-  /// The score of his fighter in the round.
+  /// The score of his fighter, as [`arena_sim::moves::Fighter::score`] gives it.
   pub score: i64,
 }
 

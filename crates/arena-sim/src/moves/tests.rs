@@ -542,7 +542,10 @@ fn a_fighter_that_leaves_the_world_through_its_top_flew_too_near_the_sun() {
   };
   let fighter = me(&world);
   assert_eq!(line, Line::FlewTooNearTheSun(ME));
-  assert_eq!((line.subject(), line.verb(), line.object()), (ME, "flew too near the sun", None));
+  assert_eq!(
+    (line.subject(), line.verb(), line.object()),
+    (Some(ME), "flew too near the sun", None)
+  );
   assert!(fighter.y < -1000.0 && fighter.life == 0 && fighter.last_hit.is_none(), "{fighter:?}");
 }
 
@@ -576,7 +579,7 @@ fn a_fighter_with_no_life_takes_no_hit() {
   assert_eq!((target(&mut world, Id(2)).life, hits(&started)), (0, 10));
   let line = Line::Killed { by: ME, of: Id(2) };
   assert_eq!(lines(&started), [line]);
-  assert_eq!((line.subject(), line.verb(), line.object()), (ME, "killed", Some(Id(2))));
+  assert_eq!((line.subject(), line.verb(), line.object()), (Some(ME), "killed", Some(Id(2))));
   let (mut world, started) = struck(0);
   assert_eq!((target(&mut world, Id(2)).life, hits(&started)), (0, 0));
   assert_eq!(lines(&started), []);
@@ -665,9 +668,10 @@ fn round(world: &mut World<Seeded>, firing: Intents) -> Round {
 /// In a world with the limit of 3 kills and packs on its spots, the fighter kills the target 1
 /// three times, and the target 3 falls out of the world, which counts for nobody. The third kill
 /// ends the round at its step with the line of the end last: each fighter rises at one of the
-/// [`SPAWNS`] with its full life and no kill, the shots, the effects, the drops in flight and the
-/// takes end, the packs of a new world stand at that step, and the stuck shots stay. A world from
-/// a copy of the state at the step 100 gives the same steps and the same state to that point.
+/// [`SPAWNS`] with its full life, no kill and no death and its points, which the reference gives
+/// at the same steps, the shots, the effects, the drops in flight and the takes end, the packs of a
+/// new world stand at that step, and the stuck shots stay. A world from a copy of the state at the
+/// step 100 gives the same steps and the same state to that point.
 #[test]
 fn a_round_ends_at_the_kill_that_brings_a_fighter_to_the_limit() {
   let (mut world, intents, _) = arena(&["3", "820", "1750", "1"]);
@@ -677,23 +681,23 @@ fn a_round_ends_at_the_kill_that_brings_a_fighter_to_the_limit() {
   let Round { step, lines, started } = round(&mut world, firing);
   let killed = Line::Killed { by: ME, of: Id(2) };
   let fell = (0, 1, -50);
-  let none = vec![(0, 0, 0); 4];
+  let renewed = vec![(0, 0, 300), (0, 0, -150), (0, 0, 0), (0, 0, -50)];
   assert_eq!(
     lines,
     [
       (Line::FellOffMap(Id(4)), vec![(0, 0, 0), (0, 0, 0), (0, 0, 0), fell]),
       (killed, vec![(1, 0, 100), fell, (0, 0, 0), fell]),
       (killed, vec![(2, 0, 200), (0, 2, -100), (0, 0, 0), fell]),
-      (killed, none.clone()),
-      (Line::Won(ME), none),
+      (killed, renewed.clone()),
+      (Line::Won(ME), renewed),
     ]
   );
   assert_eq!(started.last(), Some(&Start::Line(Line::Won(ME))));
   let won = Line::Won(ME);
-  assert_eq!((won.subject(), won.verb(), won.object()), (ME, "won the round", None));
+  assert_eq!((won.subject(), won.verb(), won.object()), (Some(ME), "won the round", None));
   for fighter in world.fighters().values() {
     let risen = (fighter.life, fighter.down_time, fighter.safe, fighter.last_hit);
-    assert_eq!((risen, fighter.score()), ((fighter.most(), 0, 10, None), 0), "{fighter:?}");
+    assert_eq!(risen, (fighter.most(), 0, 10, None), "{fighter:?}");
     assert!(SPAWNS.contains(&[fighter.x, fighter.y]), "{fighter:?}");
   }
   assert!(world.shots().is_empty() && world.state().bursts.is_empty());
@@ -717,11 +721,12 @@ fn a_round_ends_at_the_kill_that_brings_a_fighter_to_the_limit() {
 
 /// A change of the map or of the mode by the fighter, after its kill and while its shots fly and
 /// stain the map, and a hand sticks one of them in the map, starts a new round at once: each
-/// fighter rises at one of the [`SPAWNS`] with its full life and no kill, the shots, the effects,
-/// the drops in flight and the takes end, the packs of a new world stand, and the next step logs
-/// the line of the change first. A change of the map ends the stuck shots and the stains too, and
-/// a change of the mode keeps them. A world from a copy of the state before the change, which gets
-/// the same change, gives the same steps and the same state.
+/// fighter rises at one of the [`SPAWNS`] with its full life, no kill and no death of
+/// [`Mode::DeathMatch`] and its points, the shots, the effects, the drops in flight and the takes
+/// end, the packs of a new world stand, and the next step logs the line of the change first. A
+/// change of the map ends the stuck shots and the stains too, and a change of the mode keeps them.
+/// A world from a copy of the state before the change, which gets the same change, gives the same
+/// steps and the same state.
 #[test]
 fn a_change_of_the_map_or_of_the_mode_starts_a_new_round_at_once() {
   let mut fresh = World::new(FIRST, Seeded::new(1));
@@ -754,7 +759,7 @@ fn a_change_of_the_map_or_of_the_mode_starts_a_new_round_at_once() {
     let mut copy = World::from_state(FIRST, world.state().clone());
     world.change(ME, change);
     copy.change(ME, change);
-    assert_eq!(tally(&world), [(0, 0, 0); 4]);
+    assert_eq!(tally(&world), [(0, 0, 100), (0, 0, -50), (0, 0, 0), (0, 0, -50)]);
     for fighter in world.fighters().values() {
       let risen = (fighter.life, fighter.down_time, fighter.safe, fighter.last_hit);
       assert_eq!(risen, (fighter.most(), 0, 10, None), "{fighter:?}");
@@ -771,7 +776,7 @@ fn a_change_of_the_map_or_of_the_mode_starts_a_new_round_at_once() {
     assert_eq!(copy.state(), world.state());
     assert_eq!(started.first(), Some(&Start::Line(line)));
     let said = (line.subject(), line.verb(), line.object(), line.ends_round());
-    assert_eq!(said, (ME, verb, None, true));
+    assert_eq!(said, (Some(ME), verb, None, true));
   }
 }
 

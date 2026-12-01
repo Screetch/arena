@@ -6,7 +6,7 @@ crates: `crates/arena-sim`, the shared simulation, which holds the map of the wo
 effects, of the interface of the player and of the packs, the moves of the fighters and the hits of their shots, the
 death of a fighter at 0 life, which keeps the animation of its death until it rises, whatever keys its player holds, and
 its return after 100 steps at a point of the map, the packs of life and of death that the world places and that a
-fighter takes when he passes over one, the kills, the deaths and the points of each fighter in the round and the end of the round at the limit of
+fighter takes when he passes over one, the kills, the deaths and the points of each fighter, the points of each team, and the end of a round at the limit of
 kills of the world or at a change of its map or of its mode, and the lines of the log of the fights, which a step makes
 for each kill, each leave of the world, each take of a pack of death, each end of a round and each change of the map or
 of the mode; `crates/arena-protocol`, the messages between a client and the server and their codec;
@@ -25,8 +25,11 @@ with a free place, else a new room with the default settings of `Settings::new` 
 10 players, 20 kills, packs and the first map, with a random name of two words that no other room holds. He says lines of at most
 200 characters to the players of the lobby. A leave takes him back to the lobby. Each room runs one game on the map and
 in the mode of its settings, for at most its limit of players, with packs only when its settings ask for them, and ends
-a round at the kill that brings a fighter to its limit of kills, in each mode. The mode is a part of the state of the
-world, so the shared simulation runs its rules on the server and in the prediction of the client. In Team DeathMatch,
+a round as its mode says. In DeathMatch, the kill that brings a fighter to the limit of kills of the room ends the
+round. In Team DeathMatch, each kill gives 10 points to the team of its killer, and the kill that brings a team to 10
+times the limit of kills ends the round: the limit of kills of a fighter ends nothing there. No other mode ends a round
+yet. The points of each team are one value of the state of the world for each team, which travels to each client: only
+Team DeathMatch gives points to a team yet. The mode is a part of the state of the world, so the shared simulation runs its rules on the server and in the prediction of the client. In Team DeathMatch,
 Team DeathMatch w/ no respawn and Capture The Flag, each fighter is in the blue team or in the red team, which the state
 of its fighter carries to each client. A world that starts in one of these modes, or that changes to one, splits its
 fighters in the order in which they entered it: the first half, rounded down, is red, and the rest is blue. A fighter
@@ -35,16 +38,20 @@ through each fighter of the team of its thrower, with no damage, no point and no
 at one of the four spawns of its team, at the left of the map for the blue team and at its right for the red team, which
 the chance of the world chooses. In DeathMatch and Last Man Standing, a fighter has no team and rises at one of the
 `SPAWNS` of `crates/arena-sim`. A kill counts for its killer, and a fall out
-of the world, a flight out of its top and a take of a pack of death count for nobody. Each fighter counts a death, and 5 points less, at each step where its life falls to 0, by any of these causes, and a tenth of a point for each point of damage of each hit of its shots on another fighter, a parried hit too, though a shield takes the damage of most shots. Its points can fall under 0, and its score, the one value that a client reads, is its points truncated toward 0. The step of that kill logs `<name>
-won the round`, with the name that the fighter had then, and each fighter then comes back at once at a point of the map
-with its full life and no kill, no death and no point, the shots, the effects and the drops in flight end, and the packs place again. The next
+of the world, a flight out of its top and a take of a pack of death count for nobody. Each fighter counts a death, and 5 points less, at each step where its life falls to 0, by any of these causes, and a tenth of a point for each point of damage of each hit of its shots on another fighter, a parried hit too, though a shield takes the damage of most shots. Its points can fall under 0, and its score, the one value that a client reads, is its points truncated toward 0. The step of a kill that ends a round
+logs `<name> won the round` in DeathMatch, with the name that the fighter had then, and `Blue team won the round` or
+`Red team won the round` in Team DeathMatch, while `The round ended` is the line of a round that ends with no winner.
+Each fighter then comes back at once at a point of the map with its full life, the shots, the effects and the drops in
+flight end, and the packs place again. The new round sets to 0 the kills and the deaths of each fighter in DeathMatch
+and in Last Man Standing, and the points of the teams in Team DeathMatch, and nothing else: in each mode, the points of
+each fighter go on, and in Team DeathMatch w/ no respawn and in Capture The Flag, nothing goes back to 0. The next
 round starts at the next step, with no pause. Its creator changes its map, to one of `MAPS`, or its mode: the room takes
-it in its settings, which the lobby lists at once, and its world starts a new round at once, as at the end of a round,
-also on the map or in the mode that it plays already, and the step of the change logs `<name> changed the map` or
+it in its settings, which the lobby lists at once, and its world starts a new round at once, as at the end of a round, in the mode that it plays after the change,
+which sets the points of the teams to 0 when the mode changes, also on the map or in the mode that it plays already, and the step of the change logs `<name> changed the map` or
 `<name> changed the mode` first, with the name that the creator had then, in place of `<name> won the round`. A new map
 leaves no mark of the old one: its stuck shots and its stains end. The server refuses a change from a player who is not
 the creator and a map out of `MAPS`, each with its reason, and changes nothing. The room sends the state of its world,
-which gives the kills, the deaths and the points of each fighter in the round and the step of the world, which counts from the start of the world and goes on across the rounds, to its own players alone, goes to the player who entered it first
+which gives the kills, the deaths and the points of each fighter, the points of each team and the step of the world, which counts from the start of the world and goes on across the rounds, to its own players alone, goes to the player who entered it first
 after its creator when the creator leaves, and ends with its last player. It tells each of its players who plays in it,
 each player with his id and his name, in the order in which they entered it, its creator first, when he enters it and
 each time a player enters it or leaves it, and a player finds himself there by the id of his sign-in. Its creator kicks
@@ -105,8 +112,9 @@ fighter is down a screen with the name of his killer over the full veil, with th
 fights at the top right of the view, and a pointer of the game in place of the pointer of the system. The log shows the
 last 4 lines that the server sent, one for each kill, each fall out of the world, each flight out of its top, each take
 of a pack of death, each end of a round and each change of the map or of the mode, with the names that the fighters had
-then, the names in bold, in yellow when the fighter of the player killed, won the round or changed the map or the mode,
-in red when it died, and in grey else. The lines of the first state that the client gets in a room enter the log at
+then, the names of the fighters and of the teams in bold, in yellow when the fighter of the player killed, won the round
+or changed the map or the mode, or when his team won the round, in red when it died, and in grey else, as for a round
+that another team won or that ended with no winner. The lines of the first state that the client gets in a room enter the log at
 once, as a change of the map before that state. When the fighter of the player kills another, `You killed` and the name
 of that fighter show at the top of the view, in its middle, for 3 seconds, then fade in 4 seconds. In a room, the button
 INFO stands at the top left of the view, at the scale of the interface of the player. While the pointer stands over it,
@@ -114,7 +122,7 @@ or while the player holds Tab, a veil darkens the view and the board of the scor
 the fights and under the pointer of the game: the mode and the map of the room, the time since the start of its game,
 which a new round does not restart, its name, and one row for each player of the room, the most kills first, in the
 order in which they entered it for the same kills, with his rank, his name, with " *dead*" while his fighter is down,
-his class, and his kills, his deaths and his score in the round. The row of the player is orange, the texts of a fighter
+his class, and his kills, his deaths and his score. The row of the player is orange, the texts of a fighter
 that is down are grey, and a player with no fighter shows as a spectator with nothing counted. The board holds 15 rows:
 with more players, it shows the first 14, the row of the player in place of the last one when he is not among them, and
 the count of the others. Its values are those of the world that the client shows as the server decided it, never its

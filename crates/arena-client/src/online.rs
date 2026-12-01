@@ -663,11 +663,12 @@ impl Seen {
   }
 
   /// Adds to the log each line that `started` holds, as the player of the fighter `me` sees it,
-  /// then ages the message of a kill by a step.
+  /// with the team of that fighter in the shown world, then ages the message of a kill by a step.
   fn log(&mut self, me: Id, started: &[Start]) {
+    let team = self.timeline.state().fighters().get(&me).and_then(|fighter| fighter.team);
     for start in started {
       if let Start::Line(line) = start {
-        self.feed.add(*line, me, &self.names);
+        self.feed.add(*line, me, team, &self.names);
       }
     }
     self.feed.step();
