@@ -667,11 +667,12 @@ fn round(world: &mut World<Seeded>, firing: Intents) -> Round {
 
 /// In a world with the limit of 3 kills and packs on its spots, the fighter kills the target 1
 /// three times, and the target 3 falls out of the world, which counts for nobody. The third kill
-/// ends the round at its step with the line of the end last: each fighter rises at one of the
+/// ends the round at its step with the line of the end last, and the pause of 20 seconds plays
+/// 799 steps more, as the reference gives. At its last step, each fighter rises at one of the
 /// [`SPAWNS`] with its full life, no kill and no death and its points, which the reference gives
 /// at the same steps, the shots, the effects, the drops in flight and the takes end, the packs of a
 /// new world stand at that step, and the stuck shots stay. A world from a copy of the state at the
-/// step 100 gives the same steps and the same state to that point.
+/// step 100 gives the same steps and the same state to the end of the round.
 #[test]
 fn a_round_ends_at_the_kill_that_brings_a_fighter_to_the_limit() {
   let (mut world, intents, _) = arena(&["3", "820", "1750", "1"]);
@@ -681,20 +682,30 @@ fn a_round_ends_at_the_kill_that_brings_a_fighter_to_the_limit() {
   let Round { step, lines, started } = round(&mut world, firing);
   let killed = Line::Killed { by: ME, of: Id(2) };
   let fell = (0, 1, -50);
-  let renewed = vec![(0, 0, 300), (0, 0, -150), (0, 0, 0), (0, 0, -50)];
+  let won = vec![(3, 0, 300), (0, 3, -150), (0, 0, 0), fell];
   assert_eq!(
     lines,
     [
       (Line::FellOffMap(Id(4)), vec![(0, 0, 0), (0, 0, 0), (0, 0, 0), fell]),
       (killed, vec![(1, 0, 100), fell, (0, 0, 0), fell]),
       (killed, vec![(2, 0, 200), (0, 2, -100), (0, 0, 0), fell]),
-      (killed, renewed.clone()),
-      (Line::Won(ME), renewed),
+      (killed, won.clone()),
+      (Line::Won(ME), won),
     ]
   );
   assert_eq!(started.last(), Some(&Start::Line(Line::Won(ME))));
   let won = Line::Won(ME);
   assert_eq!((won.subject(), won.verb(), won.object()), (Some(ME), "won the round", None));
+  let mut end = step;
+  let started = loop {
+    end += 1;
+    let started = bout(&mut world, firing, end);
+    if world.state().seconds_left() == 0 {
+      break started;
+    }
+  };
+  assert_eq!((end - step, started.last()), (799, Some(&Start::Round)));
+  assert_eq!(tally(&world), [(0, 0, 300), (0, 0, -150), (0, 0, 0), (0, 0, -50)]);
   for fighter in world.fighters().values() {
     let risen = (fighter.life, fighter.down_time, fighter.safe, fighter.last_hit);
     assert_eq!(risen, (fighter.most(), 0, 10, None), "{fighter:?}");
@@ -714,7 +725,7 @@ fn a_round_ends_at_the_kill_that_brings_a_fighter_to_the_limit() {
   assert_eq!(points(&world), points(&fresh));
   assert!(!points(&fresh).is_empty());
   for later in 1..=40 {
-    bout(&mut world, firing, step + later);
+    bout(&mut world, firing, end + later);
     assert_eq!(points(&world), points(&fresh), "step {later} after the end");
   }
 }
@@ -939,17 +950,22 @@ fn the_order_of_the_ids_rules_each_step_and_not_the_order_of_adding() {
 }
 
 /// A world with no fighter that starts what each step of another world lists, after the same step,
-/// holds the same effects, the same drops and the same takes of packs, and the line of the log of a
-/// fighter that falls out of the world plays nothing there.
+/// holds the same effects, the same drops and the same takes of packs: the line of the log of a
+/// fighter that falls out of the world plays nothing there, the new round of a change of the map
+/// ends the effects, the drops in flight and the takes, and its line ends the stains.
 #[test]
 fn a_world_that_starts_what_a_step_lists_holds_the_same_effects_drops_and_takes() {
   let (mut source, mut shown) =
     (World::new(FIRST, Seeded::new(5)), World::new(FIRST, Seeded::new(9)));
   source.place(Placing::Spots);
-  let mut kinds = [0; 5];
+  let (mut kinds, mut changed) = ([0; 6], false);
   for step in 0..300 {
     if step == 200 {
       fighter(&mut source.state).y = 99_999.0;
+    }
+    if !changed && !source.effects().is_empty() && !source.drops().stamps().is_empty() {
+      source.change(ME, Change::Map(FIRST));
+      changed = true;
     }
     let started = brawl_step(&mut source, step);
     shown.frame();
@@ -961,6 +977,7 @@ fn a_world_that_starts_what_a_step_lists_holds_the_same_effects_drops_and_takes(
         Start::Burst { .. } => 2,
         Start::Take(_) => 3,
         Start::Line(_) => 4,
+        Start::Round => 5,
       }] += 1;
     }
     assert_eq!(shown.effects(), source.effects(), "step {step}");

@@ -49,17 +49,21 @@ the chance of the world chooses. In DeathMatch and Last Man Standing, a fighter 
 of the world, a flight out of its top and a take of a pack of death count for nobody. Each fighter counts a death, and 5 points less, at each step where its life falls to 0, by any of these causes, and a tenth of a point for each point of damage of each hit of its shots on another fighter, a parried hit too, though a shield takes the damage of most shots. Its points can fall under 0, and its score, the one value that a client reads, is its points truncated toward 0. The step that ends a round
 logs `<name> won the round` in DeathMatch and in Last Man Standing, with the name that the fighter had then, and `Blue
 team won the round` or `Red team won the round` in the two modes of Team DeathMatch, while `The round ended` is the line of a round that ends with no winner.
-Each fighter then comes back at once at a point of the map with its full life, the shots, the effects and the drops in
-flight end, and the packs place again. The new round sets to 0 the kills and the deaths of each fighter in DeathMatch
+That step starts a pause of 20 seconds, or 10 in Last Man Standing, whose seconds left the state of the world gives to
+each client. During it, each fighter takes only its aim: its keys and its button count as let go, and it takes no weapon
+and no role, until the first step after the pause, which takes the keys, the button and the role that its player holds
+then. A fighter that is down stays down, and a death counts for its fighter but for no mode: it ends no round and gives
+no point to a team. At the last step of the pause, each fighter comes back at a point of the map with its full life and
+with no death counted, the shots, the effects and the drops in flight end, and the packs place again. The new round sets to 0 the kills and the deaths of each fighter in DeathMatch
 and in Last Man Standing, and the points of the teams in Team DeathMatch, and nothing else: in each mode, the points of
 each fighter go on, and in Team DeathMatch w/ no respawn and in Capture The Flag, nothing goes back to 0. The next
-round starts at the next step, with no pause. Its creator changes its map, to one of `MAPS`, or its mode: the room takes
-it in its settings, which the lobby lists at once, and its world starts a new round at once, as at the end of a round, in the mode that it plays after the change,
-which sets the points of the teams to 0 when the mode changes, also on the map or in the mode that it plays already, and the step of the change logs `<name> changed the map` or
+round starts at the next step. Its creator changes its map, to one of `MAPS`, or its mode: the room takes
+it in its settings, which the lobby lists at once, and its world starts a new round at once, as at the end of a pause, in the mode that it plays after the change,
+which sets the points of the teams to 0 when the mode changes, also on the map or in the mode that it plays already and during a pause, which then ends, and the step of the change logs `<name> changed the map` or
 `<name> changed the mode` first, with the name that the creator had then, in place of `<name> won the round`. A new map
 leaves no mark of the old one: its stuck shots and its stains end. The server refuses a change from a player who is not
 the creator and a map out of `MAPS`, each with its reason, and changes nothing. The room sends the state of its world,
-which gives the kills, the deaths and the points of each fighter, the points of each team and the step of the world, which counts from the start of the world and goes on across the rounds, to its own players alone, goes to the player who entered it first
+which gives the kills, the deaths and the points of each fighter, the points of each team, the seconds left of a pause and the step of the world, which counts from the start of the world and goes on across the rounds, to its own players alone, goes to the player who entered it first
 after its creator when the creator leaves, and ends with its last player. It tells each of its players who plays in it,
 each player with his id and his name, in the order in which they entered it, its creator first, when he enters it and
 each time a player enters it or leaves it, and a player finds himself there by the id of his sign-in. Its creator kicks
@@ -144,9 +148,9 @@ sends these intents at once, plays on each second with no drawing while it shows
 the server at once when it shows again. The client predicts the fighter of its player: it shows at once the moves of
 that fighter and what it starts, its shots, its effects, the effects of its specials, the packs that it takes and its
 "HIT!" when one of its shots strikes another fighter, and it ends each of these starts that the server did not make, and
-each of these starts that an end of a round ends. It shows the rest about 100 ms in the past, as the server decided it:
-each other fighter, with a warp at the step of the warp and the return of each fighter at the step of the end of a
-round, by a win or by a change, what each other fighter starts, the hits of each shot, the lines of the log, the life of
+each of these starts that a new round ends. It shows the rest about 100 ms in the past, as the server decided it:
+each other fighter, with a warp at the step of the warp and the return of each fighter at the step of a new
+round, at the end of a pause or at a change, what each other fighter starts, the hits of each shot, the lines of the log, the life of
 the player, his veil and his death. Claude Code reads this file through `CLAUDE.md`, which holds only `@AGENTS.md`.
 
 The shape of the game is fixed, and each crate serves it:

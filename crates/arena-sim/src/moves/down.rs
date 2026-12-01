@@ -32,7 +32,8 @@ const RISEN: f64 = 99.0;
 impl<C: Chance> Turn<'_, C> {
   /// Kills a fighter that left the world through its bottom or its top, with no killer and with
   /// its line of the log, puts a fighter at 0 life down, and makes a fighter that was down for
-  /// [`DOWN`] steps rise, unless the mode of the world keeps it down until the next round.
+  /// [`DOWN`] steps rise, unless the mode of the world keeps it down until the next round. The
+  /// pause at the end of a round stops the count of the steps down.
   pub(super) fn cycle(&mut self) {
     let (height, fighter) = (f64::from(self.map.height), &mut *self.fighter);
     if fighter.life != 0 {
@@ -52,7 +53,7 @@ impl<C: Chance> Turn<'_, C> {
       fighter.down_time = 1;
     }
     if fighter.down_time < DOWN {
-      fighter.down_time += 1;
+      fighter.down_time += u32::from(!self.paused);
       return;
     }
     if self.stays {

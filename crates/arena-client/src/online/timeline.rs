@@ -61,7 +61,7 @@ impl Timeline {
       for start in &started {
         match start {
           Start::Effect(cue) if cue.effect == Effect::WarpTrail => jump(cue.by),
-          Start::Line(line) if line.ends_round() => {
+          Start::Round => {
             world.fighters().keys().copied().for_each(&mut jump);
           }
           _ => {}

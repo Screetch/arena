@@ -117,8 +117,7 @@ impl Forecast {
       }
       fresh.push(*start);
     }
-    for end in starts.iter().filter(|start| matches!(start, Start::Line(line) if line.ends_round()))
-    {
+    for end in starts.iter().filter(|start| matches!(start, Start::Round)) {
       for foreseen in self.foreseen.iter_mut().filter(|foreseen| foreseen.step <= step) {
         foreseen.world.start(end);
       }
@@ -220,6 +219,6 @@ fn made(start: &Start) -> Option<Made> {
     Start::Effect(cue) if cue.hit() => Some(Made::Hit(cue.by)),
     Start::Effect(cue) => Some(Made::Effect(cue.by, cue.effect)),
     Start::Take(take) => Some(Made::Take(*take)),
-    Start::Burst { .. } | Start::Line(_) => None,
+    Start::Burst { .. } | Start::Line(_) | Start::Round => None,
   }
 }
