@@ -17,8 +17,8 @@ use std::collections::BTreeMap;
 
 use super::shot::{Kind, Launch};
 use super::{
-  Burst, Change, Drop, Drops, Fighter, Id, Intents, Key, Line, Mode, PackKind, Placing, SPAWNS,
-  START, Seeded, Shot, Spawn, Spray, Start, State, World,
+  Burst, Change, Drop, Drops, Fighter, Flag, Id, Intents, Key, Line, Mode, PackKind, Placing,
+  SPAWNS, START, Seeded, Shot, Spawn, Spray, Start, State, Team, World,
 };
 use crate::clip::{Clip, Effect};
 use crate::map::{Block, FIRST, Map};
@@ -979,7 +979,7 @@ fn a_world_that_starts_what_a_step_lists_holds_the_same_effects_drops_and_takes(
         Start::Effect(_) => 1,
         Start::Burst { .. } => 2,
         Start::Take(_) => 3,
-        Start::Line(_) => 4,
+        Start::Line(_) | Start::Flag(_) => 4,
         Start::Round => 5,
       }] += 1;
     }
@@ -994,9 +994,10 @@ pub(super) fn fighter(state: &mut State<Seeded>) -> &mut Fighter {
   state.fighters.get_mut(&ME).expect("the fighter 1 stands")
 }
 
-/// A state travels whole, and a state with a fighter or a shot out of its range does not.
+/// A state travels whole, and a state with a fighter, a shot or a carried flag out of its range
+/// does not.
 #[test]
-fn a_state_travels_whole_and_not_with_a_fighter_or_a_shot_out_of_its_range() {
+fn a_state_travels_whole_and_not_with_a_fighter_a_shot_or_a_flag_out_of_its_range() {
   let decoded = |state: &State<Seeded>| {
     postcard::from_bytes::<State<Seeded>>(&postcard::to_allocvec(state).expect("a state encodes"))
   };
@@ -1008,7 +1009,7 @@ fn a_state_travels_whole_and_not_with_a_fighter_or_a_shot_out_of_its_range() {
   let state = world.state().clone();
   assert!(!state.shots.is_empty() && !world.packs().is_empty());
   assert_eq!(decoded(&state), Ok(state.clone()));
-  let broken: [fn(&mut State<Seeded>); 8] = [
+  let broken: [fn(&mut State<Seeded>); 9] = [
     |state| fighter(state).life = 151,
     |state| fighter(state).role = 4,
     |state| fighter(state).weapon = 10,
@@ -1020,6 +1021,7 @@ fn a_state_travels_whole_and_not_with_a_fighter_or_a_shot_out_of_its_range() {
       let by = state.shots[0].by;
       state.fighters.remove(&by);
     },
+    |state| state.flags = vec![Flag { team: Team::Blue, x: 330, y: 1773, carrier: Some(Id(99)) }],
   ];
   for (at, broke) in broken.iter().enumerate() {
     let mut state = state.clone();

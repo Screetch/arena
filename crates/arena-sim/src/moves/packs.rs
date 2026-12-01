@@ -25,10 +25,6 @@ const MOST: usize = 10;
 /// The packs that a check places at most at random points of the air.
 const TRIES: usize = 10;
 
-/// The reach of a take from the feet of a fighter: to each side, and up.
-const NEAR_X: f64 = 40.0;
-const NEAR_Y: f64 = 100.0;
-
 /// The height of a spot over its ground.
 const LIFT: i32 = 25;
 
@@ -121,11 +117,6 @@ impl Pack {
     (clip.x, clip.y) = (self.x.into(), self.y.into());
     clip
   }
-
-  fn near(&self, fighter: &Fighter) -> bool {
-    let (x, y) = (f64::from(self.x), f64::from(self.y));
-    fighter.x - NEAR_X < x && x < fighter.x + NEAR_X && fighter.y - NEAR_Y < y && y < fighter.y
-  }
 }
 
 impl Take {
@@ -214,14 +205,15 @@ impl Packs {
     self.check(map, chance);
   }
 
-  /// The fighter `id` takes each pack near its feet, the oldest first, unless it has no life:
+  /// The fighter `id` takes each pack that it reaches, as [`Fighter::reaches`] says, the oldest
+  /// first, unless it has no life:
   /// a heal gives it life, and a doom puts its life at 0, after which it takes no more.
   pub(super) fn take(&mut self, id: Id, fighter: &mut Fighter) -> Vec<Take> {
     let mut taken = Vec::new();
     let mut at = 0;
     while fighter.life > 0 && at < self.standing.len() {
       let pack = self.standing[at];
-      if !pack.near(fighter) {
+      if !fighter.reaches(pack.x.into(), pack.y.into()) {
         at += 1;
         continue;
       }
