@@ -647,6 +647,30 @@ fn a_player_takes_a_weapon_again_with_its_key_once_his_fighter_rises() {
   assert_eq!((fighter(&play).slot, fighter(&play).weapon), (2, 2));
 }
 
+/// A player whose fighter took its weapon 2 and went down, and who pressed 1 while it was down,
+/// sees it rise in the same role with its first weapon and the round aim of the pointer with no
+/// wheel, as long after the rise: only a weapon that a fighter takes while it stands shows the
+/// wheel.
+#[test]
+fn a_rise_in_the_same_role_after_a_key_pressed_while_down_shows_no_wheel() {
+  let (mut play, net) = under_doom();
+  play.point([800.0, 500.0]);
+  give(&mut play, &letter(KeyCode::Digit2, "2"), true);
+  play_steps(&mut play, &net, 3);
+  assert_eq!(fighter(&play).slot, 2);
+  jump_until(&mut play, &net, true);
+  give(&mut play, &letter(KeyCode::Digit1, "1"), true);
+  jump_until(&mut play, &net, false);
+  assert_eq!((fighter(&play).role, fighter(&play).slot), (1, 1));
+  let pointer = |play: &mut Play<End>| play.frame(play.last.unwrap_or(0.0), Quality::High).pointer;
+  play_steps(&mut play, &net, 8);
+  let risen = pointer(&mut play);
+  play_steps(&mut play, &net, 30);
+  let round = pointer(&mut play);
+  assert!(round.is_some());
+  assert_eq!(risen, round);
+}
+
 /// The player runs under the doom of the air at x 1894 and jumps into it: from the frame that shows
 /// the take, each frame shows its line in the log, in the colour of a death of the player, with no
 /// message of a kill.
@@ -902,4 +926,59 @@ fn a_fighter_that_becomes_a_spectator_takes_his_view_from_the_top_left_corner() 
   play_steps(&mut play, &net, 4);
   assert!(play.watching());
   assert_eq!(play.camera, [0.0, 0.0]);
+}
+
+/// The view of a spectator is the client's alone: while the keys move his view and the pointer
+/// stands over the play, his intents aim at no point.
+#[test]
+fn a_spectator_sends_nothing_of_his_view() {
+  let (mut play, net) = watching([1600, 1000]);
+  play.point([800.0, 500.0]);
+  give(&mut play, &letter(KeyCode::KeyD, "d"), true);
+  play_steps(&mut play, &net, 10);
+  assert_eq!((play.camera, play.intents.aim), ([200.0, 0.0], [0.0; 2]));
+}
+
+/// A spectator watches a fighter of the server strike another with lightnings until it dies: at
+/// each frame he sees no veil, no "HIT!", no screen of death and no message of a kill, and the
+/// log shows the kill. + and - zoom his view, and the button INFO and Tab open the board, as for
+/// a fighter.
+#[test]
+#[expect(clippy::float_cmp, reason = "a spectator sees the veil at 0 and zooms back exactly")]
+fn a_spectator_sees_no_veil_no_hit_no_death_and_no_kill_and_zooms_and_opens_the_board() {
+  let (mut play, net) = watching([2880, 1800]);
+  let target = Id(3);
+  assert!(net.borrow_mut().world().add(OTHER, 3) && net.borrow_mut().world().add(target, 1));
+  let aim = [START[0] + 100.0, START[1] - 60.0];
+  let firing = Intents { keys: [false; 5], aim, button: true, slot: 2, role: 3 };
+  assert!(net.borrow_mut().world().intend(OTHER, firing));
+  let mut steps = 0;
+  loop {
+    play_steps(&mut play, &net, 1);
+    let shown = play.frame(play.last.unwrap_or(0.0), Quality::High);
+    assert_eq!(shown.veil, 0.0);
+    assert_eq!((shown.down, shown.hit, shown.feed.said()), (None, None, None));
+    if !shown.feed.lines().is_empty() {
+      break;
+    }
+    steps += 1;
+    assert!(steps < 200, "the fighter of the server kills the other");
+  }
+  assert!(play.watching() && net.borrow_mut().world().fighters()[&target].downed());
+  let shown = play.view().shown();
+  assert!(give(&mut play, &letter(KeyCode::Equal, "+"), true));
+  assert!(play.view().shown()[0] < shown[0]);
+  assert!(give(&mut play, &letter(KeyCode::Minus, "-"), true));
+  assert_eq!(play.view().shown(), shown);
+  let tab = named(KeyCode::Tab, NamedKey::Tab);
+  let mut seen = vec![opened(&mut play)];
+  play.point([40.0, 40.0]);
+  seen.push(opened(&mut play));
+  play.leave_window();
+  seen.push(opened(&mut play));
+  assert!(give(&mut play, &tab, true));
+  seen.push(opened(&mut play));
+  assert!(give(&mut play, &tab, false));
+  seen.push(opened(&mut play));
+  assert_eq!(seen, [Some(false), Some(true), Some(false), Some(true), Some(false)]);
 }
