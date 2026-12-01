@@ -134,7 +134,8 @@ asked the spectator. A click on the card of a role, or 1, 2 or 3 of the row or o
 role, and the menu closes, as CONTINUE does, also for the role that he asked already and while his fighter is down. His
 fighter keeps its role and its weapon until its next rise, after its death or at the start of the next round, and rises
 then in the role that he asked last, with its first weapon: only a spectator enters at once, as below. A click on the
-card of the spectator closes the menu too: the fighter plays on until its next death, then its player becomes a
+card of the spectator, or 0 of the row or of the numpad by its place, closes the menu too: the
+fighter plays on until its next death, then its player becomes a
 spectator in place of its rise, and a spectator stays one. The keys of a move count by their
 place on the keyboard: the places of W, A, S and D of a QWERTY keyboard, which are Z, Q, S and D on an AZERTY
 keyboard, move the
