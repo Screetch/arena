@@ -8,207 +8,206 @@ death of a fighter at 0 life, which keeps the animation of its death until it ri
 its return after 100 steps at a point of the map, or at the end of the pause after the round in a mode with no respawn,
 the packs of life and of death that the world places and that a fighter takes when he passes over one, the kills, the
 deaths and the points of each fighter, the points of each team, the end of a round at the limit of kills of the world,
-at the death that leaves the last team or the last fighter standing, or at a change of its map, the
-pause of 20 or 10 seconds after a round won, and the lines of the log of the fights, which a step makes
-for each kill, each leave of the world, each take of a pack of death, each end of a round and each change of the map or
-of the mode; `crates/arena-protocol`, the messages between a client and the server and their codec;
+at the death that leaves the last team or the last fighter standing, or at a change of its map, the pause of 20 or 10
+seconds at each end of a round, the pause of 20 seconds at a change of the map, and the lines of the log of the fights,
+which a step makes for each kill, each leave of the world, each take of a pack of death, each end of a round and each
+change of the map or of the mode; `crates/arena-protocol`, the messages between a client and the server and their codec;
 `crates/arena-server`, the server, which holds a lobby and rooms. A player who signs in enters the lobby, and the server
 tells each player there the rooms, each with its settings, the names of the players of the lobby and the last lines of
 its chat when he enters it, and the rooms and the players again each time they change. From the lobby, a player creates
 a room with its settings: its name, its mode, its limit of players, its limit of kills, its packs on or off and its map.
 The name loses the white space at its two ends, unless it is a control character, and holds 1 to 50 characters and no
-control character, a tab or a new line at an end too. Two rooms can hold the same name. The mode is one of the
-five of `Mode` of `crates/arena-sim`, in this order: DeathMatch, Team DeathMatch, Team DeathMatch w/ no respawn, Capture
-The Flag and Last Man Standing. The limit of players is 4, 6, 8, 10, 12, 14 or 16, and the limit of kills is 10, 20, 40, 60, 80 or 100, as the lists
-`LIMITS` and `KILLS` of `crates/arena-protocol` say. The map is one of the list `MAPS` of `crates/arena-sim`, which
-holds the first map, "Grey map", alone. The server refuses a setting out of these rules with its reason, and the player
-stays in the lobby. A player also joins a room by its id, unless it is full or does not exist, or quick joins a room
-with a free place, else a new room with the default settings of `Settings::new` of `crates/arena-protocol`: DeathMatch,
-10 players, 20 kills, packs and the first map, with a random name of two words that no other room holds. He says lines of at most
-200 characters to the players of the lobby. He enters each room as a spectator, its creator too. A leave takes him back
-to the lobby. Each room runs one game on the map and
-in the mode of its settings, for at most its limit of players, with packs only when its settings ask for them, and ends
-a round as its mode says. In DeathMatch, the kill that brings a fighter to the limit of kills of the room exactly ends
-the round, and a kill past that limit ends nothing.
-In Team DeathMatch, each kill gives 10 points to the team of its killer, and the kill that brings a team to 10
-times the limit of kills ends the round: the limit of kills of a fighter ends nothing there. In Team DeathMatch w/ no
-respawn and in Last Man Standing, the limit of kills ends nothing, and a fighter that dies stays down, on the pose of its
-death, for the 100 steps that a fighter waits before it rises, then its player becomes a spectator until the next round,
-whatever role he asks then: his fighter rises with the others at the end of the pause that follows the end of the round,
-in the role that he asked last. In Team
-DeathMatch w/ no respawn, the death after which the red team has no fighter alive gives 1 point to the blue team and ends
-the round, else the death after which the blue team has none gives 1 point to the red team and ends it, so the blue team
-wins when the last fighters of both teams die at the same step. In Last Man Standing, the death after which at most one
-fighter is alive ends the round: when a shot killed the fighter that entered the room first among those that died at
-that step, its killer gets 100 points of its own, and the fighter alive wins the round, else that killer, else nobody.
-A round of Capture The Flag ends only at a change of its map. Capture The Flag alone has flags: the blue flag stands at
-its spot at the left of the map, and the red flag at its spot at the right. A fighter alive that comes near the spot of
-the flag of the other team takes that flag, which then shows on its back. No fighter takes the flag of its own team, and a
-spectator or a fighter that is down takes none. A fighter alive that carries the flag of the other team captures it when
-it stands in the base of its own team, around the spot of its own flag: its team gets 1 point, and the flag goes back to
-its spot. A flag also goes back to its spot when its carrier dies or leaves the room, and both flags go back to their
-spots with no carrier at each change of the map or of the mode and at the start of each round. A carrier that asks
-another class keeps the flag, since the class changes only at its next rise, after the death that returned the flag. No
-flag moves during a pause. The flags, their spots and their carriers are part of the state of the world, and each take,
-return and capture of a flag reaches each client of the room with the step that made it, as the lines of the log do,
-though the log of the fights does not show it. The client predicts a take of a flag by its own fighter, and ends it when
-the server did not make it. The points of each team are one value of the state of the world for each team, which
-travels to each client: a kill in Team DeathMatch, a round won in Team DeathMatch w/ no respawn and a capture of a flag
-in Capture The Flag give points to a team. The mode is a part of the state of the world, so the shared simulation runs its rules on the server and in the prediction of the client. In Team DeathMatch,
-Team DeathMatch w/ no respawn and Capture The Flag, each fighter is in the blue team or in the red team, which the state
-of its fighter carries to each client. A world that starts in one of these modes, or that changes to one, splits its
-fighters in the order in which they entered it: the first half, rounded down, is red, and the rest is blue. A fighter
-that enters later joins the team with fewer fighters, the blue team on a tie, and a leave moves nobody. A shot passes
-through each fighter of the team of its thrower, with no damage, no point and no "HIT!", and a fighter of a team rises
-at one of the four spawns of its team, at the left of the map for the blue team and at its right for the red team, which
-the chance of the world chooses. In DeathMatch and Last Man Standing, a fighter has no team and rises at one of the
-`SPAWNS` of `crates/arena-sim`. A kill counts for its killer, and a fall out
-of the world, a flight out of its top and a take of a pack of death count for nobody. Each fighter counts a death, and 5 points less, at each step where its life falls to 0, by any of these causes, and a tenth of a point for each point of damage of each hit of its shots on another fighter, a parried hit too, though a shield takes the damage of most shots. Its points can fall under 0, and its score, the one value that a client reads, is its points truncated toward 0. The step that ends a round
-logs `<name> won the round` in DeathMatch and in Last Man Standing, with the name that the fighter had then, and `Blue
-team won the round` or `Red team won the round` in the two modes of Team DeathMatch, while `The round ended` is the line of a round that ends with no winner.
-That step starts a pause of 20 seconds, or 10 in Last Man Standing, whose seconds left the state of the world gives to
-each client. During it, each fighter takes only its aim: its keys and its button count as let go, and it takes no weapon
-until the first step after the pause. A key or the button
-that its player holds through the pause acts again only once he lets it go and presses it again. A fighter that is down
-stays down, and a death counts for its fighter but for no mode: it ends no round and gives
-no point to a team. At the last step of the pause, each fighter, in the role that its player asked last, unless he
-asked the spectator and becomes one, and the fighter of each spectator who asked a role, comes back at a point of the map with its full life and with no death counted, the shots, the effects and the drops in
-flight end, and the packs place again. The new round sets to 0 the kills and the deaths of each fighter and of each
-spectator in DeathMatch and in Last Man Standing, and the points of the teams in Team DeathMatch, and nothing else: in each mode, the points of
-each fighter go on, and in Team DeathMatch w/ no respawn and in Capture The Flag, nothing goes back to 0. The next
-round starts at the next step. Its creator changes its map, to one of `MAPS`, or its mode, also to the map or the
-mode that it plays already: the room takes it in its settings, which the lobby lists at once, and the step of the change
-logs `<name> changed the map` or `<name> changed the mode` first, with the name that the creator had then. Each fighter
-stays where it stands, with its life, its kills, its deaths and its points, the fighters split again in teams, the
-first half in their order of entry red and the rest blue, and the points of the teams go back to 0. A change of the map
-ends the round with no winner, also during a pause, and starts a pause of 20 seconds in each mode, at whose end the next
-round starts as after a win. A change of the mode ends no round, and a pause that plays goes on: each fighter takes the
-rule of a rise of the new mode, and the spawns of its new team at its next rise. A new map leaves no mark of the old
-one: its stuck shots and its stains end. The server refuses a change from a player who is not
-the creator and a map out of `MAPS`, each with its reason, and changes nothing. The room sends the state of its world,
-which gives the kills, the deaths and the points of each fighter, the points of each team, the seconds left of a pause and the step of the world, which counts from the start of the world and goes on across the rounds, to its own players alone, goes to the player who entered it first
-after its creator when the creator leaves, and ends with its last player. It tells each of its players who plays in it,
-each player with his id and his name, in the order in which they entered it, its creator first, when he enters it and
-each time a player enters it or leaves it, and a player finds himself there by the id of his sign-in. Its creator kicks
-a player of the room by his id: the server takes that player and his fighter out of the room as a leave does, tells the
-other players their new list, and puts him back in the lobby, where his client learns that the creator kicked him and
-from which room, and from which he can join that room again, as any room. The server refuses a kick from a player who is
-not the creator, of the creator himself and of an id that is not in the room, each with its reason, and changes nothing.
-A request of a room from a player in the lobby, as the intents that the client of a kicked player sends before it learns
-of the kick, does nothing. The client keeps the last of these lists until its player goes back to the lobby, and no
-screen shows it yet. The server keeps the link of a client for as long as its connection lives: it sends the client a
-ping of WebSocket each second, counts each frame of the client as a sign of life, a pong too, and ends the link of a
-connection that sends nothing for 5 seconds, so a player who sends no intents stays on the server; and
-`crates/arena-client`, the client, which shows the lobby of that server after its sign-in screen: the rooms, each with
-its name, the code of its mode (DM, TDM, TDMNR, CTF or LMS), its count of players and its map, the buttons Quick Join
-and "Create a new room", the players of the lobby and its chat, whose field sends a line with Enter, a line that shows
-when the server sends it back. A click on Quick Join or on the row of a room asks the server. "Create a new room" opens
-the screen that creates a room and asks the server nothing: there the player gives the name of his room, of at most 50
-characters, its limit of players, its limit of kills, its packs and its mode, which a list gives in the order of `Mode`
-of `crates/arena-sim`, sees the rule of that mode, with the limit of kills where the rule names it, the row of his room
-before the first room of the server and a line of its settings, and START, or Enter, asks the server for the room, while
-Cancel, or Escape, shows the lobby again. A refusal of the server shows on that screen
-until he changes a setting. The client plays in the room where the server puts the player, under the name with
-which he signs in, with the keys and the mouse, until he leaves, or until the creator of the room kicks him there, and
-the chat of the lobby then shows him alone, in grey, the line `You were kicked from <name of the room>`. In a room,
-Escape opens the menu over the view of the world, which goes on under it, and the menu opens so at once when the player
-enters the room. The client then lets go each key and the button of its player and sends these intents at once. While the menu shows, it takes each key and the wheel, and shows
-the pointer of the system, a hand over each part that a click uses. CONTINUE or Escape closes the menu, and "Exit to the
-lobby" takes the player back to the lobby. The menu sets the volume of the sound, with its button and its slider, and
-the quality of the graphics, High, Medium or Low, which the client keeps for the whole session: no sound plays yet. The
-next frame draws at the quality that the player chose, in the native and in the web client. High draws each part of a
-frame of play. Medium measures each cell of a figure, of an effect, of a drop, of a pack, of the bar of life and of the
-pointer at 3 by 3 points in place of 4 by 4, and the figures cast no shadow. Low measures each cell at 2 by 2 points,
-the figures cast no shadow, and the word "HIT!" has no glow. In a busy fight, a frame at Medium does about 60 percent
-of the work of a frame at High on the processor, and a frame at Low about 30 percent. The quality changes only what the
-client draws, and never what it sends. It
-shows the players of the room, its creator first, with "(you)" after the name of the player, and the map and the full
-name of the mode of the room, as the last state of its world that the client shows gives it. Its creator chooses a row,
-and a mode in the list of the five modes, which opens on the mode of the room and takes the arrows, Enter and Escape as
-the lists of the screen that creates a room do. Kick sends the kick of the player of that row and keeps the menu open,
-whose rows follow the players that the server sends next. Change map and Change mode send the map and the mode that
-their lists
-hold, and close the menu. For another player, that part shows faded, and a click on it sends nothing and shows the note
-"You're not the host". A refusal of the server shows its reason in that note. The menu also shows the help of the keys.
-It also shows the four cards of the classes, Spectator, Ninja, Warrior and Mage, over the box of the powers of the class
-under the pointer, else of the chosen class: its life and what its special and its three weapons do. Each card of a role
-shows the figure of its class in characters, with its first weapon. The figure of the chosen card and of the card under
-the pointer shows in full light and moves at each step of the world, and the others stay still and faded. The chosen
-card shows the role that the player asked last, and the card of the spectator is the chosen one while he asked none or
-asked the spectator. A click on the card of a role, or 1, 2 or 3 of the row or of the numpad by their place, asks that
-role, and the menu closes, as CONTINUE does, also for the role that he asked already and while his fighter is down. His
-fighter keeps its role and its weapon until its next rise, after its death or at the start of the next round, and rises
-then in the role that he asked last, with its first weapon: only a spectator enters at once, as below. A click on the
-card of the spectator, or 0 of the row or of the numpad by its place, closes the menu too: the
-fighter plays on until its next death, then its player becomes a
-spectator in place of its rise, and a spectator stays one. The keys of a move count by their
-place on the keyboard: the places of W, A, S and D of a QWERTY keyboard, which are Z, Q, S and D on an AZERTY
-keyboard, move the
-fighter, as the arrows do. Space, Shift and 0 of the numpad play the special. 1, 2 and 3 of the row and of the numpad
-take a weapon, by their place too, and the wheel takes the next or the last weapon. + and - zoom, by their character. C
-does nothing, since the class changes only on the menu. The web client takes the same keys. It draws the world of the server as characters, with the
-name of each fighter over its figure, the bar of the life of the player over his own fighter, a red veil over the whole
-view that fades in a quarter of a second each time a shot wounds his own fighter, the word "HIT!" over his own fighter,
-a short white streak and the word with a yellow glow, which shrinks and fades in less than a second, each time a shot of
-his own fighter strikes another fighter, a parried shot too, each fighter that is down at half opacity, while his own
-fighter is down a screen with the name of his killer over the full veil, with the view on that killer, a log of the
-fights at the top right of the view, and a pointer of the game in place of the pointer of the system, which shows the wheel of the three weapons for a moment
-each time the player takes a weapon, by 1, 2 or 3 or by the wheel of the mouse, and only its round aim at a change of
-the role and at a rise. The log shows the
-last 4 lines that the server sent, one for each kill, each fall out of the world, each flight out of its top, each take
-of a pack of death, each end of a round and each change of the map or of the mode, with the names that the fighters had
-then, the names of the fighters and of the teams in bold, in yellow when the fighter of the player killed, won the round
-or changed the map or the mode, or when his team won the round, in red when it died, and in grey else, as for a round
-that another team won or that ended with no winner. The lines of the first state that the client gets in a room enter the log at
-once, as a change of the map before that state. When the fighter of the player kills another, `You killed` and the name
-of that fighter show at the top of the view, in its middle, for 3 seconds, then fade in 4 seconds.
-A spectator is a player of a room with no fighter in its world, the role 0. Each player enters a room as one, and
-Escape on the menu that opens then leaves him one. A spectator has no figure, no name over it, no bar of life, no shot,
-no special, no weapon and no wheel of weapons. He takes no hit and no pack, falls out of nothing, counts no kill, no
-death and no point, has no team, and no line of the log names him, so each mode counts only the fighters, and a
-spectator is never alive for the end of a round. He sees no pointer of the game, which the pointer of the system
-replaces, no veil, no "HIT!", no screen of death and no `You killed`, while the button INFO, Tab, the board and the log
-of the fights show as for a fighter. With no fighter to follow, the keys of a move, by their place as for a fighter,
-move his view by 20 units at each step: its top left corner stays from 0 to the width of the world less the width of
-the view in x, and from 150 units over the top of the world to its height less the height of the view in y, and a view
-larger than the world stays centred on it. His view starts at the top left corner of the world when he enters, and
-when a fighter becomes a spectator. The view is the client's alone, and sends nothing to the server. When a spectator
-asks a role on the menu, by its card or by 1, 2 or 3, his fighter enters the world at the next step in that role with
-its first weapon, its full life and no death counted, at a spawn of its team, which the team with fewer fighters gives,
-or at one of the spawns of the map with no team. In Team DeathMatch w/ no respawn and Last Man Standing while a round
-plays, and in each mode during the pause at the end of a round, he stays a spectator, and his fighter enters at the start
-of the next round. A round of these two modes plays while a death can still end it, as while a fighter of each team
-is alive or two fighters are: with fewer, no next round would come, so his fighter enters at the next step. A change of
-the mode or of the map starts no round, so he waits through it while the mode that plays then, or its pause, holds him.
-In these two modes, a fighter that dies stays down on the pose of its death for the 100 steps that a
-fighter waits before it rises, then its player becomes a spectator with the kills, the deaths and the points of his
-fighter until the next round, at which his fighter rises in the role that he asked last.
-In a room, the button
-INFO stands at the top left of the view, at the scale of the interface of the player. While the pointer stands over it,
-or while the player holds Tab, a veil darkens the view and the board of the scores shows at its centre, over the log of
-the fights and under the pointer of the game: the mode and the map of the room, the time since the start of its game,
-which a new round does not restart, its name, and one row for each player of the room, the most kills first, in the
-order in which they entered it for the same kills, with his rank, his name, with " *dead*" while his fighter is down,
-his class, and his kills, his deaths and his score. The spectators come after the fighters, the most kills first too,
-each with Spectator and the kills, the deaths and the score that he holds in the round, and a player that the world of
-the shown state does not hold yet shows as a spectator with nothing counted. The row of the player is orange, and the
-texts of a fighter that is down are grey. The board holds 15 rows:
-with more players, it shows the first 14, the row of the player in place of the last one when he is not among them, and
-the count of the others. Its values are those of the world that the client shows as the server decided it, never its
-prediction, and its room, mode and map are those that the server gave when the player entered the room. A press on the
-button plays as anywhere else in the view. A pointer that leaves the button or the window, a release of Tab, and a
-window or a tab that loses the focus shut the board in the next frame. While the menu shows, neither the button nor the
-board shows, and Tab does nothing. In a browser, Tab keeps the focus in the canvas. The quality of the graphics changes
-nothing of the button and of the board, and a frame draws on the processor only the parts of the board that change. When
-its window or its tab loses the focus or stops to show, the client lets go each key and the button of its player and
-sends these intents at once, plays on each second with no drawing while it shows no frame, and shows the last state of
-the server at once when it shows again. The client predicts the fighter of its player: it shows at once the moves of
-that fighter and what it starts, its shots, its effects, the effects of its specials, the packs that it takes and its
-"HIT!" when one of its shots strikes another fighter, and it ends each of these starts that the server did not make, and
-each of these starts that a new round ends. It shows the rest about 100 ms in the past, as the server decided it:
-each other fighter, with a warp at the step of the warp and the return of each fighter at the step of a new
-round, at the end of a pause, what each other fighter starts, the hits of each shot, the lines of the log, the life of
-the player, his veil and his death. Claude Code reads this file through `CLAUDE.md`, which holds only `@AGENTS.md`.
+control character, a tab or a new line at an end too. Two rooms can hold the same name. The mode is one of the five of
+`Mode` of `crates/arena-sim`, in this order: DeathMatch, Team DeathMatch, Team DeathMatch w/ no respawn, Capture The
+Flag and Last Man Standing. The limit of players is 4, 6, 8, 10, 12, 14 or 16, and the limit of kills is 10, 20, 40, 60,
+80 or 100, as the lists `LIMITS` and `KILLS` of `crates/arena-protocol` say. The map is one of the list `MAPS` of
+`crates/arena-sim`, which holds the first map, "Grey map", alone. The server refuses a setting out of these rules with
+its reason, and the player stays in the lobby. A player also joins a room by its id, unless it is full or does not
+exist, or quick joins a room with a free place, else a new room with the default settings of `Settings::new` of
+`crates/arena-protocol`: DeathMatch, 10 players, 20 kills, packs and the first map, with a random name of two words that
+no other room holds. He says lines of at most 200 characters to the players of the lobby. He enters each room as a
+spectator, its creator too. A leave takes him back to the lobby. Each room runs one game on the map and in the mode of
+its settings, for at most its limit of players, with packs only when its settings ask for them, and ends a round as its
+mode says. In DeathMatch, the kill that brings a fighter to the limit of kills of the room exactly ends the round, and a
+kill past that limit ends nothing. In Team DeathMatch, each kill gives 10 points to the team of its killer, and the kill
+that brings a team to 10 times the limit of kills ends the round: the limit of kills of a fighter ends nothing there. In
+Team DeathMatch w/ no respawn and in Last Man Standing, the limit of kills ends nothing, and a fighter that dies stays
+down, on the pose of its death, for the 100 steps that a fighter waits before it rises, then its player becomes a
+spectator until the next round, whatever role he asks then: his fighter rises with the others at the end of the pause
+that follows the end of the round, in the role that he asked last. In Team DeathMatch w/ no respawn, the death after
+which the red team has no fighter alive gives 1 point to the blue team and ends the round, else the death after which
+the blue team has none gives 1 point to the red team and ends it, so the blue team wins when the last fighters of both
+teams die at the same step. In Last Man Standing, the death after which at most one fighter is alive ends the round:
+when a shot killed the fighter that entered the room first among those that died at that step, its killer gets 100
+points of its own, and the fighter alive wins the round, else that killer, else nobody. A round of Capture The Flag ends
+only at a change of its map. Capture The Flag alone has flags: the blue flag stands at its spot at the left of the map,
+and the red flag at its spot at the right. A fighter alive that comes near the spot of the flag of the other team takes
+that flag, which then shows on its back. No fighter takes the flag of its own team, and a spectator or a fighter that is
+down takes none. A fighter alive that carries the flag of the other team captures it when it stands in the base of its
+own team, around the spot of its own flag: its team gets 1 point, and the flag goes back to its spot. A flag also goes
+back to its spot when its carrier dies or leaves the room, and both flags go back to their spots with no carrier at each
+change of the map or of the mode and at the start of each round. A carrier that asks another class keeps the flag, since
+the class changes only at its next rise, after the death that returned the flag. No flag moves during a pause. The
+flags, their spots and their carriers are part of the state of the world, and each take, return and capture of a flag
+reaches each client of the room with the step that made it, as the lines of the log do, though the log of the fights
+does not show it. The client predicts a take of a flag by its own fighter, and ends it when the server did not make it.
+The points of each team are one value of the state of the world for each team, which travels to each client: a kill in
+Team DeathMatch, a round won in Team DeathMatch w/ no respawn and a capture of a flag in Capture The Flag give points to
+a team. The mode is a part of the state of the world, so the shared simulation runs its rules on the server and in the
+prediction of the client. In Team DeathMatch, Team DeathMatch w/ no respawn and Capture The Flag, each fighter is in the
+blue team or in the red team, which the state of its fighter carries to each client. A world that starts in one of these
+modes, or that changes to one, splits its fighters in the order in which they entered it: the first half, rounded down,
+is red, and the rest is blue. A fighter that enters later joins the team with fewer fighters, the blue team on a tie,
+and a leave moves nobody. A shot passes through each fighter of the team of its thrower, with no damage, no point and no
+"HIT!", and a fighter of a team rises at one of the four spawns of its team, at the left of the map for the blue team
+and at its right for the red team, which the chance of the world chooses. In DeathMatch and Last Man Standing, a fighter
+has no team and rises at one of the `SPAWNS` of `crates/arena-sim`. A kill counts for its killer, and a fall out of the
+world, a flight out of its top and a take of a pack of death count for nobody. Each fighter counts a death, and 5 points
+less, at each step where its life falls to 0, by any of these causes, and a tenth of a point for each point of damage of
+each hit of its shots on another fighter, a parried hit too, though a shield takes the damage of most shots. Its points
+can fall under 0, and its score, the one value that a client reads, is its points truncated toward 0. The step that ends
+a round logs `<name> won the round` in DeathMatch and in Last Man Standing, with the name that the fighter had then, and
+`Blue team won the round` or `Red team won the round` in the two modes of Team DeathMatch, while `The round ended` is
+the line of a round that ends with no winner. That step starts a pause of 20 seconds, or 10 in Last Man Standing, whose
+seconds left the state of the world gives to each client. During it, each fighter takes only its aim: its keys and its
+button count as let go, and it takes no weapon until the first step after the pause. A key or the button that its player
+holds through the pause acts again only once he lets it go and presses it again. A fighter that is down stays down, and
+a death counts for its fighter but for no mode: it ends no round and gives no point to a team. At the last step of the
+pause, each fighter, in the role that its player asked last, unless he asked the spectator and becomes one, and the
+fighter of each spectator who asked a role, comes back at a point of the map with its full life and with no death
+counted, the shots, the effects and the drops in flight end, and the packs place again. The new round sets to 0 the
+kills and the deaths of each fighter and of each spectator in DeathMatch and in Last Man Standing, and the points of the
+teams in Team DeathMatch, and nothing else: in each mode, the points of each fighter go on, and in Team DeathMatch w/ no
+respawn and in Capture The Flag, nothing goes back to 0. The next round starts at the next step. Its creator changes its
+map, to one of `MAPS`, or its mode, also to the map or the mode that it plays already: the room takes it in its
+settings, which the lobby lists at once, and the step of the change logs `<name> changed the map` or `<name> changed the
+mode` first, with the name that the creator had then. Each fighter stays where it stands, with its life, its kills, its
+deaths and its points, the fighters split again in teams, the first half in their order of entry red and the rest blue,
+and the points of the teams go back to 0. A change of the map ends the round with no winner, also during a pause, and
+starts a pause of 20 seconds in each mode, at whose end the next round starts as after a win. A change of the mode ends
+no round, and a pause that plays goes on: each fighter takes the rule of a rise of the new mode, and the spawns of its
+new team at its next rise. A new map leaves no mark of the old one: its stuck shots and its stains end. The server
+refuses a change from a player who is not the creator and a map out of `MAPS`, each with its reason, and changes
+nothing. The room sends the state of its world, which gives the kills, the deaths and the points of each fighter, the
+points of each team, the seconds left of a pause and the step of the world, which counts from the start of the world and
+goes on across the rounds, to its own players alone, goes to the player who entered it first after its creator when the
+creator leaves, and ends with its last player. It tells each of its players who plays in it, each player with his id and
+his name, in the order in which they entered it, its creator first, when he enters it and each time a player enters it
+or leaves it, and a player finds himself there by the id of his sign-in. Its creator kicks a player of the room by his
+id: the server takes that player and his fighter out of the room as a leave does, tells the other players their new
+list, and puts him back in the lobby, where his client learns that the creator kicked him and from which room, and from
+which he can join that room again, as any room. The server refuses a kick from a player who is not the creator, of the
+creator himself and of an id that is not in the room, each with its reason, and changes nothing. A request of a room
+from a player in the lobby, as the intents that the client of a kicked player sends before it learns of the kick, does
+nothing. The client keeps the last of these lists until its player goes back to the lobby, and no screen shows it yet.
+The server keeps the link of a client for as long as its connection lives: it sends the client a ping of WebSocket each
+second, counts each frame of the client as a sign of life, a pong too, and ends the link of a connection that sends
+nothing for 5 seconds, so a player who sends no intents stays on the server; and `crates/arena-client`, the client,
+which shows the lobby of that server after its sign-in screen: the rooms, each with its name, the code of its mode (DM,
+TDM, TDMNR, CTF or LMS), its count of players and its map, the buttons Quick Join and "Create a new room", the players
+of the lobby and its chat, whose field sends a line with Enter, a line that shows when the server sends it back. A click
+on Quick Join or on the row of a room asks the server. "Create a new room" opens the screen that creates a room and asks
+the server nothing: there the player gives the name of his room, of at most 50 characters, its limit of players, its
+limit of kills, its packs and its mode, which a list gives in the order of `Mode` of `crates/arena-sim`, sees the rule
+of that mode, with the limit of kills where the rule names it, the row of his room before the first room of the server
+and a line of its settings, and START, or Enter, asks the server for the room, while Cancel, or Escape, shows the lobby
+again. A refusal of the server shows on that screen until he changes a setting. The client plays in the room where the
+server puts the player, under the name with which he signs in, with the keys and the mouse, until he leaves, or until
+the creator of the room kicks him there, and the chat of the lobby then shows him alone, in grey, the line `You were
+kicked from <name of the room>`. In a room, Escape opens the menu over the view of the world, which goes on under it,
+and the menu opens so at once when the player enters the room. The client then lets go each key and the button of its
+player and sends these intents at once. While the menu shows, it takes each key and the wheel, and shows the pointer of
+the system, a hand over each part that a click uses. CONTINUE or Escape closes the menu, and "Exit to the lobby" takes
+the player back to the lobby. The menu sets the volume of the sound, with its button and its slider, and the quality of
+the graphics, High, Medium or Low, which the client keeps for the whole session: no sound plays yet. The next frame
+draws at the quality that the player chose, in the native and in the web client. High draws each part of a frame of
+play. Medium measures each cell of a figure, of an effect, of a drop, of a pack, of the bar of life and of the pointer
+at 3 by 3 points in place of 4 by 4, and the figures cast no shadow. Low measures each cell at 2 by 2 points, the
+figures cast no shadow, and the word "HIT!" has no glow. In a busy fight, a frame at Medium does about 60 percent of the
+work of a frame at High on the processor, and a frame at Low about 30 percent. The quality changes only what the client
+draws, and never what it sends. It shows the players of the room, its creator first, with "(you)" after the name of the
+player, and the map and the full name of the mode of the room, as the last state of its world that the client shows
+gives it. Its creator chooses a row, and a mode in the list of the five modes, which opens on the mode of the room and
+takes the arrows, Enter and Escape as the lists of the screen that creates a room do. Kick sends the kick of the player
+of that row and keeps the menu open, whose rows follow the players that the server sends next. Change map and Change
+mode send the map and the mode that their lists hold, and close the menu. For another player, that part shows faded, and
+a click on it sends nothing and shows the note "You're not the host". A refusal of the server shows its reason in that
+note. The menu also shows the help of the keys. It also shows the four cards of the classes, Spectator, Ninja, Warrior
+and Mage, over the box of the powers of the class under the pointer, else of the chosen class: its life and what its
+special and its three weapons do. Each card of a role shows the figure of its class in characters, with its first
+weapon. The figure of the chosen card and of the card under the pointer shows in full light and moves at each step of
+the world, and the others stay still and faded. The chosen card shows the role that the player asked last, and the card
+of the spectator is the chosen one while he asked none or asked the spectator. A click on the card of a role, or 1, 2 or
+3 of the row or of the numpad by their place, asks that role, and the menu closes, as CONTINUE does, also for the role
+that he asked already and while his fighter is down. His fighter keeps its role and its weapon until its next rise,
+after its death or at the start of the next round, and rises then in the role that he asked last, with its first weapon:
+only a spectator enters at once, as below. A click on the card of the spectator, or 0 of the row or of the numpad by its
+place, closes the menu too: the fighter plays on until its next death, then its player becomes a spectator in place of
+its rise, and a spectator stays one. The keys of a move count by their place on the keyboard: the places of W, A, S and
+D of a QWERTY keyboard, which are Z, Q, S and D on an AZERTY keyboard, move the fighter, as the arrows do. Space, Shift
+and 0 of the numpad play the special. 1, 2 and 3 of the row and of the numpad take a weapon, by their place too, and the
+wheel takes the next or the last weapon. + and - zoom, by their character. C does nothing, since the class changes only
+on the menu. The web client takes the same keys. It draws the world of the server as characters, with the name of each
+fighter over its figure, the bar of the life of the player over his own fighter, a red veil over the whole view that
+fades in a quarter of a second each time a shot wounds his own fighter, the word "HIT!" over his own fighter, a short
+white streak and the word with a yellow glow, which shrinks and fades in less than a second, each time a shot of his own
+fighter strikes another fighter, a parried shot too, each fighter that is down at half opacity, while his own fighter is
+down a screen with the name of his killer over the full veil, with the view on that killer, a log of the fights at the
+top right of the view, and a pointer of the game in place of the pointer of the system, which shows the wheel of the
+three weapons for a moment each time the player takes a weapon, by 1, 2 or 3 or by the wheel of the mouse, and only its
+round aim at a change of the role and at a rise. The log shows the last 4 lines that the server sent, one for each kill,
+each fall out of the world, each flight out of its top, each take of a pack of death, each end of a round and each
+change of the map or of the mode, with the names that the fighters had then, the names of the fighters and of the teams
+in bold, in yellow when the fighter of the player killed, won the round or changed the map or the mode, or when his team
+won the round, in red when it died, and in grey else, as for a round that another team won or that ended with no winner.
+The lines of the first state that the client gets in a room enter the log at once, as a change of the map before that
+state. When the fighter of the player kills another, `You killed` and the name of that fighter show at the top of the
+view, in its middle, for 3 seconds, then fade in 4 seconds. A spectator is a player of a room with no fighter in its
+world, the role 0. Each player enters a room as one, and Escape on the menu that opens then leaves him one. A spectator
+has no figure, no name over it, no bar of life, no shot, no special, no weapon and no wheel of weapons. He takes no hit
+and no pack, falls out of nothing, counts no kill, no death and no point, has no team, and no line of the log names him,
+so each mode counts only the fighters, and a spectator is never alive for the end of a round. He sees no pointer of the
+game, which the pointer of the system replaces, no veil, no "HIT!", no screen of death and no `You killed`, while the
+button INFO, Tab, the board and the log of the fights show as for a fighter. With no fighter to follow, the keys of a
+move, by their place as for a fighter, move his view by 20 units at each step: its top left corner stays from 0 to the
+width of the world less the width of the view in x, and from 150 units over the top of the world to its height less the
+height of the view in y, and a view larger than the world stays centred on it. His view starts at the top left corner of
+the world when he enters, and when a fighter becomes a spectator. The view is the client's alone, and sends nothing to
+the server. When a spectator asks a role on the menu, by its card or by 1, 2 or 3, his fighter enters the world at the
+next step in that role with its first weapon, its full life and no death counted, at a spawn of its team, which the team
+with fewer fighters gives, or at one of the spawns of the map with no team. In Team DeathMatch w/ no respawn and Last
+Man Standing while a round plays, and in each mode during the pause at the end of a round, he stays a spectator, and his
+fighter enters at the start of the next round. A round of these two modes plays while a death can still end it, as while
+a fighter of each team is alive or two fighters are: with fewer, no next round would come, so his fighter enters at the
+next step. A change of the mode or of the map starts no round, so he waits through it while the mode that plays then, or
+its pause, holds him. In these two modes, a fighter that dies stays down on the pose of its death for the 100 steps that
+a fighter waits before it rises, then its player becomes a spectator with the kills, the deaths and the points of his
+fighter until the next round, at which his fighter rises in the role that he asked last. In a room, the button INFO
+stands at the top left of the view, at the scale of the interface of the player. While the pointer stands over it, or
+while the player holds Tab, a veil darkens the view and the board of the scores shows at its centre, over the log of the
+fights and under the pointer of the game: the mode and the map of the room, the time since the start of its game, which
+a new round does not restart, its name, and one row for each player of the room, the most kills first, in the order in
+which they entered it for the same kills, with his rank, his name, with " *dead*" while his fighter is down, his class,
+and his kills, his deaths and his score. The spectators come after the fighters, the most kills first too, each with
+Spectator and the kills, the deaths and the score that he holds in the round, and a player that the world of the shown
+state does not hold yet shows as a spectator with nothing counted. The row of the player is orange, and the texts of a
+fighter that is down are grey. The board holds 15 rows: with more players, it shows the first 14, the row of the player
+in place of the last one when he is not among them, and the count of the others. Its values are those of the world that
+the client shows as the server decided it, never its prediction, and its room, mode and map are those that the server
+gave when the player entered the room. A press on the button plays as anywhere else in the view. A pointer that leaves
+the button or the window, a release of Tab, and a window or a tab that loses the focus shut the board in the next frame.
+While the menu shows, neither the button nor the board shows, and Tab does nothing. In a browser, Tab keeps the focus in
+the canvas. The quality of the graphics changes nothing of the button and of the board, and a frame draws on the
+processor only the parts of the board that change. When its window or its tab loses the focus or stops to show, the
+client lets go each key and the button of its player and sends these intents at once, plays on each second with no
+drawing while it shows no frame, and shows the last state of the server at once when it shows again. The client predicts
+the fighter of its player: it shows at once the moves of that fighter and what it starts, its shots, its effects, the
+effects of its specials, the packs that it takes and its "HIT!" when one of its shots strikes another fighter, and it
+ends each of these starts that the server did not make, and each of these starts that a new round ends. It shows the
+rest about 100 ms in the past, as the server decided it: each other fighter, with a warp at the step of the warp and the
+return of each fighter at the step of a new round, at the end of a pause, what each other fighter starts, the hits of
+each shot, the lines of the log, the life of the player, his veil and his death. Claude Code reads this file through
+`CLAUDE.md`, which holds only `@AGENTS.md`.
 
 The shape of the game is fixed, and each crate serves it:
 
