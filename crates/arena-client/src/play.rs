@@ -95,6 +95,19 @@ pub struct Shown {
   pub quality: Quality,
 }
 
+/// What the player was at a step.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Was {
+  /// He had no state of a room yet.
+  Away,
+  /// He played a fighter, down or not. A fighter drops each weapon that it asks while it is down,
+  /// so the player asks the weapon that it holds once it rises, and a key then takes its weapon
+  /// again.
+  Fighting { down: bool },
+  /// He was a spectator, whose camera starts at the top left corner of the world.
+  Watching,
+}
+
 /// A player on the server, its intents, and the view that follows the camera on its fighter.
 pub struct Play<T> {
   session: Session<T>,
@@ -108,10 +121,8 @@ pub struct Play<T> {
   camera: [f64; 2],
   owed: f64,
   last: Option<f64>,
-  /// Says whether the fighter was down at the last step. A fighter drops each weapon that it asks
-  /// while it is down, so the player asks the weapon that it holds once it rises, and a key then
-  /// takes its weapon again.
-  down: bool,
+  /// What the player was at the last step.
+  was: Was,
   /// The steps that the last frame played.
   stepped: u32,
   /// Says whether the player holds Tab, which opens the board of the scores.
@@ -119,10 +130,10 @@ pub struct Play<T> {
 }
 
 impl<T: Transport> Play<T> {
-  /// A player of the role 1 on a window of `size` pixels, which connects to the server through
+  /// A player who asks no role, on a window of `size` pixels, which connects to the server through
   /// `transport` when he joins.
   pub fn new(size: [u32; 2], transport: T) -> Self {
-    let intents = Intents { keys: [false; 5], aim: [0.0; 2], button: false, slot: 1, role: 1 };
+    let intents = Intents { keys: [false; 5], aim: [0.0; 2], button: false, slot: 1, role: 0 };
     Self {
       session: Session::new(transport),
       intents,
@@ -133,7 +144,7 @@ impl<T: Transport> Play<T> {
       camera: [0.0, 700.0],
       owed: 0.0,
       last: None,
-      down: false,
+      was: Was::Away,
       stepped: 0,
       tab: false,
     }
@@ -185,6 +196,21 @@ impl<T: Transport> Play<T> {
   /// Says whether the player is in a room.
   pub fn playing(&self) -> bool {
     self.session.playing()
+  }
+
+  /// Says whether the player is a spectator: in a room with no fighter.
+  pub fn watching(&self) -> bool {
+    self.session.watching()
+  }
+
+  /// Says once whether the player entered a room since the last call. He enters it as a
+  /// spectator, and asks no role, so the view starts at the top left corner of the world.
+  pub fn entered(&mut self) -> bool {
+    let entered = self.session.entered();
+    if entered {
+      self.intents.role = 0;
+    }
+    entered
   }
 
   /// Asks to take the player in a room back to the lobby.
@@ -288,7 +314,9 @@ impl<T: Transport> Play<T> {
       }
       Key::Character(text) if text.eq_ignore_ascii_case("c") => {
         if pressed {
-          self.choose(self.intents.role % 3 + 1);
+          let fighting = self.session.me().map_or(0, |fighter| fighter.role);
+          let asked = if self.intents.role == 0 { fighting } else { self.intents.role };
+          self.choose(asked % 3 + 1);
         }
         return true;
       }
@@ -339,8 +367,11 @@ impl<T: Transport> Play<T> {
   }
 
   /// Takes the next weapon of the role for a turn of the wheel down, and the last one for a turn
-  /// up.
+  /// up. A spectator has no weapon, so the wheel does nothing for him.
   pub fn wheel(&mut self, down: bool) {
+    if self.watching() {
+      return;
+    }
     let slot = self.intents.slot;
     self.intents.slot = if down { slot % 3 + 1 } else { (slot + 1) % 3 + 1 };
   }
@@ -353,7 +384,7 @@ impl<T: Transport> Play<T> {
   /// the log of the fights, the scores of the room, and the pointer of the game, each at
   /// `quality`. With no server, it gives the pointer alone.
   pub fn frame(&mut self, now: f64, quality: Quality) -> Shown {
-    self.session.hear(self.intents.role);
+    self.session.hear();
     if let Some(last) = self.last {
       self.owed += (now - last) * f64::from(FPS);
     }
@@ -370,7 +401,7 @@ impl<T: Transport> Play<T> {
     self.last = Some(now);
     self.view.follow(self.camera);
     let frame = Frame { screen: self.view.size().map(f64::from), time: now % 1000.0, quality };
-    let pointer = if self.over {
+    let pointer = if self.over && !self.watching() {
       self.pointer.drawn(self.pixel, hud::scale(self.view.size()), frame)
     } else {
       None
@@ -408,17 +439,29 @@ impl<T: Transport> Play<T> {
 
   /// Plays one step, in which the fighter aims at the point of the map under the pointer, the
   /// pointer of the game plays the step of the fighter, and the camera moves a quarter of the way
-  /// to the fighter, or to its killer while it is down and its killer plays.
+  /// to the fighter, or to its killer while it is down and its killer plays. A spectator has no
+  /// fighter to follow: the keys of a move move his camera by [`WATCH`] units at each step, in the
+  /// bounds that [`watched`] gives, and his camera starts at the top left corner of the world.
   fn step(&mut self) {
     let scale = self.view.scale();
     self.intents.aim = [0, 1].map(|axis| self.camera[axis] + self.pixel[axis] / scale);
     let energy = self.session.me().map(|fighter| fighter.energy);
     self.session.step(self.intents);
-    let Some(fighter) = self.session.me() else { return };
-    if self.down && !fighter.downed() {
+    if self.session.watching() {
+      if self.was != Was::Watching {
+        self.camera = [0.0; 2];
+      }
+      self.was = Was::Watching;
+      return self.look();
+    }
+    let Some(fighter) = self.session.me() else {
+      self.was = Was::Away;
+      return;
+    };
+    if self.was == (Was::Fighting { down: true }) && !fighter.downed() {
       self.intents.slot = fighter.slot;
     }
-    self.down = fighter.downed();
+    self.was = Was::Fighting { down: fighter.downed() };
     let [x, y] = self.watched().unwrap_or([fighter.x, fighter.y]);
     self.pointer.choose(fighter.slot, fighter.role);
     let charging = fighter.pressed && fighter.charge > 0;
@@ -429,6 +472,18 @@ impl<T: Transport> Play<T> {
     self.camera[0] += (target - self.camera[0]) * 0.25;
     let target = framed(y - height * 0.6, height, f64::from(FIRST.height));
     self.camera[1] += (target - self.camera[1]) * 0.25;
+  }
+
+  /// Moves the camera of a spectator by [`WATCH`] units for each key of a move that he holds, in
+  /// the bounds of [`watched`].
+  fn look(&mut self) {
+    let keys = self.intents.keys;
+    let held = |key: Move| if keys[key as usize] { WATCH } else { 0.0 };
+    let moved = [held(Move::Right) - held(Move::Left), held(Move::Down) - held(Move::Up)];
+    let shown = self.view.shown();
+    let level = [FIRST.width, FIRST.height].map(f64::from);
+    self.camera =
+      [0, 1].map(|axis| watched(self.camera[axis] + moved[axis], shown[axis], level[axis], axis));
   }
 
   /// The feet of the killer of the fighter of the player, while the fighter is down and its killer
@@ -488,6 +543,20 @@ impl<T: Transport> Play<T> {
     drawn.extend(bar);
     drawn
   }
+}
+
+/// The units that the camera of a spectator moves at each step for a key of a move.
+const WATCH: f64 = 20.0;
+
+/// The most units of the view of a spectator over the top of the world.
+const OVER: f64 = 150.0;
+
+/// The start of a side of the camera of a spectator of `size` units at `value`, on the `axis` of
+/// the map of `level` units, 0 for x and 1 for y: in the map in x and at its bottom, and at most
+/// [`OVER`] units over its top, or centred on the map when the map is shorter.
+fn watched(value: f64, size: f64, level: f64, axis: usize) -> f64 {
+  let least = if axis == 1 { -OVER } else { 0.0 };
+  if size >= level { (level - size) / 2.0 } else { value.min(level - size).max(least) }
 }
 
 /// The start of a side of the camera of `size` units that shows `value` on a side of the map of

@@ -27,7 +27,7 @@ type Scripted = Session<Rc<RefCell<Script>>>;
 /// Gives `heard` to the session.
 fn hear(session: &mut Scripted, heard: Heard) {
   session.transport.borrow_mut().heard.push_back(vec![heard]);
-  session.hear(2);
+  session.hear();
 }
 
 fn opens(session: &Scripted) -> u32 {
@@ -108,7 +108,7 @@ fn brawl(step: u32, role: u8) -> Intents {
 
 /// Plays one step of the client with `intents`, then one step of the server.
 fn play(session: &mut Session<End>, net: &Rc<RefCell<Net>>, intents: Intents) {
-  session.hear(1);
+  session.hear();
   session.step(intents);
   net.borrow_mut().step();
 }
@@ -163,7 +163,7 @@ fn a_session_opens_no_connection_before_the_player_joins_then_says_hello_with_hi
   assert_eq!(session.title(), "arena: connecting");
   session.step(idle());
   hear(&mut session, Heard::Opened);
-  let hello = Hello { version: VERSION, role: 2, name: "Hello".to_owned() };
+  let hello = Hello { version: VERSION, name: "Hello".to_owned() };
   assert_eq!(session.transport.borrow().sent, [Client::Hello(hello)]);
   assert_eq!(session.title(), "arena: connecting");
   hear(&mut session, joined());
@@ -362,12 +362,10 @@ fn a_session_that_leaves_ends_its_connection_and_hears_it_no_more() {
 #[test]
 fn a_refusal_gives_its_reason_and_the_session_opens_no_connection_again() {
   let refused = "the server refused the player: ";
-  let role = format!("{refused}the role lies out of 1 to 3");
   let version = format!("{refused}it speaks another version of the protocol");
   let long = format!("{refused}the name holds more than 12 characters");
   let other = Answer::Joined { player: Id(1), name: "Hello".to_owned() };
   for (answer, why) in [
-    (welcome(VERSION, Answer::Refused(Refusal::Role)), role),
     (welcome(VERSION, Answer::Refused(Refusal::Version)), version.clone()),
     (welcome(VERSION + 1, other), version),
     (welcome(VERSION, Answer::Refused(Refusal::Name(Misnamed::Long))), long),
@@ -861,9 +859,9 @@ fn a_stunned_fighter_shows_the_same_side_label_and_arm_on_each_client() {
     } else {
       idle()
     };
-    mine.hear(1);
+    mine.hear();
     mine.step(intents);
-    other.hear(1);
+    other.hear();
     other.step(holding(Key::Left));
     net.borrow_mut().step();
     let Some(now) = net.borrow_mut().world().fighters().get(&ME).cloned() else {
@@ -931,7 +929,7 @@ fn a_step_after_a_long_gap_shows_the_last_state_with_no_old_veil_or_effect() {
   let first = gap.remove(0);
   hear(&mut session, first);
   session.transport.borrow_mut().heard.push_back(gap);
-  session.hear(2);
+  session.hear();
   session.step(idle());
   let lines =
     vec![logged("Other", "may R.I.P", None, OTHER), logged("Hello", "killed", Some("Other"), MINE)];
@@ -1224,7 +1222,7 @@ fn strike(
     if mishap == Mishap::Leaves && step == 10 {
       net.borrow_mut().leave(TARGET);
     }
-    session.hear(1);
+    session.hear();
     let before = lives(session);
     session.step(Intents { keys: [false; 5], aim, button, slot: 2, role: 3 });
     let fell = lives(session).iter().zip(&before).any(|(after, before)| after < before);

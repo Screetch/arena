@@ -107,6 +107,7 @@ fn a_name_sent_with_enter_joins_and_the_play_shows_with_its_pointer_once_the_ser
     net.borrow_mut().step();
     shown = stage.frame(f64::from(step) / 40.0);
   }
+  continued(&mut stage);
   assert_eq!(stage.play().title(), "arena: connected");
   assert_eq!(
     shown.names.iter().map(|named| (named.name.as_str(), named.size)).collect::<Vec<_>>(),
@@ -200,6 +201,7 @@ fn the_pointer_sends_the_box_with_its_button_and_moves_the_play_once_the_player_
   assert_eq!(sent(&script), [Client::Chat("y".to_owned()), Client::QuickJoin]);
   script.borrow_mut().heard.push_back(vec![entered()]);
   stage.frame(0.0);
+  continued(&mut stage);
   assert_eq!((stage.cursor(), stage.play().playing()), (None, true));
   stage.resize([800, 500]);
   assert_eq!(stage.play().view().size(), [800, 500]);
@@ -245,6 +247,13 @@ fn left_by_the_menu<T: Transport>(stage: &mut Stage<T>, script: &Shared<Script>,
   assert_eq!(script.borrow().sent.last(), Some(&Client::Leave));
 }
 
+/// The menu that opens at the entry of a room shows, and Escape closes it.
+fn continued<T: Transport>(stage: &mut Stage<T>) {
+  assert!(matches!(stage.showing(), Showing::Menu(..)));
+  press(stage, &named(KeyCode::Escape, NamedKey::Escape));
+  assert!(matches!(stage.showing(), Showing::Play));
+}
+
 /// The intents of the last step that the client sent, with its sequence.
 fn intents(script: &Script) -> Option<(u32, Intents)> {
   match script.sent.last() {
@@ -263,11 +272,12 @@ fn a_window_that_goes_away_lets_go_each_key_and_the_button_and_sends_it_at_once(
   let mut stage = Stage::new([1600, 1000], Rc::clone(&script), Some("Hello"));
   stage.frame(-0.5 / 40.0);
   assert!(!signing(&stage));
+  continued(&mut stage);
   stage.point([800.0, 500.0]);
   give(&mut stage, &named(KeyCode::ArrowRight, NamedKey::ArrowRight), true);
   give(&mut stage, &letter(KeyCode::KeyW, "w"), true);
   stage.button(true);
-  stage.frame(1.0 / 40.0);
+  stage.frame(2.0 / 40.0);
   let (sequence, held) = intents(&script.borrow()).expect("the client sent a step");
   let mut keys = [false; 5];
   (keys[Move::Right as usize], keys[Move::Up as usize]) = (true, true);
@@ -275,7 +285,7 @@ fn a_window_that_goes_away_lets_go_each_key_and_the_button_and_sends_it_at_once(
   stage.away();
   let released = Intents { keys: [false; 5], button: false, ..held };
   assert_eq!(intents(&script.borrow()), Some((sequence + 1, released)));
-  let shown = stage.frame(2.0 / 40.0);
+  let shown = stage.frame(3.0 / 40.0);
   assert_eq!(intents(&script.borrow()), Some((sequence + 1, released)));
   assert!(shown.pointer.is_some());
 }
@@ -403,7 +413,7 @@ fn the_screen_that_creates_a_room_sends_only_its_create_and_the_room_starts_the_
   assert_eq!(script.borrow().sent[1..], [created.clone(), created, again]);
   script.borrow_mut().heard.push_back(vec![entered()]);
   stage.frame(0.1);
-  assert!(matches!(stage.showing(), Showing::Play));
+  continued(&mut stage);
   assert_eq!(stage.title(), "arena: connected");
   press(&mut stage, &named(KeyCode::Escape, NamedKey::Escape));
   assert!(matches!(stage.showing(), Showing::Menu(..)));
@@ -448,6 +458,7 @@ fn the_room_panel_of_the_menu_sends_the_kick_and_the_changes_of_the_creator_alon
   click(&mut stage, [428.95, 28.0]);
   script.borrow_mut().heard.push_back(vec![entered(), host]);
   stage.frame(0.0);
+  continued(&mut stage);
   let escape = named(KeyCode::Escape, NamedKey::Escape);
   press(&mut stage, &escape);
   let from = script.borrow().sent.len();
@@ -503,13 +514,13 @@ fn escape_opens_the_menu_which_keeps_the_keys_from_the_play_until_escape_continu
   click(&mut stage, [428.95, 28.0]);
   script.borrow_mut().heard.push_back(vec![entered(), guest]);
   stage.frame(0.0);
-  assert!(matches!(stage.showing(), Showing::Play));
+  continued(&mut stage);
   let escape = named(KeyCode::Escape, NamedKey::Escape);
   let right = named(KeyCode::ArrowRight, NamedKey::ArrowRight);
   give(&mut stage, &right, true);
   stage.point(on_stage([350.0, 400.0]));
   stage.button(true);
-  stage.frame(0.025);
+  stage.frame(0.05);
   let held = intents(&script.borrow()).map(|(_, intents)| (intents.keys[3], intents.button));
   assert_eq!(held, Some((true, true)));
   give(&mut stage, &escape, true);
@@ -567,7 +578,7 @@ fn a_wheel_under_the_menu_takes_no_weapon_and_changes_no_zoom() {
   click(&mut stage, [428.95, 28.0]);
   script.borrow_mut().heard.push_back(vec![entered()]);
   stage.frame(0.0);
-  assert!(matches!(stage.showing(), Showing::Play));
+  continued(&mut stage);
   let escape = named(KeyCode::Escape, NamedKey::Escape);
   press(&mut stage, &escape);
   assert!(matches!(stage.showing(), Showing::Menu(..)));
@@ -621,11 +632,12 @@ fn a_card_or_its_key_on_the_menu_sends_its_role_and_closes_the_menu_but_the_spec
     .heard
     .push_back(vec![entered(), Heard::Message(Server::Roster(vec![me]).encode())]);
   stage.frame(0.0);
+  continued(&mut stage);
   press(&mut stage, &letter(KeyCode::KeyC, "c"));
   let (escape, up) = (named(KeyCode::Escape, NamedKey::Escape), letter(KeyCode::KeyW, "z"));
   // Each frame comes half a step after a step that the time owes, so that it owes one step
-  // whatever the rounding of its time.
-  let mut now = 0.0125;
+  // whatever the rounding of its time, past the step that the menu played at the entry.
+  let mut now = 0.0375;
   let mut step = |stage: &mut Stage<_>| {
     now += 0.025;
     stage.frame(now);
@@ -642,7 +654,7 @@ fn a_card_or_its_key_on_the_menu_sends_its_role_and_closes_the_menu_but_the_spec
     (|stage| press(stage, &letter(KeyCode::Digit3, "\"")), 3),
     (|stage| press(stage, &letter(KeyCode::Numpad3, "3")), 3),
   ];
-  let mut played = 2;
+  let mut played = 1;
   for (pick, role) in picks {
     give(&mut stage, &up, true);
     press(&mut stage, &letter(KeyCode::Digit3, "3"));
@@ -664,7 +676,8 @@ fn a_card_or_its_key_on_the_menu_sends_its_role_and_closes_the_menu_but_the_spec
 }
 
 /// The chosen card of the menu shows the role of the fighter that the client predicts for the
-/// player: the spectator while it has none, then the role of the hello, the role that C asked
+/// player: the spectator while it has none, on the menu that opens at the entry, then the role of
+/// the fighter that the server gives, the role that C asked
 /// before the menu opened, and the role that a card or its key asked before the menu closed, once
 /// it opens again. The card of the spectator and the key 0 change nothing, and the server takes the
 /// same role. The figure of each card has played the steps that its card was chosen or under the
@@ -699,7 +712,6 @@ fn the_chosen_card_follows_the_role_of_the_fighter_of_the_player() {
     stage.play().playing()
   });
   assert!(entered.is_some());
-  press(&mut stage, &escape);
   assert_eq!(class(&stage), 0);
   let first = (0..20).map(|_| step(&mut stage)).find(|&role| role != 0);
   assert_eq!(first, Some(1));
@@ -741,6 +753,7 @@ fn the_menu_hides_the_scores_and_takes_tab() {
   for _ in 0..5 {
     opened(&mut stage);
   }
+  continued(&mut stage);
   let escape = named(KeyCode::Escape, NamedKey::Escape);
   let tab = named(KeyCode::Tab, NamedKey::Tab);
   stage.point([400.0, 400.0]);
@@ -759,4 +772,28 @@ fn the_menu_hides_the_scores_and_takes_tab() {
   give(&mut stage, &escape, true);
   seen.push(opened(&mut stage));
   assert_eq!(seen, [Some(false), None, None, Some(false), Some(true), None]);
+}
+
+/// A player who enters a room enters it as a spectator, and the menu opens at once on the cards of
+/// the classes, with the card of the spectator chosen. Escape closes it, and he stays a spectator,
+/// with the pointer of the system over the view and no pointer of the game.
+#[test]
+fn a_player_enters_a_room_as_a_spectator_on_the_menu() {
+  let net = Net::new(Faults::default());
+  net.borrow_mut().seat = None;
+  let mut stage = Stage::new([700, 500], Net::end(&net), Some("Hi"));
+  let mut now = 0.0;
+  for _ in 0..6 {
+    now += 0.025;
+    stage.frame(now);
+    net.borrow_mut().step();
+  }
+  assert!(matches!(stage.showing(), Showing::Menu(..)));
+  assert_eq!(class(&stage), 0);
+  press(&mut stage, &named(KeyCode::Escape, NamedKey::Escape));
+  stage.point([350.0, 250.0]);
+  let shown = stage.frame(now + 0.025);
+  assert!(matches!(stage.showing(), Showing::Play) && stage.play().watching());
+  assert_eq!((stage.cursor(), shown.pointer), (Some(Cursor::Default), None));
+  assert!(net.borrow_mut().world().spectators().contains_key(&Id(1)));
 }

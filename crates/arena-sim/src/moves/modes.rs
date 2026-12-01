@@ -62,8 +62,10 @@ impl Mode {
     matches!(self, Self::TeamDeathMatch | Self::TeamDeathMatchNoRespawn | Self::CaptureTheFlag)
   }
 
-  /// Says whether a fighter that dies in the mode stays down until the next round, in place of its
-  /// rise after 100 steps.
+  /// Says whether a fighter that dies in the mode stays down for the 100 steps of a rise, then
+  /// becomes a [`Spectator`] until the next round, in place of its rise.
+  ///
+  /// [`Spectator`]: super::Spectator
   pub fn stays(self) -> bool {
     matches!(self, Self::TeamDeathMatchNoRespawn | Self::LastManStanding)
   }
@@ -107,7 +109,8 @@ impl<C: Chance> World<C> {
   /// Plays the rules of `mode` from now on. In a mode of teams, the fighters split in their order
   /// of entry: the first half, rounded down, is red, and the rest is blue. In another mode, no
   /// fighter has a team. The points of each team go back to 0. Each fighter stays where it stands,
-  /// and rises at a spawn of its new team at its next rise.
+  /// and rises at a spawn of its new team at its next rise. A spectator takes no team, and his
+  /// fighter joins one when it enters, as a fighter that enters does.
   pub fn play(&mut self, mode: Mode) {
     self.state.mode = mode;
     self.state.team_points = TeamPoints::default();
@@ -116,6 +119,9 @@ impl<C: Chance> World<C> {
     let half = order.len() / 2;
     for (at, fighter) in order.into_iter().enumerate() {
       fighter.team = mode.teams().then_some(if at < half { Team::Red } else { Team::Blue });
+    }
+    for spectator in self.state.spectators.values_mut() {
+      spectator.team = None;
     }
   }
 

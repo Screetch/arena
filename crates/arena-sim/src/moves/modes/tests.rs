@@ -7,7 +7,8 @@ use super::{Mode, Team, TeamPoints};
 use crate::clip::FPS;
 use crate::map::FIRST;
 use crate::moves::{
-  Change, Fighter, Id, Intents, Key, Line, PackKind, Placing, SPAWNS, START, Seeded, Start, World,
+  Change, Fighter, Id, Intents, Key, Line, PackKind, Placing, Pose, SPAWNS, START, Seeded, Start,
+  World,
 };
 
 const ME: Id = Id(1);
@@ -208,9 +209,29 @@ struct Logged {
   tally: Vec<(u32, u32, i64)>,
 }
 
-/// The kills, the deaths and the points of each fighter, in the order of the ids.
+/// The kills, the deaths and the points of each fighter and of each spectator, in the order of
+/// the ids.
 fn tally(world: &World<Seeded>) -> Vec<(u32, u32, i64)> {
-  world.fighters().values().map(|fighter| (fighter.kills, fighter.deaths, fighter.points)).collect()
+  let fighters =
+    world.fighters().iter().map(|(&id, one)| (id, (one.kills, one.deaths, one.points)));
+  let spectators =
+    world.spectators().iter().map(|(&id, one)| (id, (one.kills, one.deaths, one.points)));
+  fighters.chain(spectators).collect::<BTreeMap<_, _>>().into_values().collect()
+}
+
+/// Puts the fighter 2 back before the fighter 1 at each of its rises, while it is a fighter.
+fn foe_back(world: &mut World<Seeded>) {
+  if let Some(foe) = world.state.fighters.get_mut(&Id(2))
+    && foe.safe != 0
+  {
+    (foe.x, foe.y, foe.safe) = (900.0, 1749.0, 0);
+  }
+}
+
+/// Says for each player whether he is down or a spectator, by his id.
+fn down(world: &World<Seeded>) -> BTreeMap<Id, bool> {
+  let fighters = world.fighters().iter().map(|(&id, one)| (id, one.downed()));
+  fighters.chain(world.spectators().keys().map(|&id| (id, true))).collect()
 }
 
 /// A step of a bout: the red fighter 4 falls out of the world at the step 1, and a hand puts the
@@ -219,10 +240,7 @@ fn bout_step(world: &mut World<Seeded>, step: u32) -> Vec<Start> {
   if step == 1 {
     placed(world, Id(4), [4450.0, 99_999.0]);
   }
-  let foe = world.state.fighters.get_mut(&Id(2)).expect("the foe stands");
-  if foe.safe != 0 {
-    (foe.x, foe.y, foe.safe) = (900.0, 1749.0, 0);
-  }
+  foe_back(world);
   world.frame()
 }
 
@@ -429,15 +447,12 @@ impl Bout<'_> {
       for &(_, id) in self.falls.iter().filter(|&&(at, _)| at == step) {
         world.state.fighters.get_mut(&Id(id)).expect("the fighter stands").y = 99_999.0;
       }
-      let foe = world.state.fighters.get_mut(&Id(2)).expect("the foe stands");
-      if foe.safe != 0 {
-        (foe.x, foe.y, foe.safe) = (900.0, 1749.0, 0);
-      }
+      foe_back(world);
       world.frame()
     };
     let (mut copy, mut logged, mut rises) = (None::<World<Seeded>>, Vec::new(), Vec::new());
     for step in 1..=self.steps {
-      let down: Vec<bool> = world.fighters().values().map(Fighter::downed).collect();
+      let down = down(&world);
       let started = play(&mut world, step);
       if let Some(copy) = &mut copy {
         assert_eq!(play(copy, step), started, "step {step}");
@@ -451,8 +466,8 @@ impl Bout<'_> {
           logged.push(Logged { step, line, teams: [blue, red], tally: tally(&world) });
         }
       }
-      for ((id, fighter), was) in world.fighters().iter().zip(down) {
-        if was && !fighter.downed() {
+      for (id, fighter) in world.fighters() {
+        if down.get(id) == Some(&true) && !fighter.downed() {
           rises.push((step, id.0, [fighter.x, fighter.y]));
         }
       }
@@ -479,14 +494,16 @@ fn row(step: u32, line: Line, teams: [u32; 2], tally: &[(u32, u32, i64)]) -> Log
   Logged { step, line, teams, tally: tally.to_vec() }
 }
 
-/// In each mode with no respawn, a fighter that dies stays down, with no life, past the 100 steps
-/// of a rise, and a change of its role while it is down takes nothing then. The next round, which
-/// the end of the pause of a change of the map starts here, makes it rise with the role and the
-/// full life that it had, and it takes the role that it asked at the step after, as a fighter that
-/// rises does.
+/// In each mode with no respawn, a fighter that falls out of the world at the step 1 stays down on
+/// the pose of its death until its 100th step down, at the step 100, and then becomes a spectator
+/// with its death, and a role that its player asks while it is down or a spectator takes nothing
+/// then. The next round, which the end of the pause of a change of the map starts here, makes its
+/// fighter rise in the role that he asked last, with the full life of that role and with the deaths
+/// that the mode keeps: 1 in [`Mode::TeamDeathMatchNoRespawn`] and 0 in
+/// [`Mode::LastManStanding`].
 #[test]
-fn a_fighter_that_dies_in_a_mode_with_no_respawn_stays_down_until_the_next_round() {
-  for mode in [Mode::TeamDeathMatchNoRespawn, Mode::LastManStanding] {
+fn a_fighter_that_dies_in_a_mode_with_no_respawn_becomes_a_spectator_until_the_next_round() {
+  for (mode, deaths) in [(Mode::TeamDeathMatchNoRespawn, 1), (Mode::LastManStanding, 0)] {
     let mut world = World::new(FIRST, Seeded::new(1));
     world.play(mode);
     for id in 1..=4 {
@@ -497,23 +514,28 @@ fn a_fighter_that_dies_in_a_mode_with_no_respawn_stays_down_until_the_next_round
     let fallen = world.state.fighters.get_mut(&Id(4)).expect("the fighter stands");
     assert_eq!((fallen.life, fallen.down_time), (0, 0), "{mode:?}");
     fallen.intents.role = 2;
-    for _ in 0..250 {
+    for _ in 2..100 {
       world.frame();
     }
     let down = &world.fighters()[&Id(4)];
-    assert_eq!((down.life, down.down_time, down.role), (0, 100, 1), "{mode:?}");
+    assert_eq!((down.life, down.down_time, down.pose), (0, 99, Pose::Die), "{mode:?}");
+    world.frame();
+    assert!(!world.fighters().contains_key(&Id(4)), "{mode:?}");
+    let benched = &world.spectators()[&Id(4)];
+    assert_eq!((benched.role(), benched.deaths, benched.score()), (2, 1, -5), "{mode:?}");
+    for _ in 0..250 {
+      world.frame();
+    }
     world.change(ME, Change::Map(FIRST));
     for _ in 1..20 * FPS {
       world.frame();
     }
-    let still = &world.fighters()[&Id(4)];
-    assert_eq!((still.life, still.down_time, still.role), (0, 100, 1), "{mode:?}");
+    assert!(world.spectators().contains_key(&Id(4)), "{mode:?}");
     world.frame();
     let risen = &world.fighters()[&Id(4)];
-    assert_eq!((risen.life, risen.down_time, risen.role), (100, 0, 1), "{mode:?}");
-    world.frame();
-    let took = &world.fighters()[&Id(4)];
-    assert_eq!((took.life, took.down_time, took.role), (150, 0, 2), "{mode:?}");
+    let seen = (risen.life, risen.down_time, risen.role, risen.deaths);
+    assert_eq!(seen, (150, 0, 2, deaths), "{mode:?}");
+    assert!(world.spectators().is_empty(), "{mode:?}");
   }
 }
 

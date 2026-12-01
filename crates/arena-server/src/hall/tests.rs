@@ -8,8 +8,8 @@ use arena_sim::moves::{Id, Intents, Placing};
 
 use super::{Do, FIRST, Hall, SECOND};
 
-fn hello(version: u16, role: u8, name: &str) -> Vec<u8> {
-  Client::Hello(Hello { version, role, name: name.to_owned() }).encode()
+fn hello(version: u16, name: &str) -> Vec<u8> {
+  Client::Hello(Hello { version, name: name.to_owned() }).encode()
 }
 
 fn welcome(answer: Answer) -> Vec<u8> {
@@ -29,7 +29,7 @@ fn still() -> Vec<u8> {
 /// The id and the name of a new player of `hall` who asks the name `asked`.
 fn named(hall: &mut Hall, asked: &str) -> (Id, String) {
   let id = hall.open();
-  let done = hall.hear(id, &hello(VERSION, 1, asked));
+  let done = hall.hear(id, &hello(VERSION, asked));
   let Some(Do::Send(_, bytes)) = done.first() else { panic!("{done:?}") };
   match Server::decode(bytes) {
     Ok(Server::Welcome(Welcome { answer: Answer::Joined { name, .. }, .. })) => (id, name),
@@ -64,24 +64,22 @@ fn a_hello_gives_a_welcome_and_the_lobby() {
   assert_eq!(id, Id(1));
   let lobby = Lobby { rooms: Vec::new(), players: vec!["Hello".to_owned()] };
   assert_eq!(
-    hall.hear(id, &hello(VERSION, 2, "Hello")),
+    hall.hear(id, &hello(VERSION, "Hello")),
     [
       Do::Send(id, welcome(Answer::Joined { player: id, name: "Hello".to_owned() })),
-      Do::Say("player 1 Hello joins as the role 2".to_owned()),
+      Do::Say("player 1 Hello joins".to_owned()),
       Do::Send(id, Server::Lobby(lobby).encode()),
     ]
   );
 }
 
 #[test]
-fn a_hello_of_another_version_or_role_or_a_wrong_name_gets_a_refusal_and_its_link_ends() {
+fn a_hello_of_another_version_or_a_wrong_name_gets_a_refusal_and_its_link_ends() {
   for (bytes, refusal) in [
-    (hello(VERSION + 1, 1, "Hello"), Refusal::Version),
-    (hello(VERSION, 4, "Hello"), Refusal::Role),
-    (hello(VERSION, 0, "Hello"), Refusal::Role),
-    (hello(VERSION, 1, ""), Refusal::Name(Misnamed::Empty)),
-    (hello(VERSION, 1, "Hello_1"), Refusal::Name(Misnamed::Character)),
-    (hello(VERSION, 1, "ABCDEFGHIJKLM"), Refusal::Name(Misnamed::Long)),
+    (hello(VERSION + 1, "Hello"), Refusal::Version),
+    (hello(VERSION, ""), Refusal::Name(Misnamed::Empty)),
+    (hello(VERSION, "Hello_1"), Refusal::Name(Misnamed::Character)),
+    (hello(VERSION, "ABCDEFGHIJKLM"), Refusal::Name(Misnamed::Long)),
   ] {
     let mut hall = Hall::new(Placing::Spots);
     let id = hall.open();
@@ -89,7 +87,7 @@ fn a_hello_of_another_version_or_role_or_a_wrong_name_gets_a_refusal_and_its_lin
       hall.hear(id, &bytes),
       [Do::Send(id, welcome(Answer::Refused(refusal))), Do::End(id)]
     );
-    assert_eq!(hall.hear(id, &hello(VERSION, 1, "Hello")), []);
+    assert_eq!(hall.hear(id, &hello(VERSION, "Hello")), []);
     assert_eq!(hall.close(id), []);
     assert!(hall.players.is_empty() && hall.greeting.is_empty());
   }
@@ -102,7 +100,7 @@ fn a_message_out_of_its_turn_ends_its_link() {
     let id = hall.open();
     assert_eq!(hall.hear(id, &bytes), [Do::End(id)]);
   }
-  let lobby = [hello(VERSION, 1, "Again")];
+  let lobby = [hello(VERSION, "Again")];
   let room = [create(), Client::QuickJoin.encode(), Client::Chat("Hi".to_owned()).encode()];
   for (count, (bytes, enters)) in lobby
     .into_iter()
@@ -262,7 +260,7 @@ fn a_player_who_enters_the_lobby_gets_its_last_20_lines_of_the_chat() {
     hall.hear(talker, &Client::Chat(line.clone()).encode());
   }
   let late = hall.open();
-  let done = hall.hear(late, &hello(VERSION, 1, "Late"));
+  let done = hall.hear(late, &hello(VERSION, "Late"));
   let said = lines[1..].iter().map(|line| Said { name: "Talker".to_owned(), line: line.clone() });
   assert_eq!(done.last(), Some(&Do::Send(late, Server::Chat(said.collect()).encode())));
 }

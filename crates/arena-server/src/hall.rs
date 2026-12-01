@@ -12,7 +12,7 @@ use arena_protocol::{
   Answer, Change, Client, Declined, Error, Hello, Lobby, Refusal, RoomId, Said, Server, Settings,
   VERSION, Welcome, named, settled, spoken,
 };
-use arena_sim::moves::{Chance, Id, Placing, ROLES, Seeded};
+use arena_sim::moves::{Chance, Id, Placing, Seeded};
 
 use crate::room::Room;
 
@@ -51,8 +51,6 @@ pub(crate) enum Do {
 /// A player who signed in.
 struct Player {
   name: String,
-  /// The role of each fighter of the player.
-  role: u8,
   place: Place,
 }
 
@@ -193,15 +191,11 @@ impl Hall {
       self.refuse(id, Refusal::Name(misnamed), done);
       return;
     }
-    if !ROLES.contains(&hello.role) {
-      self.refuse(id, Refusal::Role, done);
-      return;
-    }
     let name = self.free(&hello.name);
     self.greeting.remove(&id);
     done.push(Do::Send(id, welcome(Answer::Joined { player: id, name: name.clone() })));
-    done.push(Do::Say(format!("player {} {name} joins as the role {}", id.0, hello.role)));
-    self.players.insert(id, Player { name, role: hello.role, place: Place::Lobby(0) });
+    done.push(Do::Say(format!("player {} {name} joins", id.0)));
+    self.players.insert(id, Player { name, place: Place::Lobby(0) });
     self.arrive(id, done);
   }
 
@@ -303,11 +297,11 @@ impl Hall {
     }
   }
 
-  /// Puts the player `id` in the room `room`, which has a free place.
+  /// Puts the player `id` in the room `room`, which has a free place, as a spectator.
   fn enter(&mut self, id: Id, room: RoomId, done: &mut Vec<Do>) {
     let player = self.players.get_mut(&id).expect("a player enters");
     let held = self.rooms.get_mut(&room).expect("a room to enter");
-    held.enter(id, &player.name, player.role);
+    held.enter(id, &player.name);
     player.place = Place::Room(room);
     done.push(Do::Send(id, Server::Entered(held.listed(room)).encode()));
     held.roster(done);

@@ -38,22 +38,26 @@ fn ticked(room: &mut Room, steps: u32) -> Vec<Do> {
   done
 }
 
+/// Each player enters the room as a spectator, and the world of the room plays as a world with the
+/// same spectators.
 #[test]
 fn each_player_of_the_room_gets_its_state_after_each_state_every_steps_in_the_order_of_entry() {
   let mut room = room();
-  room.enter(Id(4), "Four", 1);
-  room.enter(Id(2), "Two", 3);
+  room.enter(Id(4), "Four");
+  room.enter(Id(2), "Two");
+  assert!(room.world.fighters().is_empty());
+  assert_eq!(room.world.spectators().keys().collect::<Vec<_>>(), [&Id(2), &Id(4)]);
   let mut world = World::new(FIRST, Seeded::new(SEED));
   world.place(Placing::Spots);
   world.end_rounds_at(room.settings.kills.into());
-  assert!(world.add(Id(4), 1) && world.add(Id(2), 3));
+  assert!(world.add(Id(4), 0) && world.add(Id(2), 0));
   assert_eq!(ticked(&mut room, STATE_EVERY - 1), []);
   let first = world.frame();
   let done = ticked(&mut room, 1);
   let starts = vec![first, world.frame()];
   let names = BTreeMap::from([(Id(2), "Two".to_owned()), (Id(4), "Four".to_owned())]);
   let shared = Shared { world: world.state().clone(), starts, names };
-  let state = Server::State(State { applied: 0, shared }).encode();
+  let state = Server::State(Box::new(State { applied: 0, shared })).encode();
   assert_eq!(done, [Do::Send(Id(4), state.clone()), Do::Send(Id(2), state)]);
   for _ in 0..3 {
     world.frame();
@@ -66,7 +70,7 @@ fn each_player_of_the_room_gets_its_state_after_each_state_every_steps_in_the_or
 fn the_world_applies_one_step_of_intents_of_a_player_at_each_step_in_the_order_of_sequences() {
   let mut room = room();
   let id = Id(1);
-  room.enter(id, "One", 1);
+  room.enter(id, "One");
   let step = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0].map(aiming);
   let of = |sequence: u32| step[sequence as usize - 1];
   room.take(id, &steps(1, [of(1), of(1), of(1)]));
@@ -82,7 +86,7 @@ fn the_world_applies_one_step_of_intents_of_a_player_at_each_step_in_the_order_o
   let done = ticked(&mut room, 1);
   assert_eq!((queue(&room, id), intents(&room, id)), ((4, vec![7, 8, 9]), of(4)));
   let Some(Do::Send(_, state)) = done.first() else { panic!("{done:?}") };
-  assert!(matches!(Server::decode(state), Ok(Server::State(State { applied: 4, .. }))));
+  assert!(matches!(Server::decode(state), Ok(Server::State(state)) if state.applied == 4));
   ticked(&mut room, 4);
   room.take(id, &steps(9, [of(7), of(8), of(9)]));
   assert_eq!((queue(&room, id), intents(&room, id)), ((9, vec![]), of(9)));

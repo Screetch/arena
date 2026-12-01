@@ -55,7 +55,7 @@ async fn the_socket_of_the_page_joins_the_server_and_sees_its_fighter_in_a_state
   socket.open();
   assert_eq!(until(&mut socket, |heard| !heard.is_empty()).await, [Heard::Opened]);
   let name = "Page".to_owned();
-  socket.send(Client::Hello(Hello { version: VERSION, role: 1, name }).encode());
+  socket.send(Client::Hello(Hello { version: VERSION, name }).encode());
   socket.send(Client::QuickJoin.encode());
   until(&mut socket, joined).await;
 }
@@ -70,7 +70,7 @@ async fn the_socket_of_the_page_answers_the_pings_and_stays_in_the_game_with_no_
   socket.open();
   until(&mut socket, |heard| !heard.is_empty()).await;
   let name = "Quiet".to_owned();
-  socket.send(Client::Hello(Hello { version: VERSION, role: 1, name }).encode());
+  socket.send(Client::Hello(Hello { version: VERSION, name }).encode());
   socket.send(Client::QuickJoin.encode());
   let start = clock.now();
   let heard = until(&mut socket, |heard| joined(heard) && clock.now() > start + 8_000.0).await;

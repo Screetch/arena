@@ -81,18 +81,18 @@ async fn received(socket: &mut Socket) -> Server {
   Server::decode(&bytes).expect("a message of the protocol")
 }
 
-/// The answer of the server to a hello of `version` and `role`, whose name is `Player`.
-async fn hello(socket: &mut Socket, version: u16, role: u8) -> Answer {
-  send(socket, &Client::Hello(Hello { version, role, name: "Player".to_owned() })).await;
+/// The answer of the server to a hello of `version`, whose name is `Player`.
+async fn hello(socket: &mut Socket, version: u16) -> Answer {
+  send(socket, &Client::Hello(Hello { version, name: "Player".to_owned() })).await;
   match received(socket).await {
     Server::Welcome(Welcome { version: VERSION, answer }) => answer,
     other => panic!("{other:?}"),
   }
 }
 
-/// The fighter of a player that signs in with `role` and quick joins a room.
-async fn joined(socket: &mut Socket, role: u8) -> Id {
-  let player = match hello(socket, VERSION, role).await {
+/// The id of a player that signs in and quick joins a room, where he is a spectator.
+async fn joined(socket: &mut Socket) -> Id {
+  let player = match hello(socket, VERSION).await {
     Answer::Joined { player, .. } => player,
     Answer::Refused(refusal) => panic!("{refusal:?}"),
   };
@@ -111,7 +111,7 @@ async fn joined(socket: &mut Socket, role: u8) -> Id {
 async fn state(socket: &mut Socket) -> State {
   loop {
     match received(socket).await {
-      Server::State(state) => return state,
+      Server::State(state) => return *state,
       Server::Roster(_) => {}
       other => panic!("{other:?}"),
     }
@@ -152,7 +152,7 @@ async fn heard(socket: &mut Socket) -> Server {
 /// A client whose player signs in as `name`, and his id.
 async fn signed(address: SocketAddr, name: &str) -> (Socket, Id) {
   let mut socket = connected(address).await;
-  let hello = Hello { version: VERSION, role: 1, name: name.to_owned() };
+  let hello = Hello { version: VERSION, name: name.to_owned() };
   send(&mut socket, &Client::Hello(hello)).await;
   match received(&mut socket).await {
     Server::Welcome(Welcome { answer: Answer::Joined { player, .. }, .. }) => (socket, player),
@@ -219,8 +219,65 @@ fn fighters(shared: &Shared) -> BTreeMap<Id, Fighter> {
   World::from_state(FIRST, shared.world.clone()).fighters().clone()
 }
 
+/// The players of the world of `state`: each fighter and each spectator.
 fn ids(state: &State) -> BTreeSet<Id> {
-  fighters(&state.shared).into_keys().collect()
+  let world = World::from_state(FIRST, state.shared.world.clone());
+  world.fighters().keys().chain(world.spectators().keys()).copied().collect()
+}
+
+fn spectators(state: &State) -> BTreeSet<Id> {
+  World::from_state(FIRST, state.shared.world.clone()).spectators().keys().copied().collect()
+}
+
+/// The intents of a player who asks `role` and holds no key.
+fn still(role: u8) -> Intents {
+  Intents {
+    keys: [false; 5],
+    aim: [START[0] + 100.0, START[1] - 60.0],
+    button: false,
+    slot: 1,
+    role,
+  }
+}
+
+/// Sends from `socket` the intents of the step `sequence`, which ask `role` for the spectator `id`,
+/// and gives the first state in which his fighter stands.
+async fn fight(socket: &mut Socket, id: Id, role: u8, sequence: u32) -> State {
+  send(socket, &Client::Intents(Steps { sequence, intents: [still(role); REPEATS] })).await;
+  until(socket, |state| fighters(&state.shared).contains_key(&id)).await
+}
+
+/// Asks `role` for the spectator `id` of the room `room`, and takes him out of the room and back in
+/// to ask it again, until his fighter enters at the x `x`, which is the x of a spawn. Gives the
+/// first state in which it stands there. A spawn comes from the chance of the world, so a test puts
+/// a fighter where another stands this way.
+async fn beside(socket: &mut Socket, id: Id, room: RoomId, role: u8, x: f64) -> State {
+  let mut state = fight(socket, id, role, 1).await;
+  while (fighters(&state.shared)[&id].x - x).abs() > 0.5 {
+    send(socket, &Client::Leave).await;
+    assert!(matches!(told(socket).await, Server::Lobby(_)));
+    entered(socket, &Client::Join(room)).await;
+    state = fight(socket, id, role, 1).await;
+  }
+  state
+}
+
+/// The point at which the fighter `id` of `state` aims to strike a fighter that stands where it
+/// stands: 100 units to its right and 109 over its feet.
+fn aimed(state: &State, id: Id) -> [f64; 2] {
+  let fighter = &fighters(&state.shared)[&id];
+  [fighter.x + 100.0, fighter.y - 109.0]
+}
+
+/// The fighters `shooter` of `one`, of the role 3, and `target` of `two`, of the role 1, side by
+/// side in the room `room`, with the state of `two` in which both stand there.
+async fn paired(
+  (one, shooter): (&mut Socket, Id),
+  (two, target): (&mut Socket, Id),
+  room: RoomId,
+) -> State {
+  let x = fighters(&fight(one, shooter, 3, 1).await.shared)[&shooter].x;
+  beside(two, target, room, 1, x).await
 }
 
 /// The intents of a player of the role 1 that runs to the right.
@@ -234,14 +291,21 @@ fn steps(sequence: u32) -> Client {
   Client::Intents(Steps { sequence, intents: [running(); 3] })
 }
 
+/// Two players enter a room as spectators, and each sees the fighter that the other asks.
 #[tokio::test]
 async fn two_clients_join_and_each_sees_the_fighter_of_the_other() {
   let address = started().await;
   let (mut one, mut two) = (connected(address).await, connected(address).await);
-  assert_eq!(joined(&mut one, 1).await, Id(1));
-  assert_eq!(joined(&mut two, 3).await, Id(2));
+  assert_eq!(joined(&mut one).await, Id(1));
+  assert_eq!(joined(&mut two).await, Id(2));
   for socket in [&mut one, &mut two] {
-    let state = until(socket, |state| ids(state).len() == 2).await;
+    let both = until(socket, |state| ids(state).len() == 2).await;
+    assert_eq!(spectators(&both), BTreeSet::from([Id(1), Id(2)]));
+  }
+  fight(&mut one, Id(1), 1, 1).await;
+  fight(&mut two, Id(2), 3, 1).await;
+  for socket in [&mut one, &mut two] {
+    let state = until(socket, |state| fighters(&state.shared).len() == 2).await;
     let roles: Vec<(Id, u8)> =
       fighters(&state.shared).iter().map(|(&id, fighter)| (id, fighter.role)).collect();
     assert_eq!(roles, [(Id(1), 1), (Id(2), 3)]);
@@ -531,15 +595,17 @@ async fn a_line_of_the_chat_goes_to_each_player_of_the_lobby_and_to_no_player_in
 async fn one_moves_and_the_other_sees_the_same_states() {
   let address = started().await;
   let (mut one, mut two) = (connected(address).await, connected(address).await);
-  let mover = joined(&mut one, 1).await;
-  joined(&mut two, 1).await;
+  let mover = joined(&mut one).await;
+  joined(&mut two).await;
   for sequence in 1..=8 {
     send(&mut one, &steps(sequence)).await;
   }
-  let mut seen = BTreeMap::new();
+  let (mut seen, mut from) = (BTreeMap::new(), None);
   let last = until(&mut one, |state| {
     seen.insert(state.shared.world.step(), state.shared.clone());
-    state.applied == 8 && fighters(&state.shared)[&mover].x > START[0]
+    let x = fighters(&state.shared).get(&mover).map(|fighter| fighter.x);
+    from = from.or(x);
+    state.applied == 8 && x.zip(from).is_some_and(|(x, from)| x > from)
   })
   .await;
   let mut same = 0;
@@ -553,28 +619,33 @@ async fn one_moves_and_the_other_sees_the_same_states() {
   })
   .await;
   assert!(same > 0);
-  assert!(fighters(&after.shared)[&mover].x > START[0]);
+  assert!(fighters(&after.shared)[&mover].x > from.expect("the mover stood"));
 }
 
 /// One fires lightnings at the other, which stands where it stands: both see the same life of the
-/// target and the same start of the hit, its spark and its drop of fire.
+/// target and the same start of each hit of the first state in which it is hurt, its spark and its
+/// drop of fire, and each hit takes 10 of its life.
 #[tokio::test]
 async fn one_fires_at_the_other_and_both_see_the_same_hit() {
   let address = started().await;
   let (mut one, mut two) = (connected(address).await, connected(address).await);
-  let shooter = joined(&mut one, 3).await;
-  let target = joined(&mut two, 1).await;
-  let aim = [START[0] + 100.0, START[1] - 60.0];
+  let shooter = joined(&mut one).await;
+  let target = joined(&mut two).await;
+  let side = paired((&mut one, shooter), (&mut two, target), RoomId(1)).await;
+  let aim = aimed(&side, shooter);
   let firing = Intents { keys: [false; 5], aim, button: true, slot: 2, role: 3 };
-  send(&mut one, &Client::Intents(Steps { sequence: 1, intents: [firing; REPEATS] })).await;
+  send(&mut one, &Client::Intents(Steps { sequence: 2, intents: [firing; REPEATS] })).await;
   let hurt = |state: &State| fighters(&state.shared).get(&target).is_some_and(|it| it.life < 100);
   let (first, second) = tokio::join!(until(&mut one, hurt), until(&mut two, hurt));
   assert_eq!(first.shared, second.shared);
-  assert_eq!(fighters(&first.shared)[&target].life, 90);
   let started = || first.shared.starts.iter().flatten();
   let spark = |start: &&Start| matches!(start, Start::Effect(cue) if cue.impact == Some(Impact::Spark) && cue.by == shooter);
   let embers = |start: &&Start| matches!(start, Start::Burst { burst, .. } if (burst.spray, burst.count) == (Spray::Embers, 1));
-  assert_eq!((started().filter(spark).count(), started().filter(embers).count()), (1, 1));
+  let hits = started().filter(spark).count();
+  assert!(hits > 0);
+  assert_eq!(started().filter(embers).count(), hits);
+  let life = 100 - 10 * u32::try_from(hits).expect("a few hits");
+  assert_eq!(fighters(&first.shared)[&target].life, life);
 }
 
 /// The states that `socket` receives, by their steps, while its player sends `intents` once for
@@ -607,14 +678,12 @@ async fn mourned(socket: &mut Socket, intents: Intents, target: Id) -> BTreeMap<
 async fn one_kills_the_other_which_rises_100_steps_later_and_both_see_the_same_states() {
   let address = started().await;
   let (mut one, mut two) = (connected(address).await, connected(address).await);
-  let shooter = joined(&mut one, 3).await;
-  let target = joined(&mut two, 1).await;
-  let aim = [START[0] + 100.0, START[1] - 60.0];
+  let shooter = joined(&mut one).await;
+  let target = joined(&mut two).await;
+  let side = paired((&mut one, shooter), (&mut two, target), RoomId(1)).await;
+  let aim = aimed(&side, shooter);
   let firing = Intents { keys: [false; 5], aim, button: true, slot: 2, role: 3 };
   let still = Intents { button: false, slot: 1, role: 1, ..firing };
-  for socket in [&mut one, &mut two] {
-    until(socket, |state| ids(state).len() == 2).await;
-  }
   let (shot, dead) =
     tokio::join!(mourned(&mut one, firing, target), mourned(&mut two, still, target));
   let common: Vec<u64> = shot.keys().filter(|step| dead.contains_key(step)).copied().collect();
@@ -638,9 +707,9 @@ async fn one_kills_the_other_which_rises_100_steps_later_and_both_see_the_same_s
   assert!((9..=10).contains(&risen.safe), "{risen:?}");
 }
 
-/// The intents of the step `sequence` of a player of the role 1 that walks from the start onto the
-/// platform over the spot at x 700: it runs to the right from its step 2 to its step 48, and holds
-/// the jump from its step 29 to its step 38.
+/// The intents of the step `sequence` of a fighter of the role 1 that walks from the first spawn,
+/// at x 200, onto the platform over the spot at x 700: it runs to the right from its step 2 to its
+/// step 48, and holds the jump from its step 29 to its step 38.
 fn walking(sequence: u32) -> Intents {
   let mut keys = [false; 5];
   keys[Key::Right as usize] = (2..=48).contains(&sequence);
@@ -655,8 +724,9 @@ fn walking(sequence: u32) -> Intents {
 async fn one_walks_over_a_heal_and_both_see_the_same_take() {
   let address = started().await;
   let (mut one, mut two) = (connected(address).await, connected(address).await);
-  let walker = joined(&mut one, 1).await;
-  joined(&mut two, 1).await;
+  let walker = joined(&mut one).await;
+  joined(&mut two).await;
+  beside(&mut one, walker, RoomId(1), 1, SPAWNS[0][0]).await;
   let pack = Pack { id: 0, kind: PackKind::Heal, x: 700, y: 1615 };
   let took = move |state: &State| {
     state
@@ -667,11 +737,11 @@ async fn one_walks_over_a_heal_and_both_see_the_same_take() {
       .any(|start| *start == Start::Take(Take { pack, by: walker }))
   };
   let walk = async {
-    let (mut sent, mut applied): (u32, u32) = (0, 0);
+    let (mut sent, mut applied): (u32, u32) = (1, 1);
     loop {
       while sent < applied + 4 {
         sent += 1;
-        let intents = [2, 1, 0].map(|back: u32| walking(sent.saturating_sub(back).max(1)));
+        let intents = [2, 1, 0].map(|back: u32| walking((sent - 1).saturating_sub(back).max(1)));
         send(&mut one, &Client::Intents(Steps { sequence: sent, intents })).await;
       }
       let state = state(&mut one).await;
@@ -709,8 +779,8 @@ async fn ended(socket: &mut Socket, seen: &mut BTreeMap<Id, u32>) -> State {
 }
 
 /// In a room with the limit of 10 kills and no packs, one kills the other with lightnings. The
-/// other leaves for the lobby at each death and enters the room again, so that his new fighter
-/// stands at once before the first, with no protection. The tenth kill ends the round: both see
+/// other leaves for the lobby at each death and enters the room again, until his new fighter
+/// enters where the first stands. The tenth kill ends the round: both see
 /// the same state, whose last line is the win of the first, who holds 10 kills while the other is
 /// down, in the pause of 20 seconds that the end starts, and the first held 9 kills before it.
 #[tokio::test]
@@ -723,9 +793,10 @@ async fn a_fighter_that_reaches_the_limit_of_kills_of_the_room_wins_the_round() 
   let (mut two, target) = signed(address, "Two").await;
   lobby(&mut two).await;
   entered(&mut two, &Client::Join(RoomId(1))).await;
-  let aim = [START[0] + 100.0, START[1] - 60.0];
+  let side = paired((&mut one, shooter), (&mut two, target), RoomId(1)).await;
+  let (aim, x) = (aimed(&side, shooter), fighters(&side.shared)[&shooter].x);
   let firing = Intents { keys: [false; 5], aim, button: true, slot: 2, role: 3 };
-  send(&mut one, &Client::Intents(Steps { sequence: 1, intents: [firing; REPEATS] })).await;
+  send(&mut one, &Client::Intents(Steps { sequence: 2, intents: [firing; REPEATS] })).await;
   let mut seen = BTreeMap::new();
   let dying = async {
     for _ in 0..9 {
@@ -734,6 +805,7 @@ async fn a_fighter_that_reaches_the_limit_of_kills_of_the_room_wins_the_round() 
       send(&mut two, &Client::Leave).await;
       assert!(matches!(told(&mut two).await, Server::Lobby(_)));
       entered(&mut two, &Client::Join(RoomId(1))).await;
+      beside(&mut two, target, RoomId(1), 1, x).await;
     }
     ended(&mut two, &mut BTreeMap::new()).await
   };
@@ -761,8 +833,8 @@ async fn a_fighter_that_reaches_the_limit_of_kills_of_the_room_wins_the_round() 
 async fn one_leaves_and_its_fighter_leaves_the_state_of_the_other() {
   let address = started().await;
   let (mut one, mut two) = (connected(address).await, connected(address).await);
-  joined(&mut one, 1).await;
-  let stays = joined(&mut two, 2).await;
+  joined(&mut one).await;
+  let stays = joined(&mut two).await;
   until(&mut two, |state| ids(state).len() == 2).await;
   one.close(None).await.expect("the client closes");
   until(&mut two, |state| ids(state) == BTreeSet::from([stays])).await;
@@ -774,8 +846,8 @@ async fn a_client_whose_connection_answers_nothing_for_5_seconds_leaves() {
   let address = started().await;
   let (mut one, mut two) = (connected(address).await, connected(address).await);
   let start = Instant::now();
-  joined(&mut one, 1).await;
-  let stays = joined(&mut two, 2).await;
+  joined(&mut one).await;
+  let stays = joined(&mut two).await;
   let mut sequence = 0;
   let waited = async {
     loop {
@@ -791,13 +863,13 @@ async fn a_client_whose_connection_answers_nothing_for_5_seconds_leaves() {
 }
 
 /// A client sends no intents for twice [`SILENCE`], but reads each state, and so answers each ping
-/// of the server: it stays in the game, and its fighter stands in each state.
+/// of the server: it stays in the game, and its player stands in each state, as a spectator.
 #[tokio::test]
 async fn a_client_that_sends_no_intents_but_answers_the_pings_stays_in_the_game() {
   let address = started().await;
   let mut socket = connected(address).await;
   let start = Instant::now();
-  let fighter = joined(&mut socket, 1).await;
+  let fighter = joined(&mut socket).await;
   until(&mut socket, |state| {
     assert_eq!(ids(state), BTreeSet::from([fighter]), "{:?}", start.elapsed());
     start.elapsed() >= SILENCE * 2
@@ -808,7 +880,7 @@ async fn a_client_that_sends_no_intents_but_answers_the_pings_stays_in_the_game(
 #[tokio::test]
 async fn a_client_of_another_version_gets_a_refusal_and_its_connection_ends() {
   let mut socket = connected(started().await).await;
-  assert_eq!(hello(&mut socket, VERSION + 1, 1).await, Answer::Refused(Refusal::Version));
+  assert_eq!(hello(&mut socket, VERSION + 1).await, Answer::Refused(Refusal::Version));
   let rest: Vec<_> = timeout(LIMIT, socket.collect()).await.expect("the connection ends in time");
   assert!(matches!(rest.as_slice(), [Ok(Message::Close(None))]), "{rest:?}");
 }
@@ -842,7 +914,7 @@ async fn the_server_listens_on_the_address_of_its_command_line() {
       }
     };
     if let Some(mut socket) = timeout(LIMIT, listened).await.expect("the server listens in time") {
-      assert_eq!(joined(&mut socket, 1).await, Id(1));
+      assert_eq!(joined(&mut socket).await, Id(1));
       return;
     }
   }
@@ -857,7 +929,7 @@ async fn a_connection_that_is_no_websocket_ends_and_plays_no_fighter() {
   let mut answer = Vec::new();
   timeout(LIMIT, raw.read_to_end(&mut answer)).await.expect("in time").expect("the server ends it");
   let mut socket = connected(address).await;
-  let fighter = joined(&mut socket, 1).await;
+  let fighter = joined(&mut socket).await;
   assert_eq!(fighter, Id(2));
   until(&mut socket, |state| ids(state) == BTreeSet::from([fighter])).await;
 }
@@ -996,12 +1068,13 @@ async fn a_change_of_the_mode_or_of_the_map_by_the_creator_keeps_the_kills_and_s
   let (mut one, creator) = signed(address, "One").await;
   lobby(&mut one).await;
   entered(&mut one, &create("Mine")).await;
-  let (mut two, _) = signed(address, "Two").await;
+  let (mut two, other) = signed(address, "Two").await;
   lobby(&mut two).await;
   entered(&mut two, &Client::Join(RoomId(1))).await;
-  let aim = [START[0] + 100.0, START[1] - 60.0];
+  let side = paired((&mut one, creator), (&mut two, other), RoomId(1)).await;
+  let aim = aimed(&side, creator);
   let firing = Intents { keys: [false; 5], aim, button: true, slot: 2, role: 3 };
-  send(&mut one, &Client::Intents(Steps { sequence: 1, intents: [firing; REPEATS] })).await;
+  send(&mut one, &Client::Intents(Steps { sequence: 2, intents: [firing; REPEATS] })).await;
   until(&mut one, |state| fighters(&state.shared)[&creator].kills == 1).await;
   let changes = [
     (Change::Mode(Mode::TeamDeathMatch), Line::ChangedMode(creator), [RED, BLUE], 0),
@@ -1025,8 +1098,9 @@ async fn a_change_of_the_mode_or_of_the_map_by_the_creator_keeps_the_kills_and_s
   }
 }
 
-/// A room plays the mode of its settings: in a mode of teams, its creator is blue, and the player
-/// who enters next red, and in another mode no fighter has a team.
+/// A room plays the mode of its settings: in a mode of teams, the fighter that its creator asks
+/// first is blue, and the fighter that the player who enters next asks then is red, and in
+/// another mode no fighter has a team.
 #[tokio::test]
 async fn a_room_plays_the_mode_of_its_settings_with_its_teams() {
   let address = started().await;
@@ -1045,7 +1119,9 @@ async fn a_room_plays_the_mode_of_its_settings_with_its_teams() {
     let (mut two, other) = signed(address, &format!("Two{id}")).await;
     lobby(&mut two).await;
     entered(&mut two, &Client::Join(RoomId(id))).await;
-    let both = until(&mut one, |state| ids(state).len() == 2).await;
+    fight(&mut one, creator, 1, 1).await;
+    fight(&mut two, other, 1, 1).await;
+    let both = until(&mut one, |state| fighters(&state.shared).len() == 2).await;
     let all = fighters(&both.shared);
     assert_eq!([creator, other].map(|id| all[&id].team), teams, "{mode:?}");
   }

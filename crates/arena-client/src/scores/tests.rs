@@ -51,21 +51,25 @@ fn board(players: &[Player], me: u32, step: u64, room: &str) -> Board {
     .map(|(player, id)| Member { id: Id(id), name: player.name.to_owned() })
     .collect();
   let mut world = World::new(FIRST, Seeded::new(1));
-  for (player, id) in players.iter().zip(1..).filter(|(player, _)| player.role > 0) {
+  for (player, id) in players.iter().zip(1..) {
     assert!(world.add(Id(id), player.role));
   }
-  let mut fighters = world.fighters().clone();
+  let (mut fighters, mut spectators) = (world.fighters().clone(), world.spectators().clone());
   for (player, id) in players.iter().zip(1..) {
     if let Some(fighter) = fighters.get_mut(&Id(id)) {
       (fighter.kills, fighter.deaths, fighter.points) =
         (player.kills, player.deaths, player.points);
       fighter.down_time = u32::from(player.down) * 2;
     }
+    if let Some(spectator) = spectators.get_mut(&Id(id)) {
+      (spectator.kills, spectator.deaths, spectator.points) =
+        (player.kills, player.deaths, player.points);
+    }
   }
   let names: BTreeMap<Id, String> =
     roster.iter().map(|member| (member.id, member.name.clone())).collect();
   let settings = Settings::new(room.to_owned());
-  Board::new(&settings, step, (Id(me), &roster), (&fighters, &names))
+  Board::new(&settings, step, (Id(me), &roster), (&fighters, &spectators, &names))
 }
 
 /// The parts of `board` on a window of 2880 by 1800 pixels.
@@ -206,6 +210,31 @@ fn a_fighter_that_is_down_shows_grey_and_a_player_with_no_fighter_as_a_spectator
     [("3", 29.4), ("Cid", 46.4), ("Spectator", 342.9), ("0", 478.4), ("0", 517.9), ("0", 615.4)];
   wanted.extend(row(150.0, false, cid, (RANKED, WHITE)));
   assert_eq!(shown(&board(&players, 1, 0, "Quiet Harbor")).split_off(12), wanted);
+}
+
+/// The spectators come after each fighter, also a fighter with fewer kills, the most kills first,
+/// each with Spectator and the kills, the deaths and the score that he holds in the round.
+#[test]
+fn the_spectators_come_last_with_what_they_hold_in_the_round() {
+  let players = [
+    Player { role: 0, ..player("Ann", 4, 2, 30) },
+    player("Bob", 1, 0, 10),
+    Player { role: 0, ..player("Cid", 6, 1, 0) },
+    player("Dan", 0, 1, -50),
+  ];
+  let bob =
+    [("1", 29.4), ("Bob", 46.4), ("Ninja", 342.9), ("1", 478.4), ("0", 517.9), ("1", 615.4)];
+  let mut wanted = row(100.0, true, bob, (WHITE, WHITE));
+  let dan =
+    [("2", 29.4), ("Dan", 46.4), ("Ninja", 342.9), ("0", 478.4), ("1", 517.9), ("-5", 608.4)];
+  wanted.extend(row(125.0, false, dan, (RANKED, WHITE)));
+  let cid =
+    [("3", 29.4), ("Cid", 46.4), ("Spectator", 342.9), ("6", 478.4), ("1", 517.9), ("0", 615.4)];
+  wanted.extend(row(150.0, false, cid, (RANKED, WHITE)));
+  let ann =
+    [("4", 29.4), ("Ann", 46.4), ("Spectator", 342.9), ("4", 478.4), ("2", 517.9), ("3", 615.4)];
+  wanted.extend(row(175.0, false, ann, (RANKED, WHITE)));
+  assert_eq!(shown(&board(&players, 2, 0, "Quiet Harbor")).split_off(12), wanted);
 }
 
 /// A name or a room too long for its place ends with "…", as long as it fits with it.

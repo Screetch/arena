@@ -41,7 +41,8 @@ impl<C: Chance> World<C> {
   /// of the top, a fall out of the world and a take of a pack of death count for nobody.
   ///
   /// In [`Mode::TeamDeathMatchNoRespawn`] and [`Mode::LastManStanding`], whatever the limit, a
-  /// fighter that dies stays down until the next round, as [`Mode::stays`] says, and the step of
+  /// fighter that dies stays down, then becomes a [`Spectator`] until the next round, as
+  /// [`Mode::stays`] says, and the step of
   /// a death after which few enough fighters stand ends the round. In
   /// [`Mode::TeamDeathMatchNoRespawn`], when the red team has no fighter alive, the blue team wins
   /// the round and gets 1 point, else when the blue team has none, the red team does, so the blue
@@ -64,13 +65,16 @@ impl<C: Chance> World<C> {
   /// effects, the drops in flight and the takes of packs end, and the packs place again at that
   /// step, as the first check of a new world does, so that the round starts at the next step with
   /// its packs, whatever the step of the end is among the syncs. The new round sets to 0 the kills
-  /// and the deaths of each fighter in [`Mode::DeathMatch`] and [`Mode::LastManStanding`], and the
-  /// points of each team in [`Mode::TeamDeathMatch`], and a fighter that stayed down rises then. It
+  /// and the deaths of each fighter and of each [`Spectator`] in [`Mode::DeathMatch`] and
+  /// [`Mode::LastManStanding`], and the points of each team in [`Mode::TeamDeathMatch`], and the
+  /// fighter of each spectator who asked a role, as one that stayed down in a mode with no respawn,
+  /// rises then in the role that he asked last, in the order of the ids among the fighters. It
   /// sets nothing else to 0: the points of each fighter go on in each mode. The stuck shots and
   /// the stains stay: they are marks of the map that no fighter owns, as a fighter that leaves
   /// leaves its stuck shots, so the next round plays on the map as the last one left it.
   ///
   /// [`SPAWNS`]: super::SPAWNS
+  /// [`Spectator`]: super::Spectator
   pub fn end_rounds_at(&mut self, kills: u32) {
     self.state.limit = Some(kills);
   }
@@ -160,11 +164,19 @@ impl<C: Chance> World<C> {
   /// [`World::end_rounds_at`] says, and ends the pause.
   pub(super) fn restart(&mut self) {
     self.started.push(Start::Round);
-    let State { fighters, chance, shots, bursts, packs, mode, team_points, pause, .. } =
-      &mut self.state;
+    for id in self.asked() {
+      let fighter = self.entering(id);
+      self.state.fighters.insert(id, fighter);
+    }
+    let State {
+      fighters, spectators, chance, shots, bursts, packs, mode, team_points, pause, ..
+    } = &mut self.state;
     let tallies = matches!(mode, Mode::DeathMatch | Mode::LastManStanding);
     for fighter in fighters.values_mut() {
       fighter.renew(tallies, &mut *chance);
+    }
+    for spectator in spectators.values_mut().filter(|_| tallies) {
+      (spectator.kills, spectator.deaths) = (0, 0);
     }
     if *mode == Mode::TeamDeathMatch {
       *team_points = TeamPoints::default();

@@ -1,0 +1,198 @@
+//! The spectators of a world: their entry, their first role, and what they change in a round.
+
+use super::super::{Change, Id, Intents, Line, Mode, Placing, SPAWNS, Seeded, Start, Team, World};
+use crate::clip::FPS;
+use crate::map::FIRST;
+
+const WATCHER: Id = Id(9);
+
+fn asking(role: u8) -> Intents {
+  Intents { keys: [false; 5], aim: [0.0; 2], button: false, slot: 1, role }
+}
+
+/// A world in `mode` with the fighters `fighters`, each of the role 1, then the spectator
+/// [`WATCHER`].
+fn world(mode: Mode, fighters: u32) -> World<Seeded> {
+  let mut world = World::new(FIRST, Seeded::new(1));
+  world.play(mode);
+  for id in 1..=fighters {
+    assert!(world.add(Id(id), 1));
+  }
+  assert!(world.add(WATCHER, 0));
+  world
+}
+
+/// Puts the fighter `id` out of the world through its bottom, while it is a fighter.
+fn fall(world: &mut World<Seeded>, id: u32) {
+  if let Some(fighter) = world.state.fighters.get_mut(&Id(id)) {
+    fighter.y = 99_999.0;
+  }
+}
+
+/// Plays steps until the step that starts a new round, and gives the count of steps and whether
+/// the spectator stood at each step before it.
+fn to_the_next_round(world: &mut World<Seeded>) -> (u32, bool) {
+  let (mut steps, mut stood) = (0, true);
+  loop {
+    steps += 1;
+    if world.frame().contains(&Start::Round) {
+      return (steps, stood);
+    }
+    stood &= world.spectators().contains_key(&WATCHER) && !world.fighters().contains_key(&WATCHER);
+  }
+}
+
+/// A player that enters with the role 0 is a spectator, with no fighter, no team and nothing
+/// counted, and a role out of 0 to 3 or an id that a player holds adds nothing. While he asks no
+/// role, the steps leave him a spectator. At the step after he asks the role 2, his fighter
+/// enters in that role with its first weapon, its full life, the protection and the energy of a
+/// rise and no death counted, at a spawn of the team with fewer fighters, from which it falls in
+/// that step, and the spectator ends.
+#[test]
+#[expect(clippy::float_cmp, reason = "a fighter that rises stands at the x of its spawn exactly")]
+fn a_player_enters_as_a_spectator_and_his_first_role_enters_at_once() {
+  let mut world = world(Mode::TeamDeathMatch, 3);
+  assert!(!world.add(WATCHER, 0) && !world.add(WATCHER, 1) && !world.add(Id(10), 4));
+  let watcher = &world.spectators()[&WATCHER];
+  assert_eq!((watcher.role(), watcher.kills, watcher.deaths, watcher.score()), (0, 0, 0, 0));
+  assert!(!world.fighters().contains_key(&WATCHER));
+  for _ in 0..49 {
+    world.frame();
+  }
+  assert!(world.intend(WATCHER, asking(4)) && world.spectators().contains_key(&WATCHER));
+  world.frame();
+  assert_eq!(world.spectators()[&WATCHER].role(), 0);
+  assert!(world.intend(WATCHER, asking(2)));
+  assert_eq!(world.spectators()[&WATCHER].role(), 2);
+  world.frame();
+  assert!(world.spectators().is_empty());
+  let fighter = &world.fighters()[&WATCHER];
+  let seen = (fighter.role, fighter.weapon, fighter.life, fighter.safe, fighter.energy);
+  assert_eq!(seen, (2, 4, 150, 10, 99.0));
+  assert_eq!((fighter.team, fighter.deaths, fighter.points), (Some(Team::Red), 0, 0));
+  assert!(Team::Red.spawns().iter().any(|&[x, _]| x == fighter.x), "{fighter:?}");
+}
+
+/// In [`Mode::LastManStanding`] and [`Mode::TeamDeathMatchNoRespawn`], a spectator that asks a
+/// role while the fighters still fight for the round stays a spectator through the round and the
+/// pause at its end, and his fighter enters at the step that starts the next round. With fewer
+/// fighters than a death needs to end the round, as one alone in [`Mode::LastManStanding`] or no
+/// fighter of the red team in [`Mode::TeamDeathMatchNoRespawn`], no round plays, and he enters
+/// at once.
+#[test]
+fn a_spectator_waits_for_the_next_round_in_a_mode_with_no_respawn() {
+  for (mode, teams, ended) in [
+    (Mode::LastManStanding, None, Line::Won(Id(1))),
+    (Mode::TeamDeathMatchNoRespawn, Some(Team::Red), Line::TeamWon(Team::Blue)),
+  ] {
+    let mut world = world(mode, 3);
+    assert!(world.intend(WATCHER, asking(3)));
+    world.frame();
+    assert!(world.spectators().contains_key(&WATCHER), "{mode:?}");
+    fall(&mut world, 2);
+    if mode == Mode::LastManStanding {
+      fall(&mut world, 3);
+    }
+    let lines: Vec<Start> = world.frame();
+    assert_eq!(lines.last(), Some(&Start::Line(ended)), "{mode:?}");
+    assert_eq!(to_the_next_round(&mut world), (mode.pause() * FPS - 1, true), "{mode:?}");
+    let fighter = &world.fighters()[&WATCHER];
+    assert_eq!((fighter.role, fighter.life, fighter.team), (3, 100, teams), "{mode:?}");
+  }
+  for mut world in [world(Mode::LastManStanding, 1), world(Mode::TeamDeathMatchNoRespawn, 1)] {
+    assert!(world.intend(WATCHER, asking(1)));
+    world.frame();
+    assert!(world.spectators().is_empty() && world.fighters()[&WATCHER].life == 100);
+  }
+}
+
+/// In [`Mode::DeathMatch`], a spectator that asks a role during the pause that a change of the
+/// map starts stays a spectator until the step that starts the next round, where his fighter
+/// enters with the others.
+#[test]
+fn a_spectator_waits_for_the_next_round_during_the_pause() {
+  let mut world = world(Mode::DeathMatch, 2);
+  world.change(Id(1), Change::Map(FIRST));
+  world.frame();
+  assert!(world.intend(WATCHER, asking(1)));
+  assert_eq!(to_the_next_round(&mut world), (20 * FPS - 1, true));
+  let fighter = &world.fighters()[&WATCHER];
+  assert_eq!((fighter.role, fighter.life, fighter.team), (1, 100, None));
+  assert!(SPAWNS.contains(&[fighter.x, fighter.y]));
+}
+
+/// A spectator changes nothing of a world: a bout of 600 steps in each mode, with the packs on the
+/// spots, the falls and the deaths that end its rounds, gives the same fighters, shots, packs,
+/// lines and team points with a spectator as with none, so he takes no hit and no pack, draws no
+/// chance, and counts in no end of a round. He counts nothing.
+#[test]
+fn a_spectator_takes_no_hit_and_no_pack_and_counts_in_no_end_of_a_round() {
+  for mode in [
+    Mode::DeathMatch,
+    Mode::TeamDeathMatch,
+    Mode::TeamDeathMatchNoRespawn,
+    Mode::CaptureTheFlag,
+    Mode::LastManStanding,
+  ] {
+    let bout = |watched: bool| {
+      let mut world = World::new(FIRST, Seeded::new(1));
+      world.play(mode);
+      world.place(Placing::Spots);
+      world.end_rounds_at(1);
+      for id in 1..=3 {
+        assert!(world.add(Id(id), id.try_into().expect("a role")));
+      }
+      assert!(!watched || world.add(WATCHER, 0));
+      let fighter = world.state.fighters.get_mut(&Id(3)).expect("the fighter stands");
+      (fighter.x, fighter.y) = (900.0, 1749.0);
+      fighter.intents = Intents { slot: 2, button: true, aim: [200.0, 1700.0], ..fighter.intents };
+      let mut lines = Vec::new();
+      for step in 1..=600 {
+        if step % 200 == 1 {
+          fall(&mut world, 2);
+        }
+        lines.extend(world.frame().into_iter().filter(|start| matches!(start, Start::Line(_))));
+      }
+      let state = world.state();
+      (
+        state.fighters.clone(),
+        state.shots.clone(),
+        world.packs().to_vec(),
+        lines,
+        state.team_points,
+      )
+    };
+    let (with, without) = (bout(true), bout(false));
+    assert!(!with.3.is_empty(), "{mode:?}");
+    assert_eq!(with, without, "{mode:?}");
+  }
+}
+
+#[test]
+fn a_spectator_who_leaves_takes_his_place_out_of_the_world() {
+  let mut world = world(Mode::DeathMatch, 1);
+  assert!(world.remove(WATCHER) && !world.remove(WATCHER) && world.spectators().is_empty());
+  assert!(!world.intend(WATCHER, asking(1)));
+}
+
+/// In [`Mode::LastManStanding`], a fighter whose player asks no role, as the role 0, becomes a
+/// spectator after its death with its kill, its death and its points, and stays one at the next
+/// round, which sets his kills and his deaths to 0, as for a fighter, and keeps his points.
+#[test]
+fn a_spectator_who_asks_no_role_stays_one_and_the_new_round_counts_his_kills_again() {
+  let mut world = world(Mode::LastManStanding, 3);
+  assert!(world.remove(WATCHER));
+  let killer = world.state.fighters.get_mut(&Id(1)).expect("the fighter stands");
+  (killer.kills, killer.intents.role) = (1, 0);
+  fall(&mut world, 1);
+  for _ in 0..100 {
+    world.frame();
+  }
+  let benched = &world.spectators()[&Id(1)];
+  assert_eq!((benched.role(), benched.kills, benched.deaths, benched.points), (0, 1, 1, -50));
+  fall(&mut world, 2);
+  to_the_next_round(&mut world);
+  assert!(!world.fighters().contains_key(&Id(1)));
+  let watcher = &world.spectators()[&Id(1)];
+  assert_eq!((watcher.kills, watcher.deaths, watcher.points), (0, 0, -50));
+}

@@ -122,14 +122,16 @@ impl<T: Transport> Stage<T> {
     }
   }
 
-  /// The pointer of the system, or none over the play, which shows the pointer of the game.
+  /// The pointer of the system, or none over the play of a fighter, which shows the pointer of the
+  /// game. A spectator has no pointer of the game, so the pointer of the system shows over his
+  /// play.
   pub fn cursor(&self) -> Option<Cursor> {
     match self.showing() {
       Showing::Login(_) => Some(Cursor::Default),
       Showing::Lobby(lobby, _) => Some(lobby.cursor()),
       Showing::Creation(creation, _) => Some(creation.cursor()),
       Showing::Menu(menu, ..) => Some(menu.cursor()),
-      Showing::Play => None,
+      Showing::Play => self.play.watching().then_some(Cursor::Default),
     }
   }
 
@@ -242,8 +244,10 @@ impl<T: Transport> Stage<T> {
 
   /// Plays the frame at `now` seconds, and gives what the play shows at the quality of the graphics
   /// that the player chose. A play that ends shows the sign-in screen with its reason, and a name
-  /// that the server changed shows there as a fault. The figures of the lit cards of the menu move
-  /// at each step that the frame plays. The menu hides the scores of the room.
+  /// that the server changed shows there as a fault. A player who enters a room enters it as a
+  /// spectator, and the menu opens at once on the cards of the classes, as Escape opens it. The
+  /// figures of the lit cards of the menu move at each step that the frame plays. The menu hides
+  /// the scores of the room.
   pub fn frame(&mut self, now: f64) -> Shown {
     let mut shown = self.play.frame(now, self.options.quality);
     if let Some(why) = self.play.ended() {
@@ -265,6 +269,10 @@ impl<T: Transport> Stage<T> {
     }
     if self.play.roster().is_none() {
       self.menu = None;
+    }
+    if self.play.entered() {
+      self.menu = Some(Menu::default());
+      self.play.away();
     }
     if let (Some(menu), Some(roster)) = (&mut self.menu, self.play.roster()) {
       menu.tick();

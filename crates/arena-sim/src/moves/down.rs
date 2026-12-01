@@ -25,7 +25,7 @@ pub const SPAWNS: [[f64; 2]; 9] = {
 };
 
 /// The steps that a fighter stays down.
-const DOWN: u32 = 100;
+pub(super) const DOWN: u32 = 100;
 
 /// The protection of a fighter that rises.
 const SAFE: u32 = 10;
@@ -36,7 +36,8 @@ const RISEN: f64 = 99.0;
 impl<C: Chance> Turn<'_, C> {
   /// Kills a fighter that left the world through its bottom or its top, with no killer and with
   /// its line of the log, puts a fighter at 0 life down, and makes a fighter that was down for
-  /// [`DOWN`] steps rise, unless the mode of the world keeps it down until the next round. The
+  /// [`DOWN`] steps rise. A mode that keeps a fighter down until the next round makes it a
+  /// spectator at the end of the step of its [`DOWN`]th step down, so it never rises here. The
   /// pause at the end of a round stops the count of the steps down.
   pub(super) fn cycle(&mut self) {
     let (height, fighter) = (f64::from(self.map.height), &mut *self.fighter);
@@ -58,9 +59,6 @@ impl<C: Chance> Turn<'_, C> {
     }
     if fighter.down_time < DOWN {
       fighter.down_time += u32::from(!self.paused);
-      return;
-    }
-    if self.stays {
       return;
     }
     fighter.rise(&mut *self.chance);
