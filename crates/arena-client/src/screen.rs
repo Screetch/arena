@@ -684,7 +684,7 @@ mod tests {
   use arena_sim::clip::Clip;
   use arena_sim::map::FIRST;
   use arena_sim::moves::{Id, Line};
-  use winit::keyboard::Key;
+  use winit::keyboard::{Key, KeyCode, NamedKey, PhysicalKey};
 
   use super::{Layer, Map, Pen, Placed, Pose, Screen, marked, units};
   use crate::cells::{Glyph, Look, Patch};
@@ -811,7 +811,7 @@ mod tests {
 
   /// The events that the test of the parts that the screen that creates a room draws again plays,
   /// in their order.
-  fn events() -> [Event; 20] {
+  fn events() -> [Event; 23] {
     let blink: Event = |creation, _, _| (0..20).for_each(|_| creation.tick());
     [
       |_, _, _| {},
@@ -836,6 +836,15 @@ mod tests {
       |creation, _, _| {
         creation.press([205.0, 150.0]);
         creation.release([205.0, 150.0]);
+      },
+      |creation, _, _| {
+        creation.press([575.0, 115.0]);
+        creation.release([575.0, 115.0]);
+      },
+      |creation, _, _| creation.point([575.0, 177.0]),
+      |creation, _, _| {
+        creation.press([575.0, 177.0]);
+        creation.release([575.0, 177.0]);
       },
       |creation, _, _| creation.refuse(Declined::Full),
       |_, hall, _| {
@@ -894,13 +903,15 @@ mod tests {
   /// text of the field, its caret and the name in the row of the room of the player for a key;
   /// none when the caret blinks off and the caret when it blinks on; START when the pointer comes
   /// over it, START and Cancel when it moves to Cancel, then the edge of a list and the part that
-  /// the pointer left for each list that opens, and the edge of Packs alone for the fixed list
-  /// Mode, which keeps its look, and none for Map; the edge of Players when the pointer comes over
-  /// it and when it presses it; the back, the frame and the 7 rows of the values when the list
-  /// opens; the two rows that the light leaves and takes; the edge and the value of the list, the
-  /// count of the row and the summary for a new value; the refusal; the name and the count of the
-  /// new room of the server; each part but the texts, which move, for a new size of the window;
-  /// and none for a frame with no change.
+  /// the pointer left for each list that the pointer comes over, and the edge of Mode alone for the
+  /// fixed list Map, which keeps its look; the edge of Players when the pointer comes over it and
+  /// when it presses it; the back, the frame and the 7 rows of the values when the list opens; the
+  /// two rows that the light leaves and takes; the edge and the value of the list, the count of the
+  /// row and the summary for a new value; the edge of Mode, the back, the frame and the 5 rows of
+  /// the modes when that list opens; the two rows that the light leaves and takes; the edge and the
+  /// value of Mode, the rule, the code of the row and the summary for a new mode; the refusal; the
+  /// name and the count of the new room of the server; each part but the texts, which move, for a
+  /// new size of the window; and none for a frame with no change.
   #[test]
   fn each_event_of_the_screen_that_creates_a_room_draws_again_only_the_parts_that_it_changes() {
     let gpu = Gpu::held();
@@ -914,12 +925,12 @@ mod tests {
       }));
     }
     let (parts, pixels): (Vec<usize>, Vec<u32>) = counts.into_iter().unzip();
-    assert_eq!(parts, [33, 0, 3, 0, 1, 1, 2, 2, 2, 2, 1, 0, 1, 1, 9, 2, 4, 1, 2, 27, 0]);
+    assert_eq!(parts, [33, 0, 3, 0, 1, 1, 2, 2, 2, 2, 2, 1, 1, 1, 9, 2, 4, 8, 2, 5, 1, 2, 27, 0]);
     assert_eq!(
       pixels,
       [
-        5_441_697, 0, 234_314, 0, 260, 49_500, 90_312, 42_181, 2_458, 2_458, 1_089, 0, 1_369,
-        1_369, 282_722, 70_982, 34_007, 81, 110_049, 5_441_263, 0
+        5_441_697, 0, 234_314, 0, 260, 49_500, 90_312, 42_181, 2_458, 2_458, 2_458, 1_089, 1_369,
+        1_369, 282_722, 70_982, 34_007, 284_648, 95_950, 47_160, 81, 110_049, 5_441_263, 0
       ]
     );
   }
@@ -938,7 +949,7 @@ mod tests {
   type Felt = fn(&mut Menu, &mut Seat);
 
   fn roster(room: &Seat) -> Roster<'_> {
-    Roster { me: Player(room.me), players: &room.players, role: room.role }
+    Roster { me: Player(room.me), players: &room.players, role: room.role, mode: Mode::DeathMatch }
   }
 
   /// The events that the test of the parts that the menu draws again plays first, in their order.
@@ -999,7 +1010,7 @@ mod tests {
 
   /// The events that the test of the parts that the menu draws again plays after [`felt`], in
   /// their order.
-  fn then() -> [Felt; 17] {
+  fn then() -> [Felt; 21] {
     [
       |menu, room| menu.point([106.0, 112.0], roster(room)),
       |menu, room| menu.point([214.0, 112.0], roster(room)),
@@ -1017,6 +1028,20 @@ mod tests {
       |menu, room| menu.point([400.0, 207.0], roster(room)),
       |menu, room| menu.point([600.0, 207.0], roster(room)),
       |menu, room| menu.point([400.0, 241.0], roster(room)),
+      |menu, room| {
+        let mut options = room.options;
+        menu.press([400.0, 241.0], roster(room));
+        menu.release([400.0, 241.0], roster(room), &mut options);
+      },
+      |menu, room| menu.point([400.0, 285.0], roster(room)),
+      |menu, _| {
+        menu.key(PhysicalKey::Code(KeyCode::ArrowDown), &Key::Named(NamedKey::ArrowDown));
+      },
+      |menu, room| {
+        let mut options = room.options;
+        menu.press([400.0, 285.0], roster(room));
+        menu.release([400.0, 285.0], roster(room), &mut options);
+      },
       |menu, room| menu.point([600.0, 241.0], roster(room)),
       |menu, room| menu.press([600.0, 241.0], roster(room)),
       |menu, _| *menu = Menu::default(),
@@ -1059,11 +1084,14 @@ mod tests {
   /// and the three figures when the drag lets go at the value that it sets, since they draw at the
   /// quality of the graphics; each part of the room when the
   /// player is its creator again; the back of each row that the pointer comes over or leaves, and
-  /// none for a list; Change map and Change mode as the pointer comes over each and leaves it, and
-  /// Change mode down; the figure of the warrior, Change mode, Kick and the backs of the two rows
-  /// whose choice goes back to the first row when Escape closes the menu and opens it again; each
-  /// part and each figure but the texts for a new size of the window; and none for a frame with no
-  /// change.
+  /// none for the list of the map, which holds one map; Change map as the pointer comes over it,
+  /// and Change map and the edge of the list of the modes as it moves to that list; the edge, the
+  /// back, the frame and the 5 rows of the modes when the list opens; the two rows that the light
+  /// leaves and takes, for the pointer and for an arrow; the edge and the value of the list for a
+  /// new mode; Change mode over and down; the figure of the warrior, Change mode, the value of the
+  /// list of the modes, Kick and the backs of the two rows whose choice goes back to the first row
+  /// when Escape closes the menu and opens it again; each part and each figure but the texts for a
+  /// new size of the window; and none for a frame with no change.
   #[test]
   fn each_event_of_the_menu_draws_again_only_the_parts_that_it_changes() {
     let gpu = Gpu::held();
@@ -1085,7 +1113,7 @@ mod tests {
       parts,
       [
         115, 0, 1, 1, 2, 0, 2, 2, 2, 1, 1, 1, 2, 3, 1, 20, 1, 1, 10, 7, 9, 12, 1, 10, 12, 12, 1, 1,
-        3, 20, 2, 2, 1, 1, 1, 1, 1, 5, 69, 0
+        3, 20, 2, 2, 1, 1, 2, 8, 2, 2, 2, 1, 1, 6, 69, 0
       ]
     );
     assert_eq!(
@@ -1093,8 +1121,8 @@ mod tests {
       [
         756_215, 0, 49_500, 49_500, 90_312, 0, 45_068, 5_481, 5_481, 1_225, 1_225, 4_256, 1_954,
         32_707, 30_160, 445_432, 103_298, 103_298, 66_533, 44_932, 45_175, 66_776, 36_300, 40_974,
-        81_412, 67_839, 1_225, 1_225, 108_900, 333_614, 1_954, 1_458, 729, 28_652, 28_652, 28_652,
-        28_652, 97_659, 778_048, 0
+        81_412, 67_839, 1_225, 1_225, 108_900, 333_614, 1_954, 1_458, 729, 28_652, 30_021, 343_707,
+        115_142, 58_066, 57_861, 28_652, 28_652, 154_431, 778_048, 0
       ]
     );
   }

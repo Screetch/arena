@@ -34,7 +34,7 @@ pub use log::Line;
 pub use modes::{Mode, Team, TeamPoints};
 pub use packs::{Pack, PackKind, Placing, Take, Taking};
 use packs::{Packs, SYNC};
-pub use round::Change;
+pub use round::{Change, PER_KILL};
 use shot::{HOLD, Kind, Launch, Recoil};
 pub use shot::{Impact, Shot};
 pub use spectators::Spectator;
@@ -45,8 +45,9 @@ use crate::map::Map;
 /// The roles of a fighter.
 pub const ROLES: RangeInclusive<u8> = 1..=3;
 
-/// The point of the map where a fighter starts, at its feet.
-pub const START: [f64; 2] = [200.0, 1750.0];
+/// The point of the map where a new fighter stands, at its feet, until the rise that puts it at a
+/// spawn.
+pub(crate) const START: [f64; 2] = [200.0, 1750.0];
 
 const RAD: f64 = PI / 180.0;
 const SIDE: f64 = 20.0;
@@ -721,6 +722,11 @@ impl<C> State<C> {
     self.tick
   }
 
+  /// The mode whose rules the state plays.
+  pub fn mode(&self) -> Mode {
+    self.mode
+  }
+
   /// The points of each team, as [`World::end_rounds_at`] says.
   pub fn team_points(&self) -> TeamPoints {
     self.team_points
@@ -812,24 +818,18 @@ impl<C: Chance> World<C> {
     &self.drops
   }
 
-  /// Adds the player `id` in `role`: a fighter of the role from 1 to 3, with the first weapon of
-  /// its role, at [`START`], in the team with fewer fighters in a mode of teams, and in the blue
-  /// team on a tie, or with the role 0 a [`Spectator`]. Says whether he came: a role out of 0 to 3,
-  /// or an id that a fighter or a spectator holds, adds nothing.
-  pub fn add(&mut self, id: Id, role: u8) -> bool {
+  /// Adds the player `id` as a [`Spectator`], whose intents then ask the role of his fighter, as
+  /// [`World::frame`] says. Says whether he came: an id that a fighter or a spectator holds adds
+  /// nothing.
+  pub fn add(&mut self, id: Id) -> bool {
     let State { fighters, spectators, .. } = &self.state;
-    if role > *ROLES.end() || fighters.contains_key(&id) || spectators.contains_key(&id) {
+    if fighters.contains_key(&id) || spectators.contains_key(&id) {
       return false;
     }
     let entries =
       fighters.values().map(|one| one.entry).chain(spectators.values().map(|one| one.entry));
     let entry = entries.map(|entry| entry + 1).max().unwrap_or(0);
-    if role == 0 {
-      self.state.spectators.insert(id, Spectator::new(entry));
-    } else {
-      let fighter = Fighter { team: self.joined(), entry, ..Fighter::new(role) };
-      self.state.fighters.insert(id, fighter);
-    }
+    self.state.spectators.insert(id, Spectator::new(entry));
     true
   }
 

@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 
+use super::super::tests::fighting;
 use super::{Mode, Team, TeamPoints};
 use crate::clip::FPS;
 use crate::map::FIRST;
@@ -33,7 +34,7 @@ fn a_fighter_that_enters_joins_the_team_with_fewer_fighters() {
   let mut world = World::new(FIRST, Seeded::new(1));
   world.play(Mode::TeamDeathMatch);
   for id in [ME, Id(2), Id(3)] {
-    assert!(world.add(id, 1));
+    fighting(&mut world, id, 1);
   }
   assert_eq!(teams(&world), [(1, BLUE), (2, RED), (3, BLUE)]);
 }
@@ -46,12 +47,15 @@ fn a_fighter_that_enters_joins_the_team_with_fewer_fighters() {
 fn a_change_to_a_mode_of_teams_splits_the_fighters_in_their_order_of_entry() {
   let mut world = World::new(FIRST, Seeded::new(1));
   for id in [3, 1, 2, 4, 5] {
-    assert!(world.add(Id(id), 1));
+    fighting(&mut world, Id(id), 1);
   }
   assert_eq!(teams(&world), [(1, None), (2, None), (3, None), (4, None), (5, None)]);
   world.change(Id(3), Change::Mode(Mode::TeamDeathMatch));
   assert_eq!(teams(&world), [(1, RED), (2, BLUE), (3, RED), (4, BLUE), (5, BLUE)]);
-  assert!(world.add(Id(6), 1) && world.add(Id(7), 1) && world.remove(ME) && world.add(Id(8), 1));
+  fighting(&mut world, Id(6), 1);
+  fighting(&mut world, Id(7), 1);
+  assert!(world.remove(ME));
+  fighting(&mut world, Id(8), 1);
   let entered = [(2, BLUE), (3, RED), (4, BLUE), (5, BLUE), (6, RED), (7, BLUE), (8, RED)];
   assert_eq!(teams(&world), entered);
   let split = [(2, RED), (3, RED), (4, RED), (5, BLUE), (6, BLUE), (7, BLUE), (8, BLUE)];
@@ -66,7 +70,7 @@ fn a_change_to_a_mode_of_teams_splits_the_fighters_in_their_order_of_entry() {
     assert_eq!(teams(&world), wanted, "{mode:?}");
   }
   world.change(Id(3), Change::Mode(Mode::LastManStanding));
-  assert!(world.add(Id(9), 1));
+  fighting(&mut world, Id(9), 1);
   assert_eq!(world.fighters()[&Id(9)].team, None);
 }
 
@@ -79,7 +83,9 @@ fn a_shot_strikes_a_foe_and_passes_through_a_fighter_of_its_team() {
   let strike = |near: Id, far: Id| {
     let mut world = World::new(FIRST, Seeded::new(1));
     world.play(Mode::TeamDeathMatch);
-    assert!(world.add(ME, 3) && world.add(Id(2), 1) && world.add(Id(3), 1));
+    fighting(&mut world, ME, 3);
+    fighting(&mut world, Id(2), 1);
+    fighting(&mut world, Id(3), 1);
     let me = placed(&mut world, ME, [820.0, 1750.0]);
     me.intents = Intents { slot: 2, button: true, aim: [950.0, 1700.0], ..me.intents };
     placed(&mut world, near, [900.0, 1749.0]);
@@ -113,7 +119,8 @@ fn a_shot_strikes_a_foe_and_passes_through_a_fighter_of_its_team() {
 fn a_fighter_of_a_team_falls_and_rises_at_a_spawn_of_its_team() {
   let mut world = World::new(FIRST, Seeded::new(1));
   world.play(Mode::TeamDeathMatch);
-  assert!(world.add(ME, 1) && world.add(Id(2), 2));
+  fighting(&mut world, ME, 1);
+  fighting(&mut world, Id(2), 2);
   let (mut copy, mut rises, mut lines) = (None::<World<Seeded>>, Vec::new(), Vec::new());
   for step in 1..=360 {
     let fall = |world: &mut World<Seeded>| {
@@ -164,7 +171,7 @@ fn a_fighter_of_a_team_falls_and_rises_at_a_spawn_of_its_team() {
 fn a_pack_of_death_kills_a_fighter_of_a_team() {
   let mut world = World::new(FIRST, Seeded::new(1));
   world.play(Mode::CaptureTheFlag);
-  assert!(world.add(ME, 1));
+  fighting(&mut world, ME, 1);
   world.place(Placing::Air(PackKind::Doom));
   while world.packs().is_empty() {
     world.frame();
@@ -252,7 +259,10 @@ fn bout(mode: Mode, limit: u32, steps: u32) -> (Vec<Logged>, World<Seeded>) {
   let mut world = World::new(FIRST, Seeded::new(1));
   world.play(mode);
   world.end_rounds_at(limit);
-  assert!(world.add(ME, 3) && world.add(Id(2), 1) && world.add(Id(3), 1) && world.add(Id(4), 1));
+  fighting(&mut world, ME, 3);
+  fighting(&mut world, Id(2), 1);
+  fighting(&mut world, Id(3), 1);
+  fighting(&mut world, Id(4), 1);
   let me = placed(&mut world, ME, [820.0, 1750.0]);
   me.intents = Intents { slot: 2, button: true, aim: [950.0, 1700.0], ..me.intents };
   placed(&mut world, Id(2), [900.0, 1749.0]);
@@ -340,7 +350,8 @@ fn a_new_round_sets_to_0_what_its_mode_says() {
   ];
   for (mode, (kills, deaths), teams) in wanted {
     let mut world = World::new(FIRST, Seeded::new(1));
-    assert!(world.add(ME, 1) && world.add(Id(2), 2));
+    fighting(&mut world, ME, 1);
+    fighting(&mut world, Id(2), 2);
     world.state.team_points = TeamPoints { blue: 30, red: 2 };
     world.play(mode);
     assert_eq!(world.state().team_points(), TeamPoints::default(), "{mode:?}");
@@ -371,7 +382,8 @@ fn a_kill_by_a_red_fighter_wins_the_round_for_the_red_team() {
   let mut world = World::new(FIRST, Seeded::new(1));
   world.play(Mode::TeamDeathMatch);
   world.end_rounds_at(1);
-  assert!(world.add(ME, 3) && world.add(Id(2), 1));
+  fighting(&mut world, ME, 3);
+  fighting(&mut world, Id(2), 1);
   world
     .state
     .fighters
@@ -426,7 +438,7 @@ impl Bout<'_> {
     world.play(self.mode);
     let places = [[820.0, 1750.0], [900.0, 1749.0], [4450.0, 1569.0], [4450.0, 1569.0]];
     for ((id, &team), place) in (1..).zip(self.teams).zip(places) {
-      assert!(world.add(Id(id), if id == 1 { 3 } else { 1 }));
+      fighting(&mut world, Id(id), if id == 1 { 3 } else { 1 });
       placed(&mut world, Id(id), place).team = team;
     }
     let me = world.state.fighters.get_mut(&ME).expect("the fighter 1 stands");
@@ -507,7 +519,7 @@ fn a_fighter_that_dies_in_a_mode_with_no_respawn_becomes_a_spectator_until_the_n
     let mut world = World::new(FIRST, Seeded::new(1));
     world.play(mode);
     for id in 1..=4 {
-      assert!(world.add(Id(id), 1));
+      fighting(&mut world, Id(id), 1);
     }
     placed(&mut world, Id(4), [4450.0, 99_999.0]);
     world.frame();
@@ -688,7 +700,7 @@ fn a_round_won_pauses_20_seconds_and_the_next_round_starts_at_its_end() {
   let mut world = World::new(FIRST, Seeded::new(1));
   world.end_rounds_at(1);
   for (id, role) in [(1, 3), (2, 1), (3, 1)] {
-    assert!(world.add(Id(id), role));
+    fighting(&mut world, Id(id), role);
   }
   let me = placed(&mut world, ME, [820.0, 1750.0]);
   me.intents = Intents { slot: 2, button: true, aim: [950.0, 1700.0], ..me.intents };
@@ -767,7 +779,8 @@ fn a_fighter_takes_no_action_in_the_pause() {
 fn numb_through_the_pause(mode: Mode, seconds: u32) {
   let mut world = World::new(FIRST, Seeded::new(1));
   world.play(mode);
-  assert!(world.add(ME, 1) && world.add(Id(2), 1));
+  fighting(&mut world, ME, 1);
+  fighting(&mut world, Id(2), 1);
   let line = if mode == Mode::LastManStanding {
     placed(&mut world, Id(2), [4450.0, 99_999.0]);
     Line::Won(ME)
@@ -823,7 +836,8 @@ fn a_flight_out_of_the_top_and_a_pack_of_death_give_no_point_to_a_team() {
   let mut world = World::new(FIRST, Seeded::new(1));
   world.play(Mode::TeamDeathMatch);
   world.end_rounds_at(1);
-  assert!(world.add(ME, 3) && world.add(Id(2), 1));
+  fighting(&mut world, ME, 3);
+  fighting(&mut world, Id(2), 1);
   assert_eq!(teams(&world), [(1, BLUE), (2, RED)]);
   world.place(Placing::Air(PackKind::Doom));
   while world.packs().is_empty() {
@@ -857,7 +871,8 @@ fn deathmatch_ends_a_round_at_the_limit_of_kills_exactly() {
     let mut world = World::new(FIRST, Seeded::new(1));
     world.play(from);
     world.end_rounds_at(if from == Mode::DeathMatch { 5 } else { limit });
-    assert!(world.add(ME, 3) && world.add(Id(2), 1));
+    fighting(&mut world, ME, 3);
+    fighting(&mut world, Id(2), 1);
     let me = placed(&mut world, ME, [820.0, 1750.0]);
     me.intents = Intents { slot: 2, button: true, aim: [950.0, 1700.0], ..me.intents };
     placed(&mut world, Id(2), [900.0, 1749.0]);
@@ -899,7 +914,7 @@ fn a_kill_after_the_win_of_its_step_counts_for_no_mode() {
   world.play(Mode::TeamDeathMatch);
   world.end_rounds_at(1);
   for (id, role, team) in [(1, 3, BLUE), (2, 1, RED), (3, 1, RED)] {
-    assert!(world.add(Id(id), role));
+    fighting(&mut world, Id(id), role);
     world.state.fighters.get_mut(&Id(id)).expect("the fighter stands").team = team;
   }
   let me = placed(&mut world, ME, [820.0, 1750.0]);

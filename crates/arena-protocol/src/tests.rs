@@ -56,13 +56,14 @@ fn play(world: &mut World<Seeded>, step: u32) -> Vec<Start> {
 }
 
 /// A world of [`FIGHTERS`] fighters in two teams after `steps` steps of a brawl, among heals in the
-/// air, and what each step started.
+/// air, and what each step started. Each player enters as a spectator, and his fighter enters at
+/// the first step, whose intents ask its role.
 fn brawl(steps: u32) -> (World<Seeded>, Vec<Vec<Start>>) {
   let mut world = World::new(FIRST, Seeded::new(11));
   world.play(Mode::CaptureTheFlag);
   world.place(Placing::Air(PackKind::Heal));
   for id in 1..=FIGHTERS {
-    assert!(world.add(Id(id), role(id)));
+    assert!(world.add(Id(id)));
   }
   let starts = (0..steps).map(|step| play(&mut world, step)).collect();
   let teams = world.fighters().values().map(|fighter| fighter.team);
@@ -264,9 +265,10 @@ fn the_format_of_this_version_keeps_its_bytes() {
     let mut world = World::new(FIRST, Seeded::new(11));
     world.play(mode);
     for id in 1..=FIGHTERS {
-      assert!(world.add(Id(id), role(id)));
+      assert!(world.add(Id(id)) && world.intend(Id(id), intents(id, 0)));
     }
-    assert!(world.add(Id(FIGHTERS + 1), 0));
+    assert!(world.add(Id(FIGHTERS + 1)));
+    world.frame();
     let lines = [Line::Killed { by: Id(1), of: Id(2) }, Line::TeamWon(Team::Blue), Line::Ended];
     let starts = vec![vec![Start::Round], lines.into_iter().map(Start::Line).collect()];
     assert!(world.spectators().contains_key(&Id(FIGHTERS + 1)), "{mode:?}");
@@ -277,7 +279,7 @@ fn the_format_of_this_version_keeps_its_bytes() {
   let (clients, servers) = messages();
   bytes.extend(clients.iter().flat_map(Client::encode));
   bytes.extend(servers.iter().filter(|m| !matches!(m, Server::State(_))).flat_map(Server::encode));
-  assert_eq!((VERSION, digest(&bytes)), (23, 0x9eed_9960_0ad4_6d5b));
+  assert_eq!((VERSION, digest(&bytes)), (23, 0x6e5d_0bdb_7e5c_3afe));
 }
 
 #[test]
@@ -302,7 +304,7 @@ fn a_world_rebuilt_from_a_decoded_state_steps_as_the_world_of_the_server() {
 /// in the map reach their most, stays under [`MOST`] bytes.
 #[test]
 fn the_state_of_10_fighters_that_each_fire_stays_under_its_bound() {
-  let (mut world, mut starts) = brawl(0);
+  let (mut world, mut starts) = brawl(1);
   let (mut most, mut fired) = (0, BTreeSet::new());
   for step in 0..1600 {
     starts.push(play(&mut world, step));

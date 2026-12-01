@@ -91,7 +91,7 @@ impl Room {
   /// Adds the player `id` under `name`, as a spectator of the world, whose intents ask the role of
   /// his fighter. No player of the world holds the id, since the hall checks it.
   pub(crate) fn enter(&mut self, id: Id, name: &str) {
-    self.world.add(id, 0);
+    self.world.add(id);
     self.players.push(Player { id, name: name.to_owned(), queue: Queue::default() });
   }
 

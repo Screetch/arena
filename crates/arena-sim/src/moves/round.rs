@@ -14,7 +14,7 @@ use crate::map::Map;
 const DEATH: i64 = 50;
 
 /// The points that a kill in [`Mode::TeamDeathMatch`] gives to the team of its killer.
-const PER_KILL: u32 = 10;
+pub const PER_KILL: u32 = 10;
 
 /// The tenths of a point that the killer of the last fighter to fall in
 /// [`Mode::LastManStanding`] gets: 100 points.

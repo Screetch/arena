@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use arena_protocol::{Member, Settings};
 use arena_sim::map::FIRST;
-use arena_sim::moves::{Id, Seeded, World};
+use arena_sim::moves::{Id, Intents, Seeded, World};
 
 use super::{Board, board_at, button, button_at, clock, over};
 use crate::font::{Family, Font};
@@ -52,8 +52,11 @@ fn board(players: &[Player], me: u32, step: u64, room: &str) -> Board {
     .collect();
   let mut world = World::new(FIRST, Seeded::new(1));
   for (player, id) in players.iter().zip(1..) {
-    assert!(world.add(Id(id), player.role));
+    let asking =
+      Intents { keys: [false; 5], aim: [0.0; 2], button: false, slot: 1, role: player.role };
+    assert!(world.add(Id(id)) && world.intend(Id(id), asking));
   }
+  world.frame();
   let (mut fighters, mut spectators) = (world.fighters().clone(), world.spectators().clone());
   for (player, id) in players.iter().zip(1..) {
     if let Some(fighter) = fighters.get_mut(&Id(id)) {

@@ -4,6 +4,7 @@
 //! parts that draw it on the stage, from its top left corner, in its units, as the lobby does.
 
 use arena_protocol::{Declined, KILLS, LIMITS, MapId, Mode, ROOM_NAME_MOST, Settings};
+use arena_sim::moves::PER_KILL;
 use winit::keyboard::{Key, NamedKey};
 
 use crate::font::{Family, Font};
@@ -47,6 +48,8 @@ const ROWS_TOP: f64 = 352.0;
 const SHOWN: usize = 2;
 const SUMMARY: [f64; 2] = [28.25, 428.0];
 const HELP: [f64; 2] = [28.25, 450.0];
+const NOTE_LINE: &str =
+  "One map for now. The team modes split the room in two halves, blue and red.";
 const HELP_LINE: &str = "START creates the room and puts you in it. Cancel goes back to the lobby.";
 /// The height of a value of an open list.
 const VALUE_ROW: f64 = 20.0;
@@ -64,8 +67,8 @@ const ERROR: [u8; 3] = [0xe0, 0x31, 0x31];
 const LIST_TOP: [u8; 3] = [0x26, 0x26, 0x26];
 const LIST_BOTTOM: [u8; 3] = [0x1b, 0x1b, 0x1b];
 pub(crate) const LIST_EDGE: [u8; 3] = [0x55, 0x55, 0x55];
-const LIST_OVER: [u8; 3] = [0x80, 0x55, 0x55];
-const LIST_DOWN: [u8; 3] = [0x76, 0x34, 0x34];
+pub(crate) const LIST_OVER: [u8; 3] = [0x80, 0x55, 0x55];
+pub(crate) const LIST_DOWN: [u8; 3] = [0x76, 0x34, 0x34];
 const LIST_INK: [u8; 3] = [0xe6, 0xe6, 0xe6];
 const FIXED_INK: [u8; 3] = [0x8a, 0x8a, 0x8a];
 const ARROW_INK: [u8; 3] = [0xcc, 0xcc, 0xcc];
@@ -73,8 +76,34 @@ const VALUES_BACK: [u8; 3] = [0x1b, 0x1b, 0x1b];
 const LIT: [u8; 3] = [0x76, 0x34, 0x34];
 const CHOSEN: [u8; 3] = [0x2c, 0x2c, 0x2c];
 
-/// The modes that a room can play.
-pub(crate) const MODES: [Mode; 1] = [Mode::DeathMatch];
+/// The modes that a room can play, in the order in which the lists show them.
+pub(crate) const MODES: [Mode; 5] = [
+  Mode::DeathMatch,
+  Mode::TeamDeathMatch,
+  Mode::TeamDeathMatchNoRespawn,
+  Mode::CaptureTheFlag,
+  Mode::LastManStanding,
+];
+
+/// What a key does to an open list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Steer {
+  /// The list closes.
+  Close,
+  /// The value of the index is lit.
+  Light(usize),
+  /// The value of the index is chosen, and the list closes.
+  Choose(usize),
+}
+
+/// How a list shows: its line and its arrow `faded` to 30 percent, its value grey while it is
+/// `fixed`, and its edge of a width and a colour.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Shade {
+  pub(crate) faded: bool,
+  pub(crate) fixed: bool,
+  pub(crate) edge: (f64, [u8; 3]),
+}
 
 /// The screen that creates a room: the name and the settings that the player chose, and the
 /// parts of it under the pointer.
@@ -138,13 +167,10 @@ impl Creation {
   pub fn key(&mut self, key: &Key, plain: bool) -> Option<Choice> {
     self.blink = 0;
     if let Some((list, lit)) = self.open {
-      let last = list.values().len() - 1;
-      match key {
-        Key::Named(NamedKey::Escape) => self.open = None,
-        Key::Named(NamedKey::ArrowDown) => self.open = Some((list, (lit + 1).min(last))),
-        Key::Named(NamedKey::ArrowUp) => self.open = Some((list, lit.saturating_sub(1))),
-        Key::Named(NamedKey::Enter) => return self.choose(Some(Target::Value(list, lit))),
-        _ => {}
+      match steer(key, lit, list.values().len()) {
+        Steer::Close => self.open = None,
+        Steer::Light(lit) => self.open = Some((list, lit)),
+        Steer::Choose(value) => return self.choose(Some(Target::Value(list, value))),
       }
       return None;
     }
@@ -241,7 +267,9 @@ impl Creation {
     parts.push(alone(help, &width));
     parts.extend(self.field(width));
     parts.extend(List::ALL.into_iter().flat_map(|list| self.list(list)));
-    parts.extend(self.open.into_iter().flat_map(|(list, light)| self.values(list, light)));
+    parts.extend(self.open.into_iter().flat_map(|(list, light)| {
+      values(list.rect(), &list.values(), self.chosen[list as usize], light)
+    }));
     parts
   }
 
@@ -304,12 +332,9 @@ impl Creation {
     let inside =
       |[x, y, w, h]: [f64; 4]| (x..=x + w).contains(&at[0]) && (y..=y + h).contains(&at[1]);
     if let Some((list, _)) = self.open
-      && inside(list.dropped())
+      && let Some(value) = under(list.rect(), list.values().len(), at)
     {
-      let top = list.dropped()[1];
-      let values = list.values();
-      let below = (1_u32..).take_while(|&row| at[1] >= top + VALUE_ROW * f64::from(row));
-      return Some(Target::Value(list, below.count().min(values.len() - 1)));
+      return Some(Target::Value(list, value));
     }
     if inside(START) {
       Some(Target::Start)
@@ -365,34 +390,56 @@ impl Creation {
       (false, true, ..) | (false, false, true, true) => (1.5, LIST_DOWN),
       (false, false, true, false) => (1.5, LIST_OVER),
     };
-    combo(list.rect(), &list.values()[self.chosen[list as usize]], fixed, edge)
+    let shade = Shade { faded: fixed, fixed, edge };
+    combo(list.rect(), &list.values()[self.chosen[list as usize]], shade)
   }
+}
 
-  /// The parts of the values of the open `list`: their back, each value in its row, the chosen
-  /// value in its own colour and the value `light` lit, and their frame over the rows. Each row is
-  /// a part of its own, so that a move of the light draws only the two rows that it changes.
-  fn values(&self, list: List, light: usize) -> Vec<Part> {
-    let rect @ [x, top, w, h] = list.dropped();
-    let mut parts = vec![Part { rect, marks: vec![Mark::Fill { rect, colour: VALUES_BACK }] }];
-    for ((index, value), row) in list.values().iter().enumerate().zip(0_u32..) {
-      let y = top + VALUE_ROW * f64::from(row);
-      let back = if index == light {
-        Some(LIT)
-      } else {
-        (index == self.chosen[list as usize]).then_some(CHOSEN)
-      };
-      let shown = [x, y, w, VALUE_ROW];
-      let mut marks: Vec<Mark> =
-        back.map(|colour| Mark::Fill { rect: shown, colour }).into_iter().collect();
-      let ink = if index == light { WHITE } else { LIST_INK };
-      marks.push(text(value, [x + 6.0, y + VALUE_ROW / 2.0 + 0.5], 12.0, ink, Anchor::Middle));
-      parts.push(Part { rect: shown, marks });
-    }
-    let frame =
-      Mark::Frame { rect: [x + 0.5, top + 0.5, w - 1.0, h - 1.0], width: 1.0, colour: LIST_EDGE };
-    parts.push(Part { rect, marks: vec![frame] });
-    parts
+/// What `key` does to an open list of `count` values whose value `light` is lit: Escape closes it,
+/// the arrows move the light, Enter chooses the lit value, and each other key keeps the light.
+pub(crate) fn steer(key: &Key, light: usize, count: usize) -> Steer {
+  match key {
+    Key::Named(NamedKey::Escape) => Steer::Close,
+    Key::Named(NamedKey::ArrowDown) => Steer::Light((light + 1).min(count - 1)),
+    Key::Named(NamedKey::ArrowUp) => Steer::Light(light.saturating_sub(1)),
+    Key::Named(NamedKey::Enter) => Steer::Choose(light),
+    _ => Steer::Light(light),
   }
+}
+
+/// The index of the value under `at` of the open list of `count` values of the box `rect`, whose
+/// rectangle holds its edges, as [`dropped`] places it.
+pub(crate) fn under(rect: [f64; 4], count: usize, at: [f64; 2]) -> Option<usize> {
+  let [x, top, w, h] = dropped(rect, count);
+  if !((x..=x + w).contains(&at[0]) && (top..=top + h).contains(&at[1])) {
+    return None;
+  }
+  let below = (1_u32..).take_while(|&row| at[1] >= top + VALUE_ROW * f64::from(row));
+  Some(below.count().min(count - 1))
+}
+
+/// The parts of the open list of `shown` values of the box `rect`, as [`dropped`] places it: their
+/// back, each value in its row, the value `chosen` in its own colour and the value `light` lit, and
+/// their frame over the rows. Each row is a part of its own, so that a move of the light draws only
+/// the two rows that it changes.
+pub(crate) fn values(rect: [f64; 4], shown: &[String], chosen: usize, light: usize) -> Vec<Part> {
+  let all @ [x, top, w, h] = dropped(rect, shown.len());
+  let mut parts =
+    vec![Part { rect: all, marks: vec![Mark::Fill { rect: all, colour: VALUES_BACK }] }];
+  for ((index, value), row) in shown.iter().enumerate().zip(0_u32..) {
+    let y = top + VALUE_ROW * f64::from(row);
+    let back = if index == light { Some(LIT) } else { (index == chosen).then_some(CHOSEN) };
+    let place = [x, y, w, VALUE_ROW];
+    let mut marks: Vec<Mark> =
+      back.map(|colour| Mark::Fill { rect: place, colour }).into_iter().collect();
+    let ink = if index == light { WHITE } else { LIST_INK };
+    marks.push(text(value, [x + 6.0, y + VALUE_ROW / 2.0 + 0.5], 12.0, ink, Anchor::Middle));
+    parts.push(Part { rect: place, marks });
+  }
+  let frame =
+    Mark::Frame { rect: [x + 0.5, top + 0.5, w - 1.0, h - 1.0], width: 1.0, colour: LIST_EDGE };
+  parts.push(Part { rect: all, marks: vec![frame] });
+  parts
 }
 
 impl List {
@@ -408,11 +455,6 @@ impl List {
       Self::Mode => [475.0, 104.0, 200.0, 22.0],
       Self::Map => [475.0, 140.0, 200.0, 22.0],
     }
-  }
-
-  /// The rectangle of the values of the open list.
-  fn dropped(self) -> [f64; 4] {
-    dropped(self.rect(), self.values().len())
   }
 
   /// The values of the list, as it shows them.
@@ -443,11 +485,11 @@ impl List {
   }
 }
 
-/// The parts of a list on `rect` that shows `value`: its box, with the line and the arrow at its
-/// right end, faded for a list that holds one value alone, which is `fixed`, its `edge` of a width
-/// and a colour, and its value, grey for a fixed list. Each is a part of its own, so that a look
-/// draws only the edge and a choice only the value. The line and the arrow lie apart from the edge.
-pub(crate) fn combo(rect: [f64; 4], value: &str, fixed: bool, edge: (f64, [u8; 3])) -> [Part; 3] {
+/// The parts of a list on `rect` that shows `value` in its `shade`: its box, with the line and the
+/// arrow at its right end, its edge, and its value. Each is a part of its own, so that a look draws
+/// only the edge and a choice only the value. The line and the arrow lie apart from the edge.
+pub(crate) fn combo(rect: [f64; 4], value: &str, shade: Shade) -> [Part; 3] {
+  let Shade { faded, fixed, edge } = shade;
   let [x, y, w, h] = rect;
   let arrow = x + w - 22.0;
   let opener = vec![
@@ -464,7 +506,7 @@ pub(crate) fn combo(rect: [f64; 4], value: &str, fixed: bool, edge: (f64, [u8; 3
   let ink = if fixed { FIXED_INK } else { LIST_INK };
   let back = vec![
     Mark::Gradient { rect, radius: LIST_RADIUS, top: LIST_TOP, bottom: LIST_BOTTOM },
-    Mark::Faded { opacity: if fixed { 0.3 } else { 1.0 }, marks: opener },
+    Mark::Faded { opacity: if faded { 0.3 } else { 1.0 }, marks: opener },
   ];
   let line = Mark::Stroke {
     segments: outline([x + 0.5, y + 0.5, w - 1.0, h - 1.0], LIST_RADIUS),
@@ -493,7 +535,7 @@ fn ground() -> Part {
   let mut marks = backdrop("Set up your room, then click START !");
   marks.extend(LABELS.map(|(words, at, size)| text(words, at, size, HEAD, Anchor::Baseline)));
   marks.push(text("Escape menu", COMMANDS, 13.0, WHITE, Anchor::Baseline));
-  marks.push(text("One mode and one map for now.", NOTE, 12.0, NOTE_INK, Anchor::Baseline));
+  marks.push(text(NOTE_LINE, NOTE, 12.0, NOTE_INK, Anchor::Baseline));
   marks.push(text("Your room in the list:", PREVIEW, 13.5, HEAD, Anchor::Baseline));
   marks.extend(HEADS.map(|(words, at)| text(words, at, 13.5, HEAD, Anchor::Baseline)));
   marks.push(Mark::Fill { rect: FIELD, colour: FIELD_BACK });
@@ -515,9 +557,29 @@ fn preview(settings: &Settings, hall: &Hall) -> Vec<Part> {
   mine.into_iter().chain(others).collect()
 }
 
-/// The rule of `mode` with its limit of `kills`, which each mode plays.
+/// The rule of `mode`, with the limit of `kills` of the room where the rule names it.
 fn rule(mode: Mode, kills: u8) -> String {
-  format!("{}: the first fighter to {kills} kills wins the round.", mode.name())
+  let name = mode.name();
+  match mode {
+    Mode::DeathMatch => {
+      format!("{name}: each fighter plays alone, and the first to {kills} kills wins the round.")
+    }
+    Mode::TeamDeathMatch => {
+      let most = u32::from(kills) * PER_KILL;
+      format!(
+        "{name}: blue against red, {PER_KILL} points a kill; the first team to {most} points wins."
+      )
+    }
+    Mode::TeamDeathMatchNoRespawn => {
+      format!("{name}: the dead wait for the next round; the last team standing wins.")
+    }
+    Mode::CaptureTheFlag => {
+      format!("{name}: bring the flag of the other team to your base; each capture is a point.")
+    }
+    Mode::LastManStanding => {
+      format!("{name}: each fighter alone, with no respawn; the last one alive ends the round.")
+    }
+  }
 }
 
 /// The settings in one line, under the preview.
@@ -525,8 +587,10 @@ fn summary(settings: &Settings) -> String {
   let packs = if settings.packs { "yes" } else { "no" };
   let map = settings.map.map().map_or("", |(name, _)| name);
   format!(
-    "Players {}   ·   Kills {}   ·   Health packs {packs}   ·   {map}",
-    settings.limit, settings.kills
+    "Players {}   ·   Kills {}   ·   Health packs {packs}   ·   {}   ·   {map}",
+    settings.limit,
+    settings.kills,
+    settings.mode.name()
   )
 }
 

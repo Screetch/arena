@@ -12,7 +12,7 @@ use arena_sim::clip::{Clip, Effect};
 use arena_sim::map::FIRST;
 use arena_sim::moves::{
   Change, Cue, Fighter, Flagged, Id, Impact, Intents, Key, Line, Pack, PackKind, Placing, SPAWNS,
-  START, Seeded, Shot, Spawn, Start, Take, Taking, Team, World,
+  Seeded, Shot, Spawn, Start, Take, Taking, Team, World,
 };
 
 use super::fake::{End, Faults, Net, Script};
@@ -81,11 +81,23 @@ fn sent(session: &Scripted) -> Vec<Client> {
 fn idle() -> Intents {
   Intents {
     keys: [false; 5],
-    aim: [START[0] + 100.0, START[1] - 60.0],
+    aim: [SPAWNS[0][0] + 100.0, SPAWNS[0][1] - 109.0],
     button: false,
     slot: 1,
     role: 1,
   }
+}
+
+/// Adds the player `id` to `world`, as a spectator who asks `role`, so that his fighter enters at
+/// the next step. Says whether he came.
+fn joins(world: &mut World<Seeded>, id: Id, role: u8) -> bool {
+  world.add(id) && world.intend(id, Intents { role, ..idle() })
+}
+
+/// Adds the players 4 and 5 to `world`, as spectators who ask the roles 1 and 2, so that their
+/// fighters enter at the next step. Says whether they came.
+fn entered(world: &mut World<Seeded>) -> bool {
+  joins(world, Id(4), 1) && joins(world, Id(5), 2)
 }
 
 fn holding(key: Key) -> Intents {
@@ -134,8 +146,10 @@ fn connected(net: &Rc<RefCell<Net>>) -> Session<End> {
   session
 }
 
-/// A session on `net` that got its first state, after `steps` steps of the client.
+/// A session on `net` that got its first state, after `steps` steps of the client, whose fighter
+/// rose at the first of the [`SPAWNS`] before it connected, unless it stood there.
 fn seen(net: &Rc<RefCell<Net>>, steps: u32) -> Session<End> {
+  net.borrow_mut().rise_at(ME, 1, SPAWNS[0]);
   let mut session = connected(net);
   for _ in 0..steps {
     play(&mut session, net, idle());
@@ -305,9 +319,10 @@ fn a_kick_and_a_change_go_to_the_server_from_a_room_and_a_refusal_waits_for_the_
   let map = arena_protocol::Change::Map(MapId(0));
   session.kick(Id(2));
   session.change(map);
-  assert_eq!(sent(&session), []);
+  assert_eq!((sent(&session), session.mode()), (vec![], None));
   session.ask(Asked::Quick);
   hear(&mut session, message(&Server::Entered(room())));
+  assert_eq!(session.mode(), Some(Mode::DeathMatch));
   sent(&session);
   let mode = arena_protocol::Change::Mode(Mode::DeathMatch);
   session.kick(Id(2));
@@ -455,7 +470,8 @@ fn after_the_server_disagrees_the_client_comes_back_to_the_state_of_the_server()
 fn the_other_fighters_move_between_two_states_about_100_ms_in_the_past_and_jump_when_they_warp() {
   const OTHER: Id = Id(9);
   let net = Net::new(Faults::default());
-  assert!(net.borrow_mut().world().add(OTHER, 1));
+  net.borrow_mut().rise_at(OTHER, 1, SPAWNS[0]);
+  let risen = net.borrow_mut().world().state().step();
   let mut session = connected(&net);
   let (mut fighters, mut halves, mut whole, mut jumps) = (Vec::new(), 0, 0, 0);
   let mut last: Option<(f64, usize)> = None;
@@ -466,7 +482,7 @@ fn the_other_fighters_move_between_two_states_about_100_ms_in_the_past_and_jump_
     let Some(scene) = session.scene() else { continue };
     let ids: Vec<Id> = scene.fighters.keys().copied().collect();
     assert_eq!(ids, [ME, OTHER]);
-    let at = usize::try_from(state_of(&session).state().step()).expect("a small step");
+    let at = usize::try_from(state_of(&session).state().step() - risen).expect("a small step");
     assert!(step < 20 || at + 4 <= fighters.len(), "the shown step stays 100 ms behind the server");
     let (shown, from, to) = (&scene.fighters[&OTHER], &fighters[at - 1], fighters.get(at + 1));
     let trails = scene.effects.iter().filter(|spawn| spawn.by == OTHER);
@@ -510,11 +526,11 @@ fn the_end_of_a_round_logs_the_win_and_shows_each_fighter_at_once_where_it_rose(
   {
     let mut server = net.borrow_mut();
     server.world().end_rounds_at(1);
-    assert!(server.world().add(OTHER, 1));
+    server.rise_at(OTHER, 1, SPAWNS[0]);
     server.name(OTHER, "Other");
   }
-  let mut session = connected(&net);
-  let aim = [START[0] + 100.0, START[1] - 60.0];
+  let mut session = seen(&net, 10);
+  let aim = [SPAWNS[0][0] + 100.0, SPAWNS[0][1] - 109.0];
   let firing = Intents { keys: [false; 5], aim, button: true, slot: 2, role: 3 };
   let mut won = false;
   for _ in 0..1400 {
@@ -553,11 +569,11 @@ fn the_predicted_fighter_of_the_player_shows_at_the_point_where_the_server_raise
   {
     let mut server = net.borrow_mut();
     server.world().end_rounds_at(1);
-    assert!(server.world().add(OTHER, 1));
+    server.rise_at(OTHER, 1, SPAWNS[0]);
     server.name(OTHER, "Other");
   }
-  let mut session = connected(&net);
-  let aim = [START[0] + 100.0, START[1] - 60.0];
+  let mut session = seen(&net, 10);
+  let aim = [SPAWNS[0][0] + 100.0, SPAWNS[0][1] - 109.0];
   let firing = Intents { keys: [false; 5], aim, button: true, slot: 2, role: 3 };
   let mut wounded = false;
   for step in 0..1400 {
@@ -584,7 +600,7 @@ fn a_change_of_the_mode_logs_its_line_and_moves_no_fighter() {
   let net = Net::new(Faults::default());
   {
     let mut server = net.borrow_mut();
-    assert!(server.world().add(FOE, 1));
+    server.rise_at(FOE, 1, SPAWNS[0]);
     server.name(FOE, "Other");
   }
   let mut session = connected(&net);
@@ -610,7 +626,7 @@ fn a_change_of_the_mode_logs_its_line_and_moves_no_fighter() {
 
 /// An effect that the fighter of the player starts.
 fn air_jump(by: Id) -> Start {
-  let at = [START[0], START[1]];
+  let at = [SPAWNS[0][0], SPAWNS[0][1]];
   let (rotation, scale_y, wounded, early, impact) = (0.0, 1.0, None, false, None);
   Start::Effect(Cue { effect: Effect::AirJump, at, rotation, scale_y, by, wounded, early, impact })
 }
@@ -672,7 +688,7 @@ fn doom(id: u32, by: Id) -> Start {
 fn started(starts: Vec<Vec<Start>>, kept: &[u32]) -> Scripted {
   let mut session = welcomed(true);
   let mut world = World::new(FIRST, Seeded::new(1));
-  assert!(world.add(Id(4), 1) && world.add(Id(5), 2));
+  assert!(entered(&mut world));
   let names = BTreeMap::from([(Id(4), "Hello".to_owned()), (Id(5), "Other".to_owned())]);
   let state = |world: &World<Seeded>, starts, names: BTreeMap<Id, String>| {
     let shared = Shared { world: world.state().clone(), starts, names };
@@ -761,7 +777,7 @@ fn a_line_keeps_the_name_of_a_fighter_that_left_the_game() {
 fn the_lines_of_the_first_state_of_a_room_enter_the_log_at_once() {
   let mut session = welcomed(true);
   let mut world = World::new(FIRST, Seeded::new(1));
-  assert!(world.add(Id(4), 1) && world.add(Id(5), 2));
+  assert!(entered(&mut world));
   world.frame();
   world.frame();
   let killed = Start::Line(Line::Killed { by: Id(4), of: Id(5) });
@@ -856,14 +872,16 @@ fn bomber(far: f64, at: [f64; 2], step: u32, thrown: &mut Option<u32>) -> Intent
 fn a_stunned_fighter_shows_the_same_side_label_and_arm_on_each_client() {
   const THROWER: Id = Id(9);
   let net = Net::new(Faults::default());
-  assert!(net.borrow_mut().world().add(THROWER, 1));
+  net.borrow_mut().rise_at(THROWER, 1, SPAWNS[0]);
+  net.borrow_mut().rise_at(ME, 1, SPAWNS[0]);
+  let risen = usize::try_from(net.borrow_mut().world().state().step()).expect("a small step");
   let (mut mine, mut other) = (connected(&net), Session::new(Net::end(&net)));
   other.join("Other", true);
   let (mut poses, mut stun, mut thrown) = (Vec::new(), Vec::new(), None);
   let (mut seen, mut states) = (BTreeSet::new(), BTreeSet::new());
   for step in 0..200 {
     let fighters = net.borrow_mut().world().fighters().clone();
-    let [x, y] = fighters.get(&ME).map_or(START, |me| [me.x, me.y]);
+    let [x, y] = fighters.get(&ME).map_or(SPAWNS[0], |me| [me.x, me.y]);
     let throw = bomber(fighters[&THROWER].x - x, [x, y], step, &mut thrown);
     assert!(net.borrow_mut().world().intend(THROWER, throw));
     let intents = if mine.me().is_some_and(|it| it.stunned != 0) {
@@ -897,7 +915,8 @@ fn a_stunned_fighter_shows_the_same_side_label_and_arm_on_each_client() {
     let Some(scene) = other.scene() else { continue };
     let Some(shown) = scene.fighters.get(&ME) else { continue };
     let at = usize::try_from(state_of(&other).state().step()).expect("a small step");
-    assert_eq!(Some(pose(shown)), poses[at - 1], "step {step}: the other client at the step {at}");
+    let recorded = &poses[at - 1 - risen];
+    assert_eq!(Some(pose(shown)), *recorded, "step {step}: the other client at the step {at}");
     if state_of(&other).fighters()[&ME].stunned != 0 {
       seen.insert(at);
     }
@@ -920,7 +939,7 @@ fn a_stunned_fighter_shows_the_same_side_label_and_arm_on_each_client() {
 fn a_step_after_a_long_gap_shows_the_last_state_with_no_old_veil_or_effect() {
   let mut session = welcomed(true);
   let mut world = World::new(FIRST, Seeded::new(1));
-  assert!(world.add(Id(4), 1) && world.add(Id(5), 2));
+  assert!(entered(&mut world));
   let names = BTreeMap::from([(Id(4), "Hello".to_owned()), (Id(5), "Other".to_owned())]);
   let old = match hit(Id(5), Some(Id(4))) {
     Start::Effect(cue) => Start::Effect(Cue { at: [300.0, 1700.0], ..cue }),
@@ -1009,6 +1028,7 @@ const LATE: u64 = 20;
 fn raid(role: u8) -> (Rc<RefCell<Net>>, Vec<Option<Mine>>) {
   let net = Net::new(Faults { delay: 4, spread: 2, loss: 0.1 });
   net.borrow_mut().world().place(Placing::Air(PackKind::Heal));
+  net.borrow_mut().rise_at(ME, role, SPAWNS[0]);
   let mut session = connected(&net);
   let (mut shown, mut stopped) = (vec![None], None);
   for step in 0..800 {
@@ -1122,7 +1142,7 @@ fn a_pack_that_another_fighter_takes_first_plays_the_take_of_that_fighter() {
   const OTHER: Id = Id(9);
   let net = Net::new(Faults { delay: 8, spread: 0, loss: 0.0 });
   net.borrow_mut().world().place(Placing::Spots);
-  assert!(net.borrow_mut().world().add(OTHER, 1));
+  net.borrow_mut().rise_at(OTHER, 1, SPAWNS[0]);
   let mut session = seen(&net, 20);
   let first = sequence(&session) + 1;
   let mut frames = Vec::new();
@@ -1230,7 +1250,7 @@ fn strike(
     let fighters = predicted(session).fighters().iter();
     fighters.filter(|&(&id, _)| id != ME).map(|(_, fighter)| fighter.life).collect()
   };
-  let aim = [START[0] + 100.0, START[1] - 60.0];
+  let aim = [SPAWNS[0][0] + 100.0, SPAWNS[0][1] - 109.0];
   let mut shown = Vec::new();
   for step in 0..60 {
     let button = firing.contains(&step);
@@ -1268,10 +1288,10 @@ fn hits(net: &Rc<RefCell<Net>>) -> Vec<u64> {
 #[test]
 fn a_predicted_hit_shows_the_counter_at_its_step_and_once() {
   let net = Net::new(Faults { delay: 4, spread: 0, loss: 0.0 });
-  assert!(net.borrow_mut().world().add(TARGET, 1));
-  net.borrow_mut().seat = Some(3);
+  net.borrow_mut().rise_at(ME, 3, SPAWNS[0]);
+  net.borrow_mut().rise_at(TARGET, 1, SPAWNS[0]);
   let mut session = seen(&net, 40);
-  let shown = strike(&mut session, &net, Mishap::None, 10..13);
+  let shown = strike(&mut session, &net, Mishap::None, 10..11);
   let struck: Vec<(usize, u64)> =
     shown.iter().enumerate().filter_map(|(at, (_, step))| Some((at, (*step)?))).collect();
   let [(at, step)] = struck[..] else { panic!("one strike: {struck:?}") };
@@ -1289,10 +1309,10 @@ fn a_predicted_hit_shows_the_counter_at_its_step_and_once() {
 #[test]
 fn a_predicted_hit_that_the_server_did_not_make_ends_the_counter() {
   let net = Net::new(Faults { delay: 4, spread: 0, loss: 0.0 });
-  assert!(net.borrow_mut().world().add(TARGET, 1));
-  net.borrow_mut().seat = Some(3);
+  net.borrow_mut().rise_at(ME, 3, SPAWNS[0]);
+  net.borrow_mut().rise_at(TARGET, 1, SPAWNS[0]);
   let mut session = seen(&net, 40);
-  let shown = strike(&mut session, &net, Mishap::Leaves, 10..13);
+  let shown = strike(&mut session, &net, Mishap::Leaves, 10..11);
   let strikes: Vec<(usize, u64)> =
     shown.iter().enumerate().filter_map(|(at, (_, step))| Some((at, (*step)?))).collect();
   let [(at, _)] = strikes[..] else { panic!("one strike: {strikes:?}") };
@@ -1304,35 +1324,36 @@ fn a_predicted_hit_that_the_server_did_not_make_ends_the_counter() {
 /// With a delay of 2 steps, a spread of 6 and a loss of 30 percent, the player fires his lightning
 /// at another fighter from the step 10, and the server strikes it each 4 steps. A step of intents
 /// that comes late or never lets the server play a step with no new intents of the player, so a
-/// new state moves the predicted world ahead: it jumps over the hit of the server at the step 77,
-/// and it strikes the step 85 at two steps of the client. "HIT!" plays from its first frame at each
-/// step of the client at which the predicted world strikes a step that it did not strike before,
-/// and at the step 29 of the client, whose state brings the hit 77, which the client did not
-/// predict at a step of its own.
+/// new state moves the predicted world ahead: it jumps over the hit of the server at the step 145,
+/// and it strikes the step 133 at three steps of the client. "HIT!" plays from its first frame at
+/// each step of the client at which the predicted world strikes a step that it did not strike
+/// before, and at the step 52 of the client, whose state brings the hit 145, which the client did
+/// not predict at a step of its own.
 #[test]
 fn a_late_step_of_intents_plays_hit_with_the_state_of_a_hit_that_the_client_jumped_over() {
   let net = Net::new(Faults { delay: 2, spread: 6, loss: 0.3 });
-  assert!(net.borrow_mut().world().add(TARGET, 1));
-  net.borrow_mut().seat = Some(3);
-  let mut session = seen(&net, 40);
+  net.borrow_mut().rise_at(ME, 3, SPAWNS[0]);
+  net.borrow_mut().rise_at(TARGET, 1, SPAWNS[0]);
+  let mut session = seen(&net, 70);
   let shown = strike(&mut session, &net, Mishap::None, 10..60);
   let strikes: Vec<(usize, u64)> =
     shown.iter().enumerate().filter_map(|(at, (_, step))| Some((at, (*step)?))).collect();
   let played = shown.iter().enumerate().filter(|(_, (frame, _))| *frame == Some(2));
   let starts: Vec<usize> = played.map(|(at, _)| at).collect();
-  assert_eq!(hits(&net), [61, 65, 69, 73, 77, 81, 85, 89, 93, 97]);
+  assert_eq!(hits(&net), [109, 113, 117, 121, 125, 129, 133, 137, 141, 145]);
   let predicted = [
-    (13, 61),
-    (17, 65),
-    (21, 69),
-    (26, 73),
-    (34, 81),
-    (37, 85),
-    (38, 85),
-    (42, 89),
-    (46, 93),
-    (50, 97),
+    (14, 109),
+    (18, 113),
+    (22, 117),
+    (26, 121),
+    (30, 125),
+    (34, 129),
+    (38, 133),
+    (40, 133),
+    (41, 133),
+    (45, 137),
+    (49, 141),
   ];
   assert_eq!(strikes, predicted);
-  assert_eq!(starts, [13, 17, 21, 26, 29, 34, 37, 42, 46, 50]);
+  assert_eq!(starts, [14, 18, 22, 26, 30, 34, 38, 45, 49, 52]);
 }

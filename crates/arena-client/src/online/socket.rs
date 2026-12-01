@@ -150,7 +150,7 @@ mod tests {
   use arena_server::serve;
   use arena_sim::clip::Clip;
   use arena_sim::map::FIRST;
-  use arena_sim::moves::{Id, Intents, Key, PackKind, Placing, START, World};
+  use arena_sim::moves::{Id, Intents, Key, PackKind, Placing, SPAWNS, World};
   use futures_util::{SinkExt, StreamExt};
   use tokio::net::TcpListener;
   use tokio::runtime::{Builder, Runtime};
@@ -412,7 +412,8 @@ mod tests {
   /// What a click at the point `at` of the menu of `session` picks.
   fn picked(menu: &mut Menu, session: &Session<Socket>, at: [f64; 2]) -> Option<Picked> {
     let (me, players) = session.roster().expect("the player is in a room");
-    let roster = Roster { me, players, role: 1 };
+    let mode = session.mode().expect("the player is in a room");
+    let roster = Roster { me, players, role: 1, mode };
     menu.press(at, roster);
     menu.release(at, roster, &mut Options::default())
   }
@@ -551,7 +552,7 @@ mod tests {
     // with no fighter.
     let first = |sessions: &mut [Session<Socket>; 2]| {
       heeded(sessions, |sessions| latest(&sessions[0]).is_some_and(|step| step > 44));
-      seated(sessions, 0, intents(1, 1, &[], false, aim), Some(arena_sim::moves::SPAWNS[0][0]))
+      seated(sessions, 0, intents(1, 1, &[], false, aim), Some(SPAWNS[0][0]))
     };
     let logs = play_until_logged(
       Placing::Air(PackKind::Doom),
@@ -602,7 +603,7 @@ mod tests {
   /// player sees its line with his name, in the colour that it has for him.
   #[test]
   fn a_leave_of_the_world_logs_its_line_on_each_client() {
-    let up = [START[0], -2000.0];
+    let up = [SPAWNS[0][0], -2000.0];
     let logs = play_until_logged(
       Placing::Spots,
       ["Flyer", "Watcher"],

@@ -3,7 +3,7 @@ use arena_sim::moves::Id;
 use winit::keyboard::{Key, KeyCode, NamedKey, PhysicalKey};
 
 use super::{Menu, Options, Picked, Quality, Roster};
-use crate::creation::combo;
+use crate::creation::{Shade, combo, values};
 use crate::font::{Family, Font};
 use crate::lobby::Cursor;
 use crate::picture::{Anchor, Line, Mark, curve, outline};
@@ -40,7 +40,7 @@ fn players(count: usize) -> Vec<Member> {
 }
 
 fn roster(players: &[Member], me: u32) -> Roster<'_> {
-  Roster { me: Id(me), players, role: 1 }
+  Roster { me: Id(me), players, role: 1, mode: Mode::DeathMatch }
 }
 
 fn parts(menu: &Menu, roster: Roster<'_>, options: Options) -> Vec<Part> {
@@ -187,20 +187,32 @@ fn button(rect: [f64; 4], words: &str, [top, bottom]: [[u8; 3]; 2], dead: bool) 
   Part { rect, marks }
 }
 
+/// The edge of a list: its width and its colour.
+type Edge = (f64, [u8; 3]);
+const UP: Edge = (1.0, [0x55; 3]);
+const OVER: Edge = (1.5, [0x80, 0x55, 0x55]);
+const DOWN: Edge = (1.5, [0x76, 0x34, 0x34]);
+
 /// The lists of the map and of the mode with their buttons, in the looks of `looks`, at the
-/// opacity of a guest unless `host`.
-fn lists(looks: [[[u8; 3]; 2]; 2], host: bool) -> Vec<Part> {
+/// opacity of a guest unless `host`, the list of the modes with the name of a mode and an edge.
+fn lists(looks: [[[u8; 3]; 2]; 2], host: bool, (mode, look): (&str, Edge)) -> Vec<Part> {
   let mut parts = Vec::new();
-  for ((rect, value, change, words), look) in [
-    ([310.0, 196.0, 242.0, 22.0], "Grey map", [562.0, 196.0, 110.0, 22.0], "Change map"),
-    ([310.0, 230.0, 242.0, 22.0], "DeathMatch", [562.0, 230.0, 110.0, 22.0], "Change mode"),
+  for ((rect, value, (fixed, edge), change, words), looks) in [
+    (
+      [310.0, 196.0, 242.0, 22.0],
+      "Grey map",
+      (true, UP),
+      [562.0, 196.0, 110.0, 22.0],
+      "Change map",
+    ),
+    ([310.0, 230.0, 242.0, 22.0], mode, (!host, look), [562.0, 230.0, 110.0, 22.0], "Change mode"),
   ]
   .into_iter()
   .zip(looks)
   {
-    let list = combo(rect, value, true, (1.0, [0x55; 3]));
+    let list = combo(rect, value, Shade { faded: true, fixed, edge });
     parts.extend(list.map(|part| if host { part } else { faded(part, 0.45) }));
-    parts.push(button(change, words, look, !host));
+    parts.push(button(change, words, looks, !host));
   }
   parts
 }
@@ -218,6 +230,7 @@ struct Shape {
   thumbs: [(f64, bool); 2],
   kick: Option<[[u8; 3]; 2]>,
   changes: [[[u8; 3]; 2]; 2],
+  mode: (&'static str, Edge),
 }
 
 impl Default for Shape {
@@ -234,6 +247,7 @@ impl Default for Shape {
       thumbs: [(64.0, false), (0.0, false)],
       kick: None,
       changes: [GREY_UP; 2],
+      mode: ("DeathMatch", UP),
     }
   }
 }
@@ -262,7 +276,7 @@ impl Shape {
     let kick = self.kick.map_or_else(|| (RED_UP, true), |look| (look, false));
     parts.push(button([562.0, 88.0, 110.0, 23.0], "Kick", kick.0, kick.1));
     let changes = if self.host { self.changes } else { [GREY_UP; 2] };
-    parts.extend(lists(changes, self.host));
+    parts.extend(lists(changes, self.host, self.mode));
     parts
   }
 }
@@ -923,4 +937,84 @@ fn the_figure_of_the_chosen_card_moves_at_each_step_and_the_others_stay_still() 
       lines.iter().map(|line| line.split(' ').map(number).collect()).collect();
     assert_eq!(got, want, "{head}");
   }
+}
+
+const MODES: [(Mode, &str); 5] = [
+  (Mode::DeathMatch, "DeathMatch"),
+  (Mode::TeamDeathMatch, "Team DeathMatch"),
+  (Mode::TeamDeathMatchNoRespawn, "Team DeathMatch w/ no respawn"),
+  (Mode::CaptureTheFlag, "Capture The Flag"),
+  (Mode::LastManStanding, "Last Man Standing"),
+];
+const MODE_LIST: [f64; 2] = [400.0, 240.0];
+const MODE_BOX: [f64; 4] = [310.0, 230.0, 242.0, 22.0];
+
+/// The open list of the five modes under its box, with the mode `chosen` and the mode `lit`.
+fn open(chosen: usize, lit: usize) -> Vec<Part> {
+  values(MODE_BOX, &MODES.map(|(_, name)| name.to_owned()), chosen, lit)
+}
+
+#[test]
+fn the_list_of_the_modes_shows_the_mode_of_the_room_and_a_guest_sees_it_grey() {
+  let four = players(4);
+  for (mode, name) in MODES {
+    let host = Roster { mode, ..roster(&four, 0) };
+    let shape = Shape { mode: (name, UP), ..Shape::default() };
+    assert_eq!(drawn(&Menu::default(), host, Options::default()), shape.parts());
+    let guest = Roster { mode, ..roster(&four, 1) };
+    let names = vec!["Name", "Cible 1  (you)", "Cible 2", "Cible 3"];
+    let shape = Shape { host: false, names, mode: (name, UP), ..Shape::default() };
+    assert_eq!(drawn(&Menu::default(), guest, Options::default()), shape.parts());
+  }
+}
+
+#[test]
+fn the_creator_opens_the_list_of_the_modes_lights_and_chooses_a_mode_and_change_mode_sends_it() {
+  let four = players(4);
+  let room = Roster { mode: Mode::CaptureTheFlag, ..roster(&four, 0) };
+  let mut options = Options::default();
+  let mut menu = Menu::default();
+  menu.point(MODE_LIST, room);
+  assert_eq!(menu.cursor(), Cursor::Hand);
+  let over = Shape { mode: ("Capture The Flag", OVER), ..Shape::default() };
+  assert_eq!(drawn(&menu, room, options), over.parts());
+  assert_eq!(click(&mut menu, MODE_LIST, room, &mut options), None);
+  menu.point([400.0, 285.0], room);
+  let mut shown = Shape { mode: ("Capture The Flag", DOWN), ..Shape::default() }.parts();
+  shown.extend(open(3, 1));
+  assert_eq!(drawn(&menu, room, options), shown);
+  assert_eq!(click(&mut menu, [400.0, 285.0], room, &mut options), None);
+  let chosen = Shape { mode: ("Team DeathMatch", UP), ..Shape::default() };
+  assert_eq!(drawn(&menu, room, options), chosen.parts());
+  let sent = Some(Picked::Change(Change::Mode(Mode::TeamDeathMatch)));
+  assert_eq!(click(&mut menu, CHANGE_MODE, room, &mut options), sent);
+  click(&mut menu, MODE_LIST, room, &mut options);
+  let escape = PhysicalKey::Code(KeyCode::Escape);
+  for (step, lit) in [(NamedKey::ArrowDown, 2), (NamedKey::ArrowDown, 3), (NamedKey::ArrowUp, 2)] {
+    assert_eq!(menu.key(PhysicalKey::Code(KeyCode::KeyA), &Key::Named(step)), None);
+    assert_eq!(menu.open, Some(lit));
+  }
+  assert_eq!(menu.key(escape, &Key::Named(NamedKey::Tab)), None);
+  assert_eq!(menu.key(escape, &Key::Named(NamedKey::Enter)), None);
+  assert_eq!((menu.open, menu.mode), (None, Some(Mode::TeamDeathMatchNoRespawn)));
+  click(&mut menu, MODE_LIST, room, &mut options);
+  assert_eq!(menu.key(escape, &Key::Named(NamedKey::Escape)), None);
+  assert_eq!(menu.open, None);
+  click(&mut menu, MODE_LIST, room, &mut options);
+  assert_eq!(click(&mut menu, MODE_LIST, room, &mut options), None);
+  assert_eq!(menu.open, None);
+  click(&mut menu, MODE_LIST, room, &mut options);
+  menu.press([400.0, 330.0], room);
+  assert_eq!(menu.release([20.0, 480.0], room, &mut options), None);
+  assert_eq!(menu.open, None);
+  assert_eq!(menu.key(escape, &Key::Named(NamedKey::Escape)), Some(Picked::Continue));
+}
+
+#[test]
+fn a_guest_opens_no_list_of_the_modes_and_sees_the_note() {
+  let four = players(4);
+  let guest = Roster { mode: Mode::LastManStanding, ..roster(&four, 1) };
+  let mut menu = Menu::default();
+  assert_eq!(click(&mut menu, MODE_LIST, guest, &mut Options::default()), None);
+  assert_eq!((menu.open, menu.note), (None, Some((Declined::NotCreator, 120))));
 }
