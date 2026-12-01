@@ -335,7 +335,14 @@ async fn tab_and_c_on_the_canvas_reach_the_client_and_tab_keeps_the_focus_in_the
 #[wasm_bindgen_test]
 async fn a_player_of_the_page_enters_as_a_spectator_on_the_menu_and_moves_his_view_by_place() {
   let mut stage = Stage::new([1600, 1000], Socket::page(), Some("Watcher"));
-  framed(&mut stage, |stage| matches!(stage.showing(), Showing::Menu(..))).await;
+  framed(&mut stage, |stage| {
+    let listed = stage
+      .play()
+      .roster()
+      .is_some_and(|roster| roster.players.iter().any(|member| member.id == roster.me));
+    matches!(stage.showing(), Showing::Menu(..)) && listed && stage.play().watching()
+  })
+  .await;
   let Showing::Menu(_, roster, _) = stage.showing() else { panic!("the menu shows") };
   assert_eq!(roster.role, 0);
   assert!(roster.players.iter().any(|member| member.id == roster.me));
