@@ -196,9 +196,10 @@ fn a_pack_of_death_kills_a_fighter_of_a_team() {
   assert_eq!((world.fighters()[&ME].team, world.fighters()[&ME].life), (BLUE, 0));
 }
 
-/// The name of each mode, as a player reads it, and the modes that play in teams.
+/// The name of each mode, as a player reads it, the modes that play in teams, and the modes in
+/// which a fighter that dies stays down until the next round.
 #[test]
-fn each_mode_has_its_name_and_its_teams() {
+fn each_mode_has_its_name_its_teams_and_its_rule_of_a_death() {
   let modes = [
     Mode::DeathMatch,
     Mode::TeamDeathMatch,
@@ -206,13 +207,13 @@ fn each_mode_has_its_name_and_its_teams() {
     Mode::CaptureTheFlag,
     Mode::LastManStanding,
   ];
-  let named: Vec<_> = modes.map(|mode| (mode.name(), mode.teams())).to_vec();
+  let named: Vec<_> = modes.map(|mode| (mode.name(), mode.teams(), mode.stays())).to_vec();
   let wanted = [
-    ("DeathMatch", false),
-    ("Team DeathMatch", true),
-    ("Team DeathMatch w/ no respawn", true),
-    ("Capture The Flag", true),
-    ("Last Man Standing", false),
+    ("DeathMatch", false, false),
+    ("Team DeathMatch", true, false),
+    ("Team DeathMatch w/ no respawn", true, true),
+    ("Capture The Flag", true, false),
+    ("Last Man Standing", false, true),
   ];
   assert_eq!(named, wanted);
 }
@@ -401,4 +402,207 @@ fn a_kill_by_a_red_fighter_wins_the_round_for_the_red_team() {
   }
   let killed = Line::Killed { by: ME, of: Id(2) };
   assert_eq!(lines, [(41, killed), (41, Line::TeamWon(Team::Red))]);
+}
+
+/// A bout of `steps` steps in `mode`, with no limit of kills, between one fighter of each of
+/// `teams` in the order of the ids: the fighter 1, of the role 3, strikes with lightnings the
+/// fighter 2 before it, which a hand puts back before it at each of its rises, the others stand far
+/// away, and each `(step, id)` of `falls` puts the fighter `id` out of the world through its bottom
+/// at that step. Gives each line of the log as [`bout`] does, and each rise of a fighter that was
+/// down, with its step and its id. A world from a copy of the state at the middle of the bout gives
+/// the same steps and the same state.
+fn last_standing(
+  mode: Mode,
+  teams: &[Option<Team>],
+  falls: &[(u32, u32)],
+  steps: u32,
+) -> (Vec<Logged>, Vec<(u32, u32)>) {
+  let mut world = World::new(FIRST, Seeded::new(1));
+  world.play(mode);
+  let places = [[820.0, 1750.0], [900.0, 1749.0], [4450.0, 1569.0], [4450.0, 1569.0]];
+  for ((id, &team), place) in (1..).zip(teams).zip(places) {
+    assert!(world.add(Id(id), if id == 1 { 3 } else { 1 }));
+    placed(&mut world, Id(id), place).team = team;
+  }
+  let me = world.state.fighters.get_mut(&ME).expect("the fighter 1 stands");
+  me.intents = Intents { slot: 2, button: true, aim: [950.0, 1700.0], ..me.intents };
+  let play = |world: &mut World<Seeded>, step: u32| {
+    for &(_, id) in falls.iter().filter(|&&(at, _)| at == step) {
+      world.state.fighters.get_mut(&Id(id)).expect("the fighter stands").y = 99_999.0;
+    }
+    let foe = world.state.fighters.get_mut(&Id(2)).expect("the foe stands");
+    if foe.safe != 0 {
+      (foe.x, foe.y, foe.safe) = (900.0, 1749.0, 0);
+    }
+    world.frame()
+  };
+  let (mut copy, mut logged, mut rises) = (None::<World<Seeded>>, Vec::new(), Vec::new());
+  for step in 1..=steps {
+    let down: Vec<bool> = world.fighters().values().map(Fighter::downed).collect();
+    let started = play(&mut world, step);
+    if let Some(copy) = &mut copy {
+      assert_eq!(play(copy, step), started, "step {step}");
+      assert_eq!(copy.state(), world.state(), "step {step}");
+    } else if step == steps / 2 {
+      copy = Some(World::from_state(FIRST, world.state().clone()));
+    }
+    let TeamPoints { blue, red } = world.state().team_points();
+    for start in started {
+      if let Start::Line(line) = start {
+        logged.push(Logged { step, line, teams: [blue, red], tally: tally(&world) });
+      }
+    }
+    for ((id, fighter), was) in world.fighters().iter().zip(down) {
+      if was && !fighter.downed() {
+        rises.push((step, id.0));
+      }
+    }
+  }
+  assert!(copy.is_some());
+  (logged, rises)
+}
+
+/// A line of the log at its step, with the points of the teams and the tally after that step.
+fn row(step: u32, line: Line, teams: [u32; 2], tally: &[(u32, u32, i64)]) -> Logged {
+  Logged { step, line, teams, tally: tally.to_vec() }
+}
+
+/// In each mode with no respawn, a fighter that dies stays down, with no life, past the 100 steps
+/// of a rise, and a change of its role while it is down takes nothing then. The next round, which
+/// a change of the map starts here, makes it rise with the role and the full life that it had, and
+/// it takes the role that it asked at the step after, as a fighter that rises does.
+#[test]
+fn a_fighter_that_dies_in_a_mode_with_no_respawn_stays_down_until_the_next_round() {
+  for mode in [Mode::TeamDeathMatchNoRespawn, Mode::LastManStanding] {
+    let mut world = World::new(FIRST, Seeded::new(1));
+    world.play(mode);
+    for id in 1..=4 {
+      assert!(world.add(Id(id), 1));
+    }
+    placed(&mut world, Id(4), [4450.0, 99_999.0]);
+    world.frame();
+    let fallen = world.state.fighters.get_mut(&Id(4)).expect("the fighter stands");
+    assert_eq!((fallen.life, fallen.down_time), (0, 0), "{mode:?}");
+    fallen.intents.role = 2;
+    for _ in 0..250 {
+      world.frame();
+    }
+    let down = &world.fighters()[&Id(4)];
+    assert_eq!((down.life, down.down_time, down.role), (0, 100, 1), "{mode:?}");
+    world.change(ME, Change::Map(FIRST));
+    let risen = &world.fighters()[&Id(4)];
+    assert_eq!((risen.life, risen.down_time, risen.role), (100, 0, 1), "{mode:?}");
+    world.frame();
+    let took = &world.fighters()[&Id(4)];
+    assert_eq!((took.life, took.down_time, took.role), (150, 0, 2), "{mode:?}");
+  }
+}
+
+/// In [`Mode::TeamDeathMatchNoRespawn`], the death after which the red team has no fighter alive
+/// gives 1 point to the blue team and ends the round, which makes each fighter that stayed down
+/// rise, and the death after which the blue team has none gives 1 point to the red team. The
+/// fighter that fell at the step 1 stays down until the round ends at the step 300, far past the
+/// 100 steps of a rise, and the two deaths of the step 400 end the round once, at the values that
+/// the reference gives.
+#[test]
+fn the_death_that_leaves_the_other_team_with_nobody_alive_wins_the_round() {
+  let falls = [(1, 4), (300, 3), (400, 1), (400, 2)];
+  let teams = [BLUE, BLUE, RED, RED];
+  let (logged, rises) = last_standing(Mode::TeamDeathMatchNoRespawn, &teams, &falls, 400);
+  let one = [(0, 0, 0), (0, 0, 0), (0, 0, 0), (0, 1, -50)];
+  let two = [(0, 0, 0), (0, 0, 0), (0, 1, -50), (0, 1, -50)];
+  let all = [(0, 1, -50); 4];
+  let wanted = [
+    row(1, Line::FellOffMap(Id(4)), [0, 0], &one),
+    row(300, Line::FellOffMap(Id(3)), [1, 0], &two),
+    row(300, Line::TeamWon(Team::Blue), [1, 0], &two),
+    row(400, Line::FellOffMap(ME), [1, 1], &all),
+    row(400, Line::FellOffMap(Id(2)), [1, 1], &all),
+    row(400, Line::TeamWon(Team::Red), [1, 1], &all),
+  ];
+  assert_eq!(logged, wanted);
+  assert_eq!(rises, [(300, 4)]);
+}
+
+/// In [`Mode::LastManStanding`], the death after which one fighter is alive ends the round: the
+/// fighter that killed the one that fell first of that step gets 100 points of its own, as
+/// [`LAST_KILL`] says, and the one alive wins the round. A death with no killer gives these points
+/// to nobody, and the new round sets to 0 the kills and the deaths of each fighter and makes each
+/// one that stayed down rise, at the values that the reference gives.
+///
+/// [`LAST_KILL`]: super::super::round::LAST_KILL
+#[test]
+fn the_last_fighter_alive_wins_the_round_and_the_killer_of_the_last_death_gets_100_points() {
+  let none = [None; 4];
+  let (logged, rises) = last_standing(Mode::LastManStanding, &none[..3], &[(41, 3)], 60);
+  let killed = Line::Killed { by: ME, of: Id(2) };
+  let won = [(0, 0, 1100), (0, 0, -50), (0, 0, -50)];
+  let wanted = [
+    row(41, killed, [0, 0], &won),
+    row(41, Line::FellOffMap(Id(3)), [0, 0], &won),
+    row(41, Line::Won(ME), [0, 0], &won),
+  ];
+  assert_eq!(logged, wanted);
+  assert_eq!(rises, []);
+  let (logged, rises) = last_standing(Mode::LastManStanding, &none, &[(1, 4), (150, 3)], 200);
+  let last = [(0, 0, 100), (0, 0, -50), (0, 0, -50), (0, 0, -50)];
+  let wanted = [
+    row(1, Line::FellOffMap(Id(4)), [0, 0], &[(0, 0, 0), (0, 0, 0), (0, 0, 0), (0, 1, -50)]),
+    row(41, killed, [0, 0], &[(1, 0, 100), (0, 1, -50), (0, 0, 0), (0, 1, -50)]),
+    row(150, Line::FellOffMap(Id(3)), [0, 0], &last),
+    row(150, Line::Won(ME), [0, 0], &last),
+  ];
+  assert_eq!(logged, wanted);
+  assert_eq!(rises, [(150, 2), (150, 4)]);
+}
+
+/// Two fighters that die at the same step, after which nobody is alive, end the round once: in
+/// [`Mode::TeamDeathMatchNoRespawn`] the blue team wins it, since the red team has nobody alive
+/// first, and in [`Mode::LastManStanding`] nobody wins it, since no shot killed the one that fell
+/// first, as the reference gives.
+#[test]
+fn two_deaths_at_the_same_step_that_leave_nobody_alive_end_the_round_once() {
+  let falls = [(30, 1), (30, 2)];
+  let (logged, rises) = last_standing(Mode::TeamDeathMatchNoRespawn, &[BLUE, RED], &falls, 60);
+  let tally = [(0, 1, 20), (0, 1, -50)];
+  let wanted = [
+    row(30, Line::FellOffMap(ME), [1, 0], &tally),
+    row(30, Line::FellOffMap(Id(2)), [1, 0], &tally),
+    row(30, Line::TeamWon(Team::Blue), [1, 0], &tally),
+  ];
+  assert_eq!(logged, wanted);
+  assert_eq!(rises, []);
+  let (logged, _) = last_standing(Mode::LastManStanding, &[None, None], &falls, 60);
+  let tally = [(0, 0, 20), (0, 0, -50)];
+  let wanted = [
+    row(30, Line::FellOffMap(ME), [0, 0], &tally),
+    row(30, Line::FellOffMap(Id(2)), [0, 0], &tally),
+    row(30, Line::Ended, [0, 0], &tally),
+  ];
+  assert_eq!(logged, wanted);
+}
+
+/// In [`Mode::CaptureTheFlag`], a step at which the red team loses its last fighter alive ends no
+/// round, and each fighter that died rises 100 steps later, while the same step in
+/// [`Mode::TeamDeathMatchNoRespawn`] ends the round, as the reference gives.
+#[test]
+fn a_team_with_nobody_alive_ends_no_round_in_capture_the_flag() {
+  let falls = [(30, 3), (30, 4)];
+  let teams = [BLUE, BLUE, RED, RED];
+  let tally = [(0, 0, 0), (0, 0, 0), (0, 1, -50), (0, 1, -50)];
+  let (logged, rises) = last_standing(Mode::CaptureTheFlag, &teams, &falls, 200);
+  let fell = [
+    row(30, Line::FellOffMap(Id(3)), [0, 0], &tally),
+    row(30, Line::FellOffMap(Id(4)), [0, 0], &tally),
+  ];
+  assert_eq!(logged, fell);
+  assert_eq!(rises, [(130, 3), (130, 4)]);
+  let (logged, rises) = last_standing(Mode::TeamDeathMatchNoRespawn, &teams, &falls, 200);
+  let wanted = [
+    row(30, Line::FellOffMap(Id(3)), [1, 0], &tally),
+    row(30, Line::FellOffMap(Id(4)), [1, 0], &tally),
+    row(30, Line::TeamWon(Team::Blue), [1, 0], &tally),
+  ];
+  assert_eq!(logged, wanted);
+  assert_eq!(rises, []);
 }

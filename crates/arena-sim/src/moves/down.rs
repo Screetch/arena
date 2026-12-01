@@ -1,6 +1,9 @@
 //! The death of a fighter and its return: a fighter that leaves the world dies, a fighter at 0 life
 //! goes down, and a fighter that was down for [`DOWN`] steps rises at a spawn of its team, else at
-//! one of the [`SPAWNS`].
+//! one of the [`SPAWNS`], unless its mode keeps it down until the next round, as [`Mode::stays`]
+//! says.
+//!
+//! [`Mode::stays`]: super::Mode::stays
 
 use super::{Chance, Fighter, Line, Start, Team, Turn};
 
@@ -29,7 +32,7 @@ const RISEN: f64 = 99.0;
 impl<C: Chance> Turn<'_, C> {
   /// Kills a fighter that left the world through its bottom or its top, with no killer and with
   /// its line of the log, puts a fighter at 0 life down, and makes a fighter that was down for
-  /// [`DOWN`] steps rise.
+  /// [`DOWN`] steps rise, unless the mode of the world keeps it down until the next round.
   pub(super) fn cycle(&mut self) {
     let (height, fighter) = (f64::from(self.map.height), &mut *self.fighter);
     if fighter.life != 0 {
@@ -50,6 +53,9 @@ impl<C: Chance> Turn<'_, C> {
     }
     if fighter.down_time < DOWN {
       fighter.down_time += 1;
+      return;
+    }
+    if self.stays {
       return;
     }
     fighter.rise(&mut *self.chance);

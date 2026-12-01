@@ -5,7 +5,7 @@ crate in `crates/`, and the crates of the game come one by one, each in a pull r
 crates: `crates/arena-sim`, the shared simulation, which holds the map of the world, the clips of the figure, of its
 effects, of the interface of the player and of the packs, the moves of the fighters and the hits of their shots, the
 death of a fighter at 0 life, which keeps the animation of its death until it rises, whatever keys its player holds, and
-its return after 100 steps at a point of the map, the packs of life and of death that the world places and that a
+its return after 100 steps at a point of the map, or at the next round in a mode with no respawn, the packs of life and of death that the world places and that a
 fighter takes when he passes over one, the kills, the deaths and the points of each fighter, the points of each team, and the end of a round at the limit of
 kills of the world or at a change of its map or of its mode, and the lines of the log of the fights, which a step makes
 for each kill, each leave of the world, each take of a pack of death, each end of a round and each change of the map or
@@ -27,9 +27,17 @@ with a free place, else a new room with the default settings of `Settings::new` 
 in the mode of its settings, for at most its limit of players, with packs only when its settings ask for them, and ends
 a round as its mode says. In DeathMatch, the kill that brings a fighter to the limit of kills of the room ends the
 round. In Team DeathMatch, each kill gives 10 points to the team of its killer, and the kill that brings a team to 10
-times the limit of kills ends the round: the limit of kills of a fighter ends nothing there. No other mode ends a round
-yet. The points of each team are one value of the state of the world for each team, which travels to each client: only
-Team DeathMatch gives points to a team yet. The mode is a part of the state of the world, so the shared simulation runs its rules on the server and in the prediction of the client. In Team DeathMatch,
+times the limit of kills ends the round: the limit of kills of a fighter ends nothing there. In Team DeathMatch w/ no
+respawn and in Last Man Standing, the limit of kills ends nothing, and a fighter that dies stays down, on the pose of its
+death, until the next round, whatever role its player asks then: it rises with the others when the round ends. In Team
+DeathMatch w/ no respawn, the death after which the red team has no fighter alive gives 1 point to the blue team and ends
+the round, else the death after which the blue team has none gives 1 point to the red team and ends it, so the blue team
+wins when the last fighters of both teams die at the same step. In Last Man Standing, the death after which at most one
+fighter is alive ends the round: when a shot killed the fighter that entered the room first among those that died at
+that step, its killer gets 100 points of its own, and the fighter alive wins the round, else that killer, else nobody.
+A round of Capture The Flag ends only at a change of its map or of its mode. The points of each team are one value of
+the state of the world for each team, which travels to each client: only Team DeathMatch and Team DeathMatch w/ no
+respawn give points to a team yet. The mode is a part of the state of the world, so the shared simulation runs its rules on the server and in the prediction of the client. In Team DeathMatch,
 Team DeathMatch w/ no respawn and Capture The Flag, each fighter is in the blue team or in the red team, which the state
 of its fighter carries to each client. A world that starts in one of these modes, or that changes to one, splits its
 fighters in the order in which they entered it: the first half, rounded down, is red, and the rest is blue. A fighter
@@ -38,9 +46,9 @@ through each fighter of the team of its thrower, with no damage, no point and no
 at one of the four spawns of its team, at the left of the map for the blue team and at its right for the red team, which
 the chance of the world chooses. In DeathMatch and Last Man Standing, a fighter has no team and rises at one of the
 `SPAWNS` of `crates/arena-sim`. A kill counts for its killer, and a fall out
-of the world, a flight out of its top and a take of a pack of death count for nobody. Each fighter counts a death, and 5 points less, at each step where its life falls to 0, by any of these causes, and a tenth of a point for each point of damage of each hit of its shots on another fighter, a parried hit too, though a shield takes the damage of most shots. Its points can fall under 0, and its score, the one value that a client reads, is its points truncated toward 0. The step of a kill that ends a round
-logs `<name> won the round` in DeathMatch, with the name that the fighter had then, and `Blue team won the round` or
-`Red team won the round` in Team DeathMatch, while `The round ended` is the line of a round that ends with no winner.
+of the world, a flight out of its top and a take of a pack of death count for nobody. Each fighter counts a death, and 5 points less, at each step where its life falls to 0, by any of these causes, and a tenth of a point for each point of damage of each hit of its shots on another fighter, a parried hit too, though a shield takes the damage of most shots. Its points can fall under 0, and its score, the one value that a client reads, is its points truncated toward 0. The step that ends a round
+logs `<name> won the round` in DeathMatch and in Last Man Standing, with the name that the fighter had then, and `Blue
+team won the round` or `Red team won the round` in the two modes of Team DeathMatch, while `The round ended` is the line of a round that ends with no winner.
 Each fighter then comes back at once at a point of the map with its full life, the shots, the effects and the drops in
 flight end, and the packs place again. The new round sets to 0 the kills and the deaths of each fighter in DeathMatch
 and in Last Man Standing, and the points of the teams in Team DeathMatch, and nothing else: in each mode, the points of

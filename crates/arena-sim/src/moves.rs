@@ -229,7 +229,8 @@ pub struct Fighter {
   pub life: u32,
   /// The steps since it went down, from 2 to 100 while it is down, else 0. The first step at 0
   /// life puts its weapon away and puts it down, and the step after its 100th step down makes it
-  /// rise at a spawn of its team, else at one of the [`SPAWNS`], which the chance of its world
+  /// rise, unless its mode keeps it down at 100 until the next round, as [`Mode::stays`] says. It
+  /// rises at a spawn of its team, else at one of the [`SPAWNS`], which the chance of its world
   /// chooses, with its full life, 99 of energy, the first weapon of its role, no last hitter and a
   /// protection of 10.
   pub down_time: u32,
@@ -400,6 +401,8 @@ pub struct World<C> {
 struct Turn<'a, C> {
   id: Id,
   early: bool,
+  /// Whether the mode of the world keeps a fighter down until the next round.
+  stays: bool,
   fighter: &'a mut Fighter,
   map: Map,
   chance: &'a mut C,
@@ -824,8 +827,8 @@ impl<C: Chance> World<C> {
 
   /// Plays one step: the intents of each fighter, the clips, the shots and their hits, the moves of
   /// each fighter in the order of the ids, then its death, its fall or its rise, as
-  /// [`Fighter::down_time`] says, then each fourth step a fall of each protection, and a gain of
-  /// energy and a shot for each fighter, the drops,
+  /// [`Fighter::down_time`] and [`Mode::stays`] say, then each fourth step a fall of each
+  /// protection, and a gain of energy and a shot for each fighter, the drops,
   /// the bursts that a caller or a hit asked, a sync of the packs each fourth step, the takes of
   /// the packs by each fighter in the order of the ids, and last the kills of the step, which can
   /// end the round, as [`World::end_rounds_at`] says. Gives what the step started: the
@@ -905,11 +908,13 @@ impl<C: Chance> World<C> {
   }
 
   fn each(&mut self, early: bool, mut act: impl FnMut(&mut Turn<'_, C>)) {
-    let State { fighters, chance, shots, serial, .. } = &mut self.state;
+    let State { fighters, chance, shots, serial, mode, .. } = &mut self.state;
+    let stays = mode.stays();
     for (&id, fighter) in fighters.iter_mut() {
       act(&mut Turn {
         id,
         early,
+        stays,
         fighter,
         map: self.map,
         chance: &mut *chance,
