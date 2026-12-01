@@ -7,6 +7,10 @@ use serde::{Deserialize, Serialize};
 use super::down::{BLUE_SPAWNS, RED_SPAWNS};
 use super::{Chance, Fighter, World};
 
+/// The seconds of the pause at the end of a round in each mode but [`Mode::LastManStanding`], and
+/// of the pause that a change of the map starts in each mode.
+pub(super) const PAUSE: u32 = 20;
+
 /// The points of each team, which travel with the state of the world. Only a kill in
 /// [`Mode::TeamDeathMatch`] and a round won in [`Mode::TeamDeathMatchNoRespawn`] give points to a
 /// team yet, as [`World::end_rounds_at`] says.
@@ -71,9 +75,9 @@ impl Mode {
   }
 
   /// The seconds of the pause after the end of a round in the mode: 10 in
-  /// [`Self::LastManStanding`], else 20.
+  /// [`Self::LastManStanding`], else 20, as after a change of the map.
   pub fn pause(self) -> u32 {
-    if self == Self::LastManStanding { 10 } else { 20 }
+    if self == Self::LastManStanding { 10 } else { PAUSE }
   }
 }
 

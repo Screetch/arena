@@ -748,24 +748,40 @@ fn a_round_won_pauses_20_seconds_and_the_next_round_starts_at_its_end() {
 }
 
 /// In the pause at the end of a round, which the fall of the fighter 2 starts at the step 1 in
-/// [`Mode::LastManStanding`], the fighter 1 holds a key of a run, its special and its button, and
-/// asks the role 2 and the key 3: it stays where it stands, starts nothing, and keeps its role and
-/// its weapon. The pause of 10 seconds ends at the step 400, and the steps after take the role that
-/// it asks and drop the key of the weapon that it asked in the pause, but its keys and its button,
-/// which it held through the pause, start nothing until it lets them go and presses them again.
+/// [`Mode::LastManStanding`], and in the pause that a change of the map starts at the step 1 in
+/// [`Mode::DeathMatch`], the fighter 1 holds a key of a run, its special and its button, and asks
+/// the role 2 and the key 3: it stays where it stands, starts nothing, and keeps its role and its
+/// weapon. The pause of 10 or 20 seconds ends at the step 400 or 800, and the steps after take the
+/// role that it asks and drop the key of the weapon that it asked in the pause, but its keys and
+/// its button, which it held through the pause, start nothing until it lets them go and presses
+/// them again.
 #[test]
 fn a_fighter_takes_no_action_in_the_pause() {
+  for (mode, seconds) in [(Mode::LastManStanding, 10), (Mode::DeathMatch, 20)] {
+    numb_through_the_pause(mode, seconds);
+  }
+}
+
+/// Plays [`a_fighter_takes_no_action_in_the_pause`] in `mode`, whose pause lasts `seconds`: a win
+/// in [`Mode::LastManStanding`], else a change of the map.
+fn numb_through_the_pause(mode: Mode, seconds: u32) {
   let mut world = World::new(FIRST, Seeded::new(1));
-  world.play(Mode::LastManStanding);
+  world.play(mode);
   assert!(world.add(ME, 1) && world.add(Id(2), 1));
-  placed(&mut world, Id(2), [4450.0, 99_999.0]);
-  assert_eq!(world.frame().last(), Some(&Start::Line(Line::Won(ME))));
-  assert_eq!(world.state().seconds_left(), 10);
+  let line = if mode == Mode::LastManStanding {
+    placed(&mut world, Id(2), [4450.0, 99_999.0]);
+    Line::Won(ME)
+  } else {
+    world.change(ME, Change::Map(FIRST));
+    Line::ChangedMap(ME)
+  };
+  assert_eq!(world.frame().last(), Some(&Start::Line(line)), "{mode:?}");
+  assert_eq!(world.state().seconds_left(), seconds);
   let me = world.state.fighters.get_mut(&ME).expect("the fighter 1 stands");
   let mut keys = [false; 5];
   (keys[Key::Right as usize], keys[Key::Special as usize]) = (true, true);
   me.intents = Intents { keys, button: true, slot: 3, role: 2, ..me.intents };
-  for step in 2..400 {
+  for step in 2..seconds * FPS {
     let started = world.frame();
     assert!(started.iter().all(|start| !matches!(start, Start::Effect(_))), "step {step}");
     let me = &world.fighters()[&ME];
@@ -830,25 +846,32 @@ fn a_flight_out_of_the_top_and_a_pack_of_death_give_no_point_to_a_team() {
 }
 
 /// In [`Mode::DeathMatch`], only the kill that brings a fighter to the limit of kills exactly ends
-/// the round. The fighter 1 of the role 3 strikes the fighter 2 with lightnings under the limit of
-/// 5 kills, which falls to `limit` once it has 2 kills: with the limit of 3, its third kill ends
-/// the round and starts the pause, and with the limit of 1, which its kills passed already, its
-/// third kill ends nothing.
+/// the round. The fighter 1 of the role 3 strikes the fighter 2 with lightnings, and at its second
+/// kill the limit falls from 5 to `limit` in [`Mode::DeathMatch`], or the mode changes from
+/// [`Mode::CaptureTheFlag`], which ends no round at a kill, to [`Mode::DeathMatch`] under the
+/// limit `limit`: with the limit of 3, its third kill ends the round and starts the pause, and
+/// with the limit of 1, which its kills passed already, its third kill ends nothing.
 #[test]
 fn deathmatch_ends_a_round_at_the_limit_of_kills_exactly() {
-  let third = |limit: u32| {
+  let third = |from: Mode, limit: u32| {
     let mut world = World::new(FIRST, Seeded::new(1));
-    world.end_rounds_at(5);
+    world.play(from);
+    world.end_rounds_at(if from == Mode::DeathMatch { 5 } else { limit });
     assert!(world.add(ME, 3) && world.add(Id(2), 1));
     let me = placed(&mut world, ME, [820.0, 1750.0]);
     me.intents = Intents { slot: 2, button: true, aim: [950.0, 1700.0], ..me.intents };
     placed(&mut world, Id(2), [900.0, 1749.0]);
-    let (mut logged, mut steps) = (Vec::new(), 0);
+    let (mut logged, mut steps, mut changed) = (Vec::new(), 0, false);
     while world.fighters()[&ME].kills < 3 {
       steps += 1;
       assert!(steps < 2000, "{logged:?}");
-      if world.fighters()[&ME].kills == 2 {
-        world.end_rounds_at(limit);
+      if world.fighters()[&ME].kills == 2 && !changed {
+        changed = true;
+        if from == Mode::DeathMatch {
+          world.end_rounds_at(limit);
+        } else {
+          world.change(ME, Change::Mode(Mode::DeathMatch));
+        }
       }
       let foe = world.state.fighters.get_mut(&Id(2)).expect("the foe stands");
       if foe.safe != 0 {
@@ -858,9 +881,12 @@ fn deathmatch_ends_a_round_at_the_limit_of_kills_exactly() {
     }
     (logged, world.state().seconds_left())
   };
-  let killed = Line::Killed { by: ME, of: Id(2) };
-  assert_eq!(third(3), (vec![killed, killed, killed, Line::Won(ME)], 20));
-  assert_eq!(third(1), (vec![killed, killed, killed], 0));
+  let (killed, changed) = (Line::Killed { by: ME, of: Id(2) }, Line::ChangedMode(ME));
+  assert_eq!(third(Mode::DeathMatch, 3), (vec![killed, killed, killed, Line::Won(ME)], 20));
+  assert_eq!(third(Mode::DeathMatch, 1), (vec![killed, killed, killed], 0));
+  let won = vec![killed, killed, changed, killed, Line::Won(ME)];
+  assert_eq!(third(Mode::CaptureTheFlag, 3), (won, 20));
+  assert_eq!(third(Mode::CaptureTheFlag, 1), (vec![killed, killed, changed, killed], 0));
 }
 
 /// In [`Mode::TeamDeathMatch`] with the limit of 1 kill, the lightning of the blue fighter 1 kills

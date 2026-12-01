@@ -5,6 +5,7 @@
 //! a round starts a pause, and the next round starts at its end. A change of the map ends the round
 //! with no winner, and a change of the mode ends none.
 
+use super::modes::PAUSE;
 use super::{Chance, Fighter, Id, Line, Mode, Start, State, Team, TeamPoints, World};
 use crate::clip::FPS;
 use crate::map::Map;
@@ -18,9 +19,6 @@ const PER_KILL: u32 = 10;
 /// The tenths of a point that the killer of the last fighter to fall in
 /// [`Mode::LastManStanding`] gets: 100 points.
 const LAST_KILL: i64 = 1000;
-
-/// The seconds of the pause that a change of the map starts, in each mode.
-const MAP_PAUSE: u32 = 20;
 
 /// What the creator of the room of a world changes, as [`World::change`] says.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -88,7 +86,7 @@ impl<C: Chance> World<C> {
   ///
   /// A change of the map ends the round with no winner, also during a pause: the new map takes
   /// the place of the old one with no mark, since the stuck shots and the stains of the old map
-  /// end, and a pause of [`MAP_PAUSE`] seconds starts, in each mode, which counts the next step.
+  /// end, and a pause of [`PAUSE`] seconds starts, in each mode, which counts the next step.
   /// The pause plays and ends as after a win, as [`World::end_rounds_at`] says: the next round
   /// starts at its last step, with what the mode sets to 0.
   ///
@@ -101,7 +99,7 @@ impl<C: Chance> World<C> {
         self.map = map;
         self.unmark();
         self.play(self.state.mode);
-        self.state.pause = MAP_PAUSE * FPS;
+        self.state.pause = PAUSE * FPS;
         Line::ChangedMap(by)
       }
       Change::Mode(mode) => {

@@ -31,20 +31,25 @@ pub struct Spectator {
   pub points: i64,
   /// The last intents that he got, whose role is the role of his next fighter.
   pub(super) intents: Intents,
-  /// The team that his fighter had, which it takes again when it enters, else none.
+  /// The team of the fighter that he was, which his fighter takes again when it enters, so that a
+  /// fighter that a mode with no respawn benched rises at the next round in the team that the
+  /// split gave it. He plays in no team: only his next fighter does. A change of the mode takes
+  /// it away, and his fighter then joins a team as a fighter that enters does.
   pub(super) team: Option<Team>,
   /// His rank of entry in his world, as for a fighter.
   pub(super) entry: u64,
 }
 
 impl Spectator {
-  /// A spectator who asked no role and counts nothing, with the rank of entry `entry`.
+  /// A spectator whose intents ask the role 0, so that he stays one, who counts nothing, with the
+  /// rank of entry `entry`.
   pub(super) fn new(entry: u64) -> Self {
     let intents = Intents { keys: [false; 5], aim: [0.0; 2], button: false, slot: 1, role: 0 };
     Self { kills: 0, deaths: 0, points: 0, intents, team: None, entry }
   }
 
-  /// The role that he asked last, from 1 to 3, or 0 while he asked none.
+  /// The role of his next fighter, from 1 to 3, or 0 while he has none: his intents ask the role
+  /// 0, the spectator, or a role over 3, which changes nothing, and he stays a spectator.
   pub fn role(&self) -> u8 {
     if ROLES.contains(&self.intents.role) { self.intents.role } else { 0 }
   }
@@ -132,7 +137,9 @@ impl<C: Chance> World<C> {
 impl<C> State<C> {
   /// Says whether the fighters of a mode with no respawn still fight for the round: in
   /// [`Mode::TeamDeathMatchNoRespawn`] a fighter of each team is alive, and in
-  /// [`Mode::LastManStanding`] two fighters are, so that a death can still end the round.
+  /// [`Mode::LastManStanding`] two fighters are, so that a death can still end the round. With
+  /// fewer, no death ends the round, so no next round would start for a spectator to enter at:
+  /// he enters at once, as in a mode with respawn.
   fn fought(&self) -> bool {
     let mut alive = self.fighters.values().filter(|one| one.life != 0);
     match self.mode {
