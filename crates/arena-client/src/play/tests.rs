@@ -2,11 +2,14 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-use arena_protocol::{Answer, Client, Member, Room, RoomId, Server, Settings, VERSION, Welcome};
+use arena_protocol::{
+  Answer, Client, Member, Mode, Room, RoomId, Server, Settings, VERSION, Welcome,
+};
 use arena_sim::clip::Clip;
 use arena_sim::map::FIRST;
 use arena_sim::moves::{
-  Burst, Fighter, Id, Intents, Key as Move, PackKind, Placing, SPAWNS, Spray, World,
+  Burst, Fighter, Id, Intents, Key as Move, PackKind, Placing, SPAWNS, Spray, Team, TeamPoints,
+  World,
 };
 use winit::keyboard::{Key, KeyCode, NamedKey, PhysicalKey};
 
@@ -865,6 +868,64 @@ fn the_rows_of_the_board_follow_the_shown_state_of_the_server_and_not_the_predic
   let counted: Vec<(&str, u32, u32, bool)> =
     last.iter().map(|row| (row.0.as_str(), row.2, row.3, row.5)).collect();
   assert_eq!(counted, [("Other", 1, 0, false), ("Player", 0, 1, true)]);
+}
+
+/// Two fighters stand at the first of the [`SPAWNS`] when their room changes to
+/// [`Mode::TeamDeathMatch`] and ends its rounds at 1 kill: the fighter of the blue team on the
+/// server strikes the fighter of the player, in the red team, until it dies, which ends the round.
+/// At each frame, the board holds the points of each team, the seconds left of the pause and the
+/// team of each row as the state of the server at the shown step holds them, the blue team first.
+/// With no pointer over the button and no Tab, the board shows during the whole pause, whose
+/// seconds fall from 20 to 1, and shuts at the next round, whose points start again from 0.
+#[test]
+fn a_board_of_teams_follows_the_server_and_shows_during_the_pause_alone() {
+  const OTHER: Id = Id(9);
+  let (mut play, net) = joined([2880, 1800]);
+  {
+    let mut server = net.borrow_mut();
+    server.name(OTHER, "Other");
+    server.rise_at(OTHER, 3, SPAWNS[0]);
+    server.world().change(Id(1), arena_sim::moves::Change::Mode(Mode::TeamDeathMatch));
+    server.world().end_rounds_at(1);
+    let members = [
+      Member { id: Id(1), name: "Player".to_owned() },
+      Member { id: OTHER, name: "Other".to_owned() },
+    ];
+    server.roster(&members);
+    let aim = [SPAWNS[0][0] + 100.0, SPAWNS[0][1] - 60.0];
+    let firing = Intents { keys: [false; 5], aim, button: true, slot: 2, role: 3 };
+    assert!(server.world().intend(OTHER, firing));
+  }
+  let (mut seconds, mut points) = (Vec::new(), Vec::new());
+  for _ in 0..1200 {
+    let open = scores(&mut play).is_some_and(|scores| scores != Scores::Shut);
+    let board = play.session.board().expect("the board of the room");
+    let step = usize::try_from(board.step).expect("a step of a test");
+    let world = World::from_state(FIRST, net.borrow().played[step - 1].state.clone());
+    let state = world.state();
+    let teams = state.mode().teams().then(|| state.team_points());
+    assert_eq!((board.teams, board.pause), (teams, state.seconds_left()), "step {step}");
+    let of = |id| world.fighters().get(&id).and_then(|fighter| fighter.team);
+    let rows: Vec<_> = board.rows.iter().map(|row| (row.name.as_str(), row.team)).collect();
+    let decided = [("Other", of(OTHER)), ("Player", of(Id(1)))];
+    if teams.is_some() {
+      assert_eq!(rows, decided, "step {step}");
+      assert_eq!(decided.map(|(_, team)| team), [Some(Team::Blue), Some(Team::Red)]);
+    }
+    assert_eq!(open, board.pause > 0, "step {step}");
+    if seconds.last() != Some(&board.pause) {
+      seconds.push(board.pause);
+    }
+    if let Some(teams) = board.teams.filter(|_| points.last() != board.teams.as_ref()) {
+      points.push(teams);
+    }
+    net.borrow_mut().step();
+  }
+  let mut wanted: Vec<u32> = (0..=20).rev().collect();
+  wanted.insert(0, 0);
+  assert_eq!(seconds, wanted);
+  let (none, won) = (TeamPoints::default(), TeamPoints { blue: 10, red: 0 });
+  assert_eq!(points, [none, won, none]);
 }
 
 /// A play of a player who enters a room as a spectator, on a window of `size` pixels, once it got

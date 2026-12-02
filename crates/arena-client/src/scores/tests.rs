@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use arena_protocol::{Member, Settings};
 use arena_sim::map::FIRST;
-use arena_sim::moves::{Id, Intents, Seeded, World};
+use arena_sim::moves::{Change, Id, Intents, Mode, Seeded, Team, TeamPoints, World};
 
 use super::{Board, board_at, button, button_at, clock, over};
 use crate::font::{Family, Font};
@@ -24,8 +24,8 @@ const MINE: [u8; 3] = [0xca, 0x79, 0x02];
 const RANKED: [u8; 3] = [0xbb; 3];
 const DEAD: [u8; 3] = [0x9a; 3];
 
-/// A player of a room: his name, and the kills, the deaths, the points in tenths and the role of
-/// his fighter, from 1 to 3, or 0 when he has none, and whether it is down.
+/// A player of a room: his name, and the kills, the deaths, the points in tenths, the role of his
+/// fighter, from 1 to 3, or 0 when he has none, whether it is down, and its team.
 #[derive(Clone, Copy)]
 struct Player {
   name: &'static str,
@@ -34,22 +34,18 @@ struct Player {
   points: i64,
   role: u8,
   down: bool,
+  team: Option<Team>,
 }
 
 /// The player `name` whose fighter of the role 1 holds `kills`, `deaths` and `points` tenths of a
-/// point, and stands.
+/// point, stands, and plays in no team.
 const fn player(name: &'static str, kills: u32, deaths: u32, points: i64) -> Player {
-  Player { name, kills, deaths, points, role: 1, down: false }
+  Player { name, kills, deaths, points, role: 1, down: false, team: None }
 }
 
-/// The board of the room `room` at `step`, whose roster holds `players` in their order, each with
-/// the id of his place from 1, the player `me` among them.
-fn board(players: &[Player], me: u32, step: u64, room: &str) -> Board {
-  let roster: Vec<Member> = players
-    .iter()
-    .zip(1..)
-    .map(|(player, id)| Member { id: Id(id), name: player.name.to_owned() })
-    .collect();
+/// The world of `players` in their order, each with the id of his place from 1, which plays
+/// [`Mode::TeamDeathMatch`] when a player plays in a team, else [`Mode::DeathMatch`].
+fn world(players: &[Player]) -> World<Seeded> {
   let mut world = World::new(FIRST, Seeded::new(1));
   for (player, id) in players.iter().zip(1..) {
     let asking =
@@ -57,12 +53,33 @@ fn board(players: &[Player], me: u32, step: u64, room: &str) -> Board {
     assert!(world.add(Id(id)) && world.intend(Id(id), asking));
   }
   world.frame();
+  if players.iter().any(|player| player.team.is_some()) {
+    world.play(Mode::TeamDeathMatch);
+  }
+  world
+}
+
+/// The board of the room `room` at `step`, whose roster holds `players` in their order, each with
+/// the id of his place from 1, the player `me` among them, in the world of [`world`].
+fn board(players: &[Player], me: u32, step: u64, room: &str) -> Board {
+  Board { step, ..board_of(&world(players), players, me, room) }
+}
+
+/// The board of the room `room` that plays `world`, whose roster holds `players` in their order,
+/// each with the id of his place from 1, the player `me` among them, with what each holds.
+fn board_of(world: &World<Seeded>, players: &[Player], me: u32, room: &str) -> Board {
+  let roster: Vec<Member> = players
+    .iter()
+    .zip(1..)
+    .map(|(player, id)| Member { id: Id(id), name: player.name.to_owned() })
+    .collect();
   let (mut fighters, mut spectators) = (world.fighters().clone(), world.spectators().clone());
   for (player, id) in players.iter().zip(1..) {
     if let Some(fighter) = fighters.get_mut(&Id(id)) {
       (fighter.kills, fighter.deaths, fighter.points) =
         (player.kills, player.deaths, player.points);
       fighter.down_time = u32::from(player.down) * 2;
+      fighter.team = player.team;
     }
     if let Some(spectator) = spectators.get_mut(&Id(id)) {
       (spectator.kills, spectator.deaths, spectator.points) =
@@ -71,8 +88,8 @@ fn board(players: &[Player], me: u32, step: u64, room: &str) -> Board {
   }
   let names: BTreeMap<Id, String> =
     roster.iter().map(|member| (member.id, member.name.clone())).collect();
-  let settings = Settings::new(room.to_owned());
-  Board::new(&settings, step, (Id(me), &roster), (&fighters, &spectators, &names))
+  let settings = Settings { mode: world.state().mode(), ..Settings::new(room.to_owned()) };
+  Board::new(&settings, world.state(), (Id(me), &roster), (&fighters, &spectators, &names))
 }
 
 /// The parts of `board` on a window of 2880 by 1800 pixels.
@@ -238,6 +255,81 @@ fn the_spectators_come_last_with_what_they_hold_in_the_round() {
     [("4", 29.4), ("Ann", 46.4), ("Spectator", 342.9), ("4", 478.4), ("2", 517.9), ("3", 615.4)];
   wanted.extend(row(175.0, false, ann, (RANKED, WHITE)));
   assert_eq!(shown(&board(&players, 2, 0, "Quiet Harbor")).split_off(12), wanted);
+}
+
+/// The back of a row of a player of `team` whose top lies at `top`, blue or red at half its
+/// opacity, or orange when it is the row of the player, with its edge and the band of the ink of
+/// the team at its left.
+fn side(top: f64, me: bool, team: Team) -> Part {
+  let (back, ink) = match team {
+    Team::Blue => ([40, 80, 190], [0x55, 0x88, 0xff]),
+    Team::Red => ([170, 40, 40], [0xff, 0x55, 0x55]),
+  };
+  let mut part =
+    round([12.4, top, 620.15, 23.0], 2.0, (if me { MINE } else { back }, 0.5), (BLACK, 0.5, 1.0));
+  part.marks.push(Mark::Fill { rect: [13.4, top + 1.0, 4.0, 21.0], colour: ink });
+  part
+}
+
+/// In a mode of teams, the board draws the marks of the reference: the points of the red team at
+/// the right edge of the scores and those of the blue team 80 units to their left, in the ink of
+/// each team, then the rows of the blue team, then of the red team, then of the players with no
+/// team, each group the most kills first, each row of a team in its colour with the band of its
+/// ink, and the row of the player orange with the band of his team.
+#[test]
+fn a_mode_of_teams_shows_the_points_of_each_team_and_the_rows_of_blue_then_red_then_no_team() {
+  let players = [
+    Player { team: Some(Team::Red), ..player("Ann", 3, 0, 0) },
+    Player { team: Some(Team::Blue), ..player("Bob", 1, 0, 0) },
+    Player { role: 0, ..player("Cid", 4, 0, 0) },
+    Player { team: Some(Team::Blue), ..player("Dan", 2, 0, 0) },
+  ];
+  let one = board(&players, 4, 0, "Quiet Harbor");
+  assert_eq!(one.teams, Some(TeamPoints { blue: 0, red: 0 }));
+  let parts = shown(&Board { teams: Some(TeamPoints { blue: 10, red: 0 }), ..one });
+  let wanted = [
+    text("Team DeathMatch \u{b7} Grey map", 18.0, 70.0, 13.0, SOFT),
+    text("Time", 531.25, 21.0, 12.0, [0x54; 3]),
+    text("0:00", 610.5, 21.0, 16.0, SOFT),
+    text("Red 0", 587.4, 70.0, 14.0, [0xff, 0x55, 0x55]),
+    text("Blue 10", 493.4, 70.0, 14.0, [0x55, 0x88, 0xff]),
+    text("Quiet Harbor", 554.5, 51.0, 13.0, SOFT),
+  ];
+  assert_eq!(parts[2..8], wanted);
+  let rows: Vec<&Part> = parts.iter().skip(14).step_by(7).collect();
+  let mut cid = row(175.0, false, [("", 0.0); 6], (WHITE, WHITE));
+  let wanted = [
+    side(100.0, true, Team::Blue),
+    side(125.0, false, Team::Blue),
+    side(150.0, false, Team::Red),
+    cid.swap_remove(0),
+  ];
+  assert_eq!(rows, wanted.iter().collect::<Vec<_>>());
+  let shown_names: Vec<&Part> = parts.iter().skip(16).step_by(7).collect();
+  let tops = ["Dan", "Bob", "Ann", "Cid"].into_iter().zip([100.0, 125.0, 150.0, 175.0]);
+  let wanted: Vec<Part> =
+    tops.map(|(name, top)| text(name, 46.4, top + 17.0, 16.0, WHITE)).collect();
+  assert_eq!(shown_names, wanted.iter().collect::<Vec<_>>());
+}
+
+/// During the pause at the end of a round, which a change of the map starts with 20 seconds, the
+/// board draws the marks of the reference: "Round ended" in place of "Scores", and the words "Next
+/// round in" in grey, 6 units before the seconds left in yellow, in place of the time.
+#[test]
+fn the_board_of_a_pause_shows_round_ended_and_the_seconds_left_in_place_of_the_time() {
+  let players = [player("Player", 0, 0, 0)];
+  let mut paused = world(&players);
+  paused.change(Id(1), Change::Map(FIRST));
+  let one = board_of(&paused, &players, 1, "Quiet Harbor");
+  assert_eq!(one.pause, 20);
+  let wanted = [
+    text("Round ended", 18.0, 46.0, 24.0, WHITE),
+    text("DeathMatch \u{b7} Grey map", 18.0, 70.0, 13.0, SOFT),
+    text("Next round in", 513.5, 21.0, 12.0, [0x8a; 3]),
+    text("20 s", 610.5, 21.0, 16.0, [0xff, 0xd2, 0x7a]),
+    text("Quiet Harbor", 554.5, 51.0, 13.0, SOFT),
+  ];
+  assert_eq!(shown(&one)[1..6], wanted);
 }
 
 /// A name or a room too long for its place ends with "…", as long as it fits with it.

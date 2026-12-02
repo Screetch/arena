@@ -183,31 +183,36 @@ next step. A change of the mode or of the map starts no round, so he waits throu
 its pause, holds him. In these two modes, a fighter that dies stays down on the pose of its death for the 100 steps that
 a fighter waits before it rises, then its player becomes a spectator with the kills, the deaths and the points of his
 fighter until the next round, at which his fighter rises in the role that he asked last. In a room, the button INFO
-stands at the top left of the view, at the scale of the interface of the player. While the pointer stands over it, or
-while the player holds Tab, a veil darkens the view and the board of the scores shows at its centre, over the log of the
-fights and under the pointer of the game: the mode and the map of the room, the time since the start of its game, which
-a new round does not restart, its name, and one row for each player of the room, the most kills first, in the order in
-which they entered it for the same kills, with his rank, his name, with " *dead*" while his fighter is down, his class,
-and his kills, his deaths and his score. The spectators come after the fighters, the most kills first too, each with
-Spectator and the kills, the deaths and the score that he holds in the round, and a player that the world of the shown
-state does not hold yet shows as a spectator with nothing counted. The row of the player is orange, and the texts of a
-fighter that is down are grey. The board holds 15 rows: with more players, it shows the first 14, the row of the player
-in place of the last one when he is not among them, and the count of the others. Its values are those of the world that
-the client shows as the server decided it, never its prediction, and its room, mode and map are those that the server
-gave when the player entered the room. A press on the button plays as anywhere else in the view. A pointer that leaves
-the button or the window, a release of Tab, and a window or a tab that loses the focus shut the board in the next frame.
-While the menu shows, neither the button nor the board shows, and Tab does nothing. In a browser, Tab keeps the focus in
-the canvas. The quality of the graphics changes nothing of the button and of the board, and a frame draws on the
-processor only the parts of the board that change. When its window or its tab loses the focus or stops to show, the
-client lets go each key and the button of its player and sends these intents at once, plays on each second with no
-drawing while it shows no frame, and shows the last state of the server at once when it shows again. The client predicts
-the fighter of its player: it shows at once the moves of that fighter and what it starts, its shots, its effects, the
-effects of its specials, the packs that it takes and its "HIT!" when one of its shots strikes another fighter, and it
-ends each of these starts that the server did not make, and each of these starts that a new round ends. It shows the
-rest about 100 ms in the past, as the server decided it: each other fighter, with a warp at the step of the warp and the
-return of each fighter at the step of a new round, at the end of a pause, what each other fighter starts, the hits of
-each shot, the lines of the log, the life of the player, his veil and his death. Claude Code reads this file through
-`CLAUDE.md`, which holds only `@AGENTS.md`.
+stands at the top left of the view, at the scale of the interface of the player. While the pointer stands over it, while
+the player holds Tab, or during the pause at the end of a round, a veil darkens the view and the board of the scores
+shows at its centre, over the log of the fights and under the pointer of the game: the mode and the map of the room, the
+time since the start of its game, which a new round does not restart, its name, and one row for each player of the room,
+the most kills first, in the order in which they entered it for the same kills, with his rank, his name, with " *dead*"
+while his fighter is down, his class, and his kills, his deaths and his score. The spectators come after the fighters,
+the most kills first too, each with Spectator and the kills, the deaths and the score that he holds in the round, and a
+player that the world of the shown state does not hold yet shows as a spectator with nothing counted. In a mode of
+teams, the board shows the points of the blue and of the red team at its top right, and the rows of the blue team come
+first, then those of the red team, then those of the players with no team, as a spectator, each group in the order
+above. The row of a player of a team is blue or red, with a band of the ink of his team at its left. The row of the
+player is orange, and the texts of a fighter that is down are grey. The board holds 15 rows: with more players, it shows
+the first 14, the row of the player in place of the last one when he is not among them, and the count of the others. Its
+values are those of the world that the client shows as the server decided it, never its prediction, and its room, mode
+and map are those that the server gave when the player entered the room. A press on the button plays as anywhere else in
+the view. During the pause, the title of the board says Round ended, and the seconds left of the pause take the place of
+the time. A pointer that leaves the button or the window, a release of Tab, and a window or a tab that loses the focus
+shut the board in the next frame, unless the pause holds it, and the board shuts at the next round unless the pointer or
+Tab holds it. While the menu shows, neither the button nor the board shows, and Tab does nothing. In a browser, Tab
+keeps the focus in the canvas. The quality of the graphics changes nothing of the button and of the board, and a frame
+draws on the processor only the parts of the board that change. When its window or its tab loses the focus or stops to
+show, the client lets go each key and the button of its player and sends these intents at once, plays on each second
+with no drawing while it shows no frame, and shows the last state of the server at once when it shows again. The client
+predicts the fighter of its player: it shows at once the moves of that fighter and what it starts, its shots, its
+effects, the effects of its specials, the packs that it takes and its "HIT!" when one of its shots strikes another
+fighter, and it ends each of these starts that the server did not make, and each of these starts that a new round ends.
+It shows the rest about 100 ms in the past, as the server decided it: each other fighter, with a warp at the step of the
+warp and the return of each fighter at the step of a new round, at the end of a pause, what each other fighter starts,
+the hits of each shot, the lines of the log, the life of the player, his veil and his death. Claude Code reads this file
+through `CLAUDE.md`, which holds only `@AGENTS.md`.
 
 The shape of the game is fixed, and each crate serves it:
 

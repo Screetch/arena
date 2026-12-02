@@ -466,7 +466,7 @@ impl<T: Transport> Session<T> {
     let seen = playing.seen.as_ref()?;
     let world = seen.timeline.state();
     let shown = (world.fighters(), world.spectators(), &seen.names);
-    Some(Board::new(&playing.settings, world.state().step(), (me, &playing.roster), shown))
+    Some(Board::new(&playing.settings, world.state(), (me, &playing.roster), shown))
   }
 
   /// The fighter of the player and his play, while he is in a room.

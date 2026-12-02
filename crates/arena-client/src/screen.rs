@@ -706,6 +706,7 @@ mod tests {
   use crate::sprites::{self, Drawn, Frame};
   use crate::stage::{Part, fit};
   use crate::view::View;
+  use arena_sim::moves::{Team, TeamPoints};
 
   #[test]
   fn the_lobby_fills_its_stage_at_the_centre_of_a_black_screen_and_draws_it_again_only_when_it_changes()
@@ -1684,11 +1685,67 @@ mod tests {
       kills,
       deaths: 0,
       score: 0,
+      team: None,
     };
     let mut rows = vec![row(false, "Other", 1), row(true, "Player", kills)];
     rows.sort_by_key(|row| std::cmp::Reverse(row.kills));
     let (heading, room) = ("DeathMatch \u{b7} Grey map".to_owned(), "Quiet Harbor".to_owned());
-    Board { heading, room, step, rows }
+    Board { heading, room, step, teams: None, pause: 0, rows }
+  }
+
+  /// The board of a room of a mode of teams at the step 280, where the player of the blue team
+  /// holds `kills`, each of 10 points for his team, against a player of the red team, with `pause`
+  /// seconds left of the pause at the end of a round.
+  fn duel(kills: u32, pause: u32) -> Board {
+    let row = |me: bool, name: &str, kills: u32, team: Team| Row {
+      me,
+      dead: false,
+      name: name.to_owned(),
+      role: 1,
+      kills,
+      deaths: 0,
+      score: 0,
+      team: Some(team),
+    };
+    let rows = vec![row(true, "Player", kills, Team::Blue), row(false, "Other", 0, Team::Red)];
+    let heading = "Team DeathMatch \u{b7} Grey map".to_owned();
+    let teams = Some(TeamPoints { blue: 10 * kills, red: 0 });
+    Board { heading, room: "Quiet Harbor".to_owned(), step: 280, teams, pause, rows }
+  }
+
+  /// Each event of the teams and of the pause on the board, on a window of 1440 by 900 points at
+  /// a density of 2, where the board stands at the scale 3.24, draws again only the parts that it
+  /// changes, as the parts and the texts alone that the screen keeps count them, each with the
+  /// pixels of its textures, which the slices of the backs of the rows and of their bands keep
+  /// small: the whole board with the rows of the two teams when it opens; nothing for a frame with
+  /// no change; the points of the blue team and the kills of the player for his kill, since the
+  /// back of his row keeps its colour; the title, the words of the pause and its seconds when the
+  /// round ends; the seconds alone for a new second of the pause; and the texts that the next round
+  /// changes again when it starts.
+  #[test]
+  fn each_event_of_the_teams_and_of_the_pause_draws_again_only_the_parts_that_it_changes() {
+    let gpu = Gpu::held();
+    let mut screen = Screen::new(gpu.painter(), FIRST);
+    let size = [2880, 1800];
+    let view = View::new(&FIRST, size);
+    let events = [
+      Scores::Open(duel(0, 0)),
+      Scores::Open(duel(0, 0)),
+      Scores::Open(duel(1, 0)),
+      Scores::Open(duel(1, 20)),
+      Scores::Open(duel(1, 19)),
+      Scores::Open(duel(0, 0)),
+    ];
+    let mut counts = Vec::new();
+    for scores in events {
+      let shown = Shown { scores: Some(scores), ..Shown::default() };
+      counts.push(redrawn(&mut screen, |screen| {
+        gpu.painted(size, |target| screen.draw(&view, &shown, target));
+      }));
+    }
+    let (parts, pixels): (Vec<usize>, Vec<u32>) = counts.into_iter().unzip();
+    assert_eq!(parts, [25, 0, 2, 3, 1, 4]);
+    assert_eq!(pixels, [6_727, 0, 162, 243, 81, 324]);
   }
 
   /// Each event of the scores on a window of 1440 by 900 points at a density of 2, where the board
