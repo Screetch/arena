@@ -1722,7 +1722,9 @@ mod tests {
   /// The halo of the blue team, and of the red team, in a square of 136.5 pixels at (10, 10) on a
   /// view of 160 by 160 pixels, standing and down: the graphics adapter fills the square with the
   /// gradient of its team, from its colour at 35 percent in its middle to clear at its radius, at
-  /// the opacity of its fighter, over the map, which shows clear past the radius.
+  /// the opacity of its fighter, over the map, which shows clear past the radius. A halo at half
+  /// opacity shows within 1 of its values, since each graphics adapter rounds the half of a channel
+  /// in its own way.
   #[test]
   fn a_halo_shows_the_gradient_of_its_team_over_the_map_at_the_opacity_of_its_fighter() {
     let gpu = Gpu::held();
@@ -1736,17 +1738,24 @@ mod tests {
       [(78, 78), (112, 78), (78, 140), (14, 14)].map(|(x, y)| pixels[y * 160 + x])
     };
     let back = [43, 47, 58, 255];
-    let all = [(Team::Blue, 1.0), (Team::Blue, 0.5), (Team::Red, 1.0), (Team::Red, 0.5)]
-      .map(|(team, opacity)| drawn(team, opacity));
+    let [blue, blue_down, red, red_down] =
+      [(Team::Blue, 1.0), (Team::Blue, 0.5), (Team::Red, 1.0), (Team::Red, 0.5)]
+        .map(|(team, opacity)| drawn(team, opacity));
     assert_eq!(
-      all,
+      [blue, red],
       [
         [[31, 33, 128, 255], [37, 42, 92, 255], [42, 47, 63, 255], back],
-        [[37, 40, 93, 255], [40, 44, 75, 255], [42, 47, 61, 255], back],
         [[118, 33, 41, 255], [80, 40, 49, 255], [49, 46, 56, 255], back],
-        [[80, 40, 49, 255], [61, 43, 53, 255], [46, 46, 57, 255], back],
       ]
     );
+    let near = |got: [[u8; 4]; 4], want: [[u8; 4]; 4]| {
+      got.iter().flatten().zip(want.iter().flatten()).all(|(got, want)| got.abs_diff(*want) <= 1)
+    };
+    let halves = [
+      [[37, 40, 93, 255], [40, 44, 75, 255], [42, 47, 61, 255], back],
+      [[80, 40, 49, 255], [61, 43, 53, 255], [46, 46, 57, 255], back],
+    ];
+    assert!(near(blue_down, halves[0]) && near(red_down, halves[1]), "{blue_down:?} {red_down:?}");
   }
 
   /// Each event of the halos, at the scale of the world on a window of 1440 by 900 points at a
