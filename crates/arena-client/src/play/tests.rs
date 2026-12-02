@@ -22,7 +22,7 @@ use crate::online::fake::{End, Faults, Net, Script};
 use crate::online::{Heard, Transport};
 use crate::sample::mul;
 use crate::scores::Scores;
-use crate::sprites::{FIGURE, Frame, PACK};
+use crate::sprites::{Drawn, FIGURE, Frame, PACK, Sprite};
 
 /// A frame of a window of 1600 by 1000 pixels at the best quality, as the bar of life draws it.
 const HIGH: Frame = Frame { screen: [1600.0, 1000.0], time: 0.0, quality: Quality::High };
@@ -318,7 +318,8 @@ fn a_frame_measures_the_stuck_shots_the_stains_the_figure_the_shots_the_effects_
   play_steps(&mut play, &net, 46);
   give(&mut play, &named(KeyCode::Space, NamedKey::Space), true);
   play_steps(&mut play, &net, 6);
-  let drawn = play.frame(play.last.unwrap_or(0.0) + 0.025, Quality::High).sprites;
+  let sprites = play.frame(play.last.unwrap_or(0.0) + 0.025, Quality::High).sprites;
+  let drawn = characters(&sprites);
   let figure = drawn.iter().position(|drawn| drawn.look == FIGURE).expect("the figure shows");
   let scene = play.session.scene().expect("the scene");
   let counts = [scene.stuck.len(), scene.drops.stamps().len(), scene.effects.len()];
@@ -338,9 +339,9 @@ fn a_frame_shows_the_packs_near_the_camera_and_the_take_of_a_heal() {
   net.borrow_mut().rise_at(Id(1), 1, SPAWNS[0]);
   play_steps(&mut play, &net, 3);
   let shown = |play: &mut Play<End>| {
-    let drawn = play.frame(play.last.unwrap_or(0.0) + 0.025, Quality::High).sprites;
+    let sprites = play.frame(play.last.unwrap_or(0.0) + 0.025, Quality::High).sprites;
     let scene = play.session.scene().expect("the scene");
-    let packs = drawn.iter().filter(|drawn| drawn.look == PACK).count();
+    let packs = characters(&sprites).into_iter().filter(|drawn| drawn.look == PACK).count();
     (scene.packs.len(), scene.takes.len(), packs)
   };
   let mut seen = Vec::new();
@@ -375,7 +376,8 @@ fn each_fighter_shows_the_life_that_the_server_gives_it_and_the_player_his_own_b
   assert_eq!(fighter(&play).life, 30, "the prediction runs ahead of the shown step");
   let mine = &scene.fighters[&Id(1)];
   let bar = health(mine.life, mine.most(), [mine.x, mine.y], play.view().matrix(), HIGH);
-  let bars: Vec<_> = shown.sprites.iter().filter(|drawn| drawn.look == HEALTH_LOOK).collect();
+  let bars: Vec<_> =
+    characters(&shown.sprites).into_iter().filter(|drawn| drawn.look == HEALTH_LOOK).collect();
   assert_eq!(bars, [bar.as_ref().expect("the bar of the player shows")]);
   let names = &shown.names;
   assert_eq!(names.iter().map(|named| named.name.as_str()).collect::<Vec<_>>(), ["Player"]);
@@ -451,7 +453,8 @@ fn two_clients_that_get_the_same_messages_show_the_same_cells() {
     let drawn = one.frame(now, Quality::High);
     script.borrow_mut().heard.extend(heard.borrow_mut().drain(..));
     assert_eq!(two.frame(now, Quality::High), drawn, "step {step}");
-    figures = figures.max(drawn.sprites.iter().filter(|drawn| drawn.look == FIGURE).count());
+    let shown = characters(&drawn.sprites);
+    figures = figures.max(shown.into_iter().filter(|drawn| drawn.look == FIGURE).count());
     effects += one.session.scene().map_or(0, |scene| scene.effects.len());
     net.borrow_mut().step();
   }
@@ -557,7 +560,8 @@ fn the_player_whose_fighter_is_killed_sees_his_killer_until_his_fighter_rises() 
   assert_eq!(opacities, [0.5, 1.0]);
   let matrix = play.view().matrix();
   let bar = health(mine.life, mine.most(), [mine.x, mine.y], matrix, HIGH);
-  let bars: Vec<_> = shown.sprites.iter().filter(|drawn| drawn.look == HEALTH_LOOK).collect();
+  let bars: Vec<_> =
+    characters(&shown.sprites).into_iter().filter(|drawn| drawn.look == HEALTH_LOOK).collect();
   assert_eq!(bars, [&bar.expect("the bar shows").faded(0.5)]);
   let width = play.view().shown()[0];
   let watched = super::framed(other.x - width / 2.0, width, f64::from(FIRST.width));
@@ -713,7 +717,16 @@ fn measured(shown: &Shown) -> u64 {
     let side = u64::from(patch.points);
     u64::from(patch.columns) * u64::from(patch.rows) * side * side
   };
-  shown.sprites.iter().map(|drawn| points(drawn.patch)).sum()
+  characters(&shown.sprites).into_iter().map(|drawn| points(drawn.patch)).sum()
+}
+
+/// The characters of `sprites`, in their order, with no halo.
+fn characters<'a>(sprites: &'a [Sprite]) -> Vec<&'a Drawn> {
+  let drawn = |sprite: &'a Sprite| match sprite {
+    Sprite::Cells(drawn) => Some(drawn),
+    Sprite::Halo(_) => None,
+  };
+  sprites.iter().filter_map(drawn).collect()
 }
 
 /// Seven fighters of the server fight about the fighter of the player, with their shots, their
@@ -757,7 +770,8 @@ fn each_quality_measures_the_same_cells_of_a_busy_frame_at_fewer_points() {
   let shown =
     [Quality::High, Quality::Medium, Quality::Low].map(|quality| play.frame(now, quality));
   let cells = |shown: &Shown| {
-    shown.sprites.iter().map(|drawn| Patch { points: 0, ..drawn.patch }).collect::<Vec<_>>()
+    let drawn = characters(&shown.sprites).into_iter();
+    drawn.map(|drawn| Patch { points: 0, ..drawn.patch }).collect::<Vec<_>>()
   };
   assert_eq!(cells(&shown[1]), cells(&shown[0]));
   assert_eq!(cells(&shown[2]), cells(&shown[0]));
@@ -926,6 +940,57 @@ fn a_board_of_teams_follows_the_server_and_shows_during_the_pause_alone() {
   assert_eq!(seconds, wanted);
   let (none, won) = (TeamPoints::default(), TeamPoints { blue: 10, red: 0 });
   assert_eq!(points, [none, won, none]);
+}
+
+/// The halos of the sprites of `shown`, in their order, each with the team and the opacity that
+/// it shows.
+fn halos(shown: &Shown) -> Vec<(Team, f64)> {
+  let halo = |sprite: &Sprite| match sprite {
+    Sprite::Halo(halo) => Some((halo.team, halo.opacity)),
+    Sprite::Cells(_) => None,
+  };
+  shown.sprites.iter().filter_map(halo).collect()
+}
+
+/// In [`Mode::DeathMatch`], no fighter shows a halo. When the room changes to
+/// [`Mode::TeamDeathMatch`], the server splits its fighters in their order of entry, and the
+/// figure of each fighter stands over the halo of its team: the red team of the player, then the
+/// blue team of the other fighter. A player who becomes a spectator has no fighter and so no halo,
+/// while the other fighter keeps its own, and a change back to [`Mode::DeathMatch`] takes off each
+/// halo.
+#[test]
+fn the_halo_of_each_fighter_follows_its_team_under_its_figure_in_a_mode_of_teams_alone() {
+  const OTHER: Id = Id(9);
+  let (mut play, net) = joined([1600, 1000]);
+  {
+    let mut server = net.borrow_mut();
+    server.name(OTHER, "Other");
+    server.rise_at(OTHER, 3, SPAWNS[0]);
+  }
+  play_steps(&mut play, &net, 6);
+  let shown = |play: &mut Play<End>| play.frame(play.last.unwrap_or(0.0), Quality::High);
+  assert_eq!(halos(&shown(&mut play)), []);
+  let change = |net: &Shared<Net>, mode| {
+    net.borrow_mut().world().change(Id(1), arena_sim::moves::Change::Mode(mode));
+  };
+  change(&net, Mode::TeamDeathMatch);
+  play_steps(&mut play, &net, 20);
+  let teams = shown(&mut play);
+  assert_eq!(halos(&teams), [(Team::Red, 1.0), (Team::Blue, 1.0)]);
+  let kind = |sprite: &Sprite| match sprite {
+    Sprite::Halo(_) => Some("halo"),
+    Sprite::Cells(drawn) => (drawn.look == FIGURE).then_some("figure"),
+  };
+  let kinds: Vec<_> = teams.sprites.iter().filter_map(kind).collect();
+  assert_eq!(kinds, ["halo", "figure", "halo", "figure"]);
+  play.choose(0);
+  assert!(net.borrow_mut().world().remove(Id(1)) && net.borrow_mut().world().add(Id(1)));
+  play_steps(&mut play, &net, 6);
+  assert!(play.watching());
+  assert_eq!(halos(&shown(&mut play)), [(Team::Blue, 1.0)]);
+  change(&net, Mode::DeathMatch);
+  play_steps(&mut play, &net, 20);
+  assert_eq!(halos(&shown(&mut play)), []);
 }
 
 /// A play of a player who enters a room as a spectator, on a window of `size` pixels, once it got

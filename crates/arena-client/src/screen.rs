@@ -9,6 +9,7 @@ use crate::creation::Creation;
 use crate::down;
 use crate::feed::{self, Block};
 use crate::font::{Family, Font, Glyphs, Writing, Written};
+use crate::halo::Halo;
 use crate::hit;
 use crate::lobby::{Hall, Lobby};
 use crate::login::{Login, placed};
@@ -17,7 +18,7 @@ use crate::paint::{Painter, Plan, Tile};
 use crate::picture::{self, Line, Mark, Picture};
 use crate::play::{Hit, Named, Shown};
 use crate::scores::{self, Scores};
-use crate::sprites::{self, Drawn, Frame};
+use crate::sprites::{self, Drawn, Frame, Sprite};
 use crate::stage::{Part, fit};
 use crate::veil;
 use crate::view::View;
@@ -60,6 +61,9 @@ pub struct Screen<G> {
   /// The textures of the figures of the cards that the last frame of the menu showed, each with
   /// the pixel of its top left corner and what it was drawn for.
   figures: Vec<(Pose, (Tile, [i32; 2]))>,
+  /// The texture of the halo of each team at full opacity, drawn for the size of the halos that
+  /// showed last.
+  halos: Vec<(Halo, Tile)>,
 }
 
 /// What the figure of a card of the menu is drawn for: its matrix from its units to pixels, the
@@ -130,7 +134,7 @@ impl<G: Glyphs + Writing> Screen<G> {
     let (glyphs, kept) = (HashMap::new(), HashMap::new());
     let (veil, down, log, said) = (None, None, None, None);
     let (stage, board, button) = (Layer::default(), Layer::default(), Layer::default());
-    let (names, figures, grid) = (HashMap::new(), Vec::new(), None);
+    let (names, figures, grid, halos) = (HashMap::new(), Vec::new(), None, Vec::new());
     Self {
       painter,
       map,
@@ -147,6 +151,7 @@ impl<G: Glyphs + Writing> Screen<G> {
       button,
       names,
       figures,
+      halos,
     }
   }
 
@@ -233,8 +238,13 @@ impl<G: Glyphs + Writing> Screen<G> {
       });
       kept.shown = self.frame;
     }
-    let mut baked: Vec<(Tile, [i32; 2])> =
-      shown.sprites.iter().flat_map(|drawn| self.sprite(drawn)).collect();
+    let mut baked: Vec<(Tile, [i32; 2])> = Vec::new();
+    for sprite in &shown.sprites {
+      match sprite {
+        Sprite::Cells(drawn) => baked.extend(self.sprite(drawn)),
+        Sprite::Halo(halo) => baked.push(self.halo(halo)),
+      }
+    }
     let mut names = HashMap::new();
     baked.extend(shown.names.iter().map(|named| self.name(named, &mut names)));
     self.names = names;
@@ -383,6 +393,24 @@ impl<G: Glyphs + Writing> Screen<G> {
     let font = self.painter.font();
     let (picture, corner) = hit::picture(&shown.clip, shown.matrix, font, quality.detail());
     (self.painter.picture(&picture), corner)
+  }
+
+  /// The texture of `halo` at its opacity, with the pixel of its top left corner. The graphics
+  /// adapter draws the halo of a team once for each size, and the screen keeps it while the halos
+  /// keep their size.
+  fn halo(&mut self, halo: &Halo) -> (Tile, [i32; 2]) {
+    let size = |one: &Halo| (one.rect[2], one.rect[3], one.radius);
+    self.halos.retain(|(kept, _)| size(kept) == size(halo));
+    let at = self.halos.iter().position(|(kept, _)| kept.team == halo.team).unwrap_or_else(|| {
+      let [_, _, width, height] = halo.rect;
+      let centre = [width / 2.0, height / 2.0];
+      let pixels = [width, height].map(|side| whole(side.round()));
+      let tile = self.painter.radial(pixels, centre, halo.radius, halo.stops());
+      self.halos.push((*halo, tile));
+      self.halos.len() - 1
+    });
+    let corner = [halo.rect[0], halo.rect[1]].map(|at| pixel(at.round()));
+    (self.halos[at].1.faded(halo.opacity), corner)
   }
 
   /// The textures of the characters of `drawn`, each with the pixel of its top left corner: its
@@ -697,13 +725,14 @@ mod tests {
   use arena_sim::moves::Id as Player;
 
   use crate::cells::BACK;
+  use crate::halo::Halo;
   use crate::lobby::{Hall, Lobby};
   use crate::login::{Login, placed};
   use crate::menu::{Menu, Options, Picked, Quality, Roster};
   use crate::picture::Mark;
   use crate::play::{Down, Hit, Named, Shown};
   use crate::scores::{Board, Row, Scores};
-  use crate::sprites::{self, Drawn, Frame};
+  use crate::sprites::{self, Drawn, Frame, Sprite};
   use crate::stage::{Part, fit};
   use crate::view::View;
   use arena_sim::moves::{Team, TeamPoints};
@@ -1617,7 +1646,7 @@ mod tests {
     };
     let patch = Patch { x0: 16.0, y0: 8.0, columns: 2, rows: 1, width: 8, height: 8, points: 4 };
     let plain = Drawn { patch, glyphs: vec![glyph], look: Look::PLAIN };
-    let shown = Shown { sprites: vec![plain.clone()], ..Shown::default() };
+    let shown = Shown { sprites: vec![Sprite::Cells(plain.clone())], ..Shown::default() };
     let pixels = gpu.painted([80, 50], |target| screen.draw(&view, &shown, target));
     let at = |pixels: &[[u8; 4]], x: usize, y: usize| pixels[y * 80 + x];
     assert_eq!(
@@ -1626,7 +1655,7 @@ mod tests {
     );
     let shine = Look { shine: Some([168.0, 85.0, 247.0, 0.75]), ..Look::PLAIN };
     let glowing = Drawn { look: shine, ..plain };
-    let shown = Shown { sprites: vec![glowing], ..Shown::default() };
+    let shown = Shown { sprites: vec![Sprite::Cells(glowing)], ..Shown::default() };
     let pixels = gpu.painted([80, 50], |target| screen.draw(&view, &shown, target));
     let near = at(&pixels, 22, 12);
     assert_eq!(at(&pixels, 25, 12), [255, 0, 0, 255]);
@@ -1647,7 +1676,8 @@ mod tests {
     view.follow([-width / 2.0, -height / 2.0]);
     let figures = QUALITIES.map(|quality| {
       let frame = Frame { screen: [320.0, 200.0], time: 0.0, quality };
-      let sprites = sprites::figure(&Clip::figure(), view.matrix(), frame).into_iter().collect();
+      let drawn = sprites::figure(&Clip::figure(), view.matrix(), frame);
+      let sprites = drawn.into_iter().map(Sprite::Cells).collect();
       let shown = Shown { sprites, quality, ..Shown::default() };
       let pixels = gpu.painted([320, 200], |target| screen.draw(&view, &shown, target));
       [(159, 100), (156, 87), (150, 90)].map(|(x, y)| pixels[y * 320 + x])
@@ -1673,6 +1703,93 @@ mod tests {
       gpu.painted([700, 500], |target| screen.draw(&view, &shown, target))[114 * 700 + 332]
     });
     assert_eq!(words, [[69, 75, 60, 255], [69, 75, 60, 255], [56, 61, 54, 255]]);
+  }
+
+  /// The halos that `draw` draws again on `screen`, each with the pixels of its texture, which the
+  /// graphics adapter fills with the gradient of the halo: the processor draws none of them.
+  fn halos_drawn(
+    screen: &mut Screen<Halves>,
+    draw: impl FnOnce(&mut Screen<Halves>),
+  ) -> (usize, u32) {
+    let size = |halo: &Halo| (halo.team, halo.rect[2], halo.rect[3], halo.radius);
+    let before: Vec<_> = screen.halos.iter().map(|(halo, _)| size(halo)).collect();
+    draw(screen);
+    let again = screen.halos.iter().filter(|(halo, _)| !before.contains(&size(halo)));
+    let pixels: Vec<u32> = again.map(|(_, tile)| tile.pixels()).collect();
+    (pixels.len(), pixels.iter().sum())
+  }
+
+  /// The halo of the blue team, and of the red team, in a square of 136.5 pixels at (10, 10) on a
+  /// view of 160 by 160 pixels, standing and down: the graphics adapter fills the square with the
+  /// gradient of its team, from its colour at 35 percent in its middle to clear at its radius, at
+  /// the opacity of its fighter, over the map, which shows clear past the radius.
+  #[test]
+  fn a_halo_shows_the_gradient_of_its_team_over_the_map_at_the_opacity_of_its_fighter() {
+    let gpu = Gpu::held();
+    let mut screen = Screen::new(gpu.painter(), Map { blocks: &[], ramps: &[], ..FIRST });
+    let view = View::new(&FIRST, [160, 160]);
+    let mut drawn = |team, opacity| {
+      let rect = [10.0, 10.0, 136.5, 136.5];
+      let halo = Halo { team, rect, radius: 67.747_84, opacity };
+      let shown = Shown { sprites: vec![Sprite::Halo(halo)], ..Shown::default() };
+      let pixels = gpu.painted([160, 160], |target| screen.draw(&view, &shown, target));
+      [(78, 78), (112, 78), (78, 140), (14, 14)].map(|(x, y)| pixels[y * 160 + x])
+    };
+    let back = [43, 47, 58, 255];
+    let all = [(Team::Blue, 1.0), (Team::Blue, 0.5), (Team::Red, 1.0), (Team::Red, 0.5)]
+      .map(|(team, opacity)| drawn(team, opacity));
+    assert_eq!(
+      all,
+      [
+        [[31, 33, 128, 255], [37, 42, 92, 255], [42, 47, 63, 255], back],
+        [[37, 40, 93, 255], [40, 44, 75, 255], [42, 47, 61, 255], back],
+        [[118, 33, 41, 255], [80, 40, 49, 255], [49, 46, 56, 255], back],
+        [[80, 40, 49, 255], [61, 43, 53, 255], [46, 46, 57, 255], back],
+      ]
+    );
+  }
+
+  /// Each event of the halos, at the scale of the world on a window of 1440 by 900 points at a
+  /// density of 2, draws on the processor no pixel: the graphics adapter draws the halo of a team
+  /// once for the size of the halos, and each frame places it again. The first halo of the blue
+  /// team draws its texture; its fighter that moves, that falls down, and a frame with no change
+  /// draw none; the first halo of the red team draws its own; a zoom draws the halo of each team
+  /// again at its new size; and a frame with no fighter of a team draws none.
+  #[test]
+  #[expect(clippy::float_cmp, reason = "the view shows 1600 units on 2880 pixels, 1.8 exactly")]
+  fn each_event_of_the_halos_draws_on_the_processor_no_pixel() {
+    let gpu = Gpu::held();
+    let mut screen = Screen::new(gpu.painter(), Map { blocks: &[], ramps: &[], ..FIRST });
+    let mut view = View::new(&FIRST, [2880, 1800]);
+    view.follow([800.0, 1300.0]);
+    assert_eq!(view.scale(), 1.8);
+    let mut event = |view: &View, fighters: &[(Team, [f64; 2], f64)]| {
+      let halos = fighters.iter().filter_map(|&(team, feet, opacity)| {
+        Halo::of(Some(team), feet, opacity, view.matrix()).map(Sprite::Halo)
+      });
+      let shown = Shown { sprites: halos.collect(), ..Shown::default() };
+      let size = view.size();
+      halos_drawn(&mut screen, |screen| {
+        gpu.painted(size, |target| screen.draw(view, &shown, target));
+      })
+    };
+    let blue = (Team::Blue, [1200.0, 1800.0], 1.0);
+    let moved = (Team::Blue, [1210.0, 1795.0], 1.0);
+    let down = (Team::Blue, [1210.0, 1795.0], 0.5);
+    let red = (Team::Red, [1400.0, 1800.0], 1.0);
+    let mut counts = vec![
+      event(&view, &[blue]),
+      event(&view, &[moved]),
+      event(&view, &[down]),
+      event(&view, &[down, red]),
+      event(&view, &[down, red]),
+    ];
+    view.key(&Key::Character("+".into()));
+    counts.push(event(&view, &[down, red]));
+    counts.push(event(&view, &[]));
+    let zoomed = (2, 2 * 292 * 292);
+    let wanted = [(1, 246 * 246), (0, 0), (0, 0), (1, 246 * 246), (0, 0), zoomed, (0, 0)];
+    assert_eq!(counts, wanted);
   }
 
   /// The board of a room of two players at `step`, where the player holds `kills`.
