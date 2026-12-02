@@ -270,18 +270,25 @@ fn aimed(state: &State, id: Id) -> [f64; 2] {
 }
 
 /// The fighters `shooter` of `one`, of the role 3, and `target` of `two`, of the role 1, side by
-/// side in the room `room`, with the state of `two` in which both stand there. `one` reads the
-/// states up to that step too, since a step of the server can come while `target` is still out of
-/// the room, and the next state of each socket then holds both fighters.
+/// side in the room `room`, with the state of `two` in which both stand there. Each socket has read
+/// a state in which both stand by then, since a step of the server can come while `target` is
+/// still out of the room, so the next state of either holds both fighters.
 async fn paired(
   (one, shooter): (&mut Socket, Id),
   (two, target): (&mut Socket, Id),
   room: RoomId,
 ) -> State {
   let x = fighters(&fight(one, shooter, 3, 1).await.shared)[&shooter].x;
-  let side = beside(two, target, room, 1, x).await;
+  let mut side = beside(two, target, room, 1, x).await;
   let step = side.shared.world.step();
-  until(one, |state| state.shared.world.step() >= step).await;
+  let both = |state: &State| {
+    let all = fighters(&state.shared);
+    state.shared.world.step() >= step && all.contains_key(&shooter) && all.contains_key(&target)
+  };
+  if !both(&side) {
+    side = until(two, both).await;
+  }
+  until(one, both).await;
   side
 }
 
