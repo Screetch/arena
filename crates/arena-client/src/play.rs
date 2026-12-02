@@ -86,8 +86,9 @@ pub struct Shown {
   /// The log of the fights and the message of the last kill of the player.
   pub feed: Feed,
   /// The scores of the room, from the first state that the client got in it: the button, and the
-  /// board while the pointer of the window stands over the button or while the player holds Tab.
-  /// They lie over the log and under the pointer of the game.
+  /// board while the pointer of the window stands over the button, while the player holds Tab, and
+  /// during the pause at the end of a round. They lie over the log and under the pointer of the
+  /// game.
   pub scores: Option<Scores>,
   /// The pointer of the game, while the pointer of the window stands over the play.
   pub pointer: Option<Drawn>,
@@ -411,8 +412,10 @@ impl<T: Transport> Play<T> {
     let hit = scene.as_ref().and_then(|scene| self.hit(scene));
     let feed = scene.map(|scene| scene.feed.clone()).unwrap_or_default();
     let open = self.tab || self.over && scores::over(self.pixel, self.view.size());
-    let scores =
-      self.session.board().map(|board| if open { Scores::Open(board) } else { Scores::Shut });
+    let scores = self
+      .session
+      .board()
+      .map(|board| if open || board.pause > 0 { Scores::Open(board) } else { Scores::Shut });
     Shown { sprites, names, veil, down, hit, feed, scores, pointer, quality }
   }
 
