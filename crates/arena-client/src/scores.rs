@@ -1,17 +1,18 @@
 //! The scores of a room: the button INFO at the top left of the view of the play, at the scale of
 //! the interface of the player, and the board that it opens over the view while the pointer stands
-//! over it or while the player holds Tab, over a veil. The board holds the mode, the map, the time
-//! and the name of the room, and one row for each player of the room, with his rank, his name, his
-//! class, his kills, his deaths and his score. The scores hold no font and no device:
-//! they give the parts that draw the button in its units and the board in its own, as the menu
-//! does.
+//! over it or while the player holds Tab, over a veil, and during the pause at the end of a round
+//! whatever the pointer and Tab do. The board holds the mode, the map, the time, or the seconds
+//! left of the pause, the name of the room, the points of each team in a mode of teams, and one
+//! row for each player of the room, with his rank, his name, his class, his kills, his deaths and
+//! his score, in the colour of his team. The scores hold no font and no device: they give the parts
+//! that draw the button in its units and the board in its own, as the menu does.
 
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
 
 use arena_protocol::{Member, Settings};
 use arena_sim::clip::FPS;
-use arena_sim::moves::{Fighter, Id, Spectator};
+use arena_sim::moves::{Fighter, Id, Spectator, State, Team, TeamPoints};
 
 use crate::creation::alone;
 use crate::font::{Family, Font};
@@ -54,6 +55,13 @@ const RIGHT: f64 = BOARD[0] - 6.5;
 const ROOM_MOST: f64 = 300.0;
 /// The most rows that the board shows.
 const ROWS_MOST: usize = 15;
+/// The right edge of the points of the red team, which is the right edge of the scores, and the
+/// step from it to the right edge of the points of the blue team, on the baseline of the mode.
+const TEAMS: [f64; 2] = [ROWS[0] + COLUMNS[4].at, 80.0];
+/// The gap between the words of the pause and its seconds.
+const PAUSE_GAP: f64 = 6.0;
+/// The band in the colour of its team at the left of a row, from the top left corner of the row.
+const BAND: [f64; 4] = [1.0, 1.0, 4.0, ROW[1] - 2.0];
 
 const WHITE: [u8; 3] = [0xff; 3];
 const BLACK: [u8; 3] = [0x00; 3];
@@ -64,6 +72,12 @@ const DEAD: [u8; 3] = [0x9a; 3];
 const SOFT: [u8; 3] = [0x99; 3];
 const TIME: [u8; 3] = [0x54; 3];
 const HEAD: [u8; 3] = [0x62; 3];
+const PAUSED: [u8; 3] = [0x8a; 3];
+const COUNTDOWN: [u8; 3] = [0xff, 0xd2, 0x7a];
+const BLUE_ROW: [u8; 3] = [40, 80, 190];
+const RED_ROW: [u8; 3] = [170, 40, 40];
+const BLUE: [u8; 3] = [0x55, 0x88, 0xff];
+const RED: [u8; 3] = [0xff, 0x55, 0x55];
 /// The opacity of the veil over the view.
 const VEIL: f64 = 0.35;
 /// The opacity of the back of the board.
@@ -114,6 +128,9 @@ pub struct Row {
   pub deaths: u32,
   /// His score, as [`arena_sim::moves::Fighter::score`] gives it.
   pub score: i64,
+  /// The team of his fighter in a mode of teams, and none in another mode or while he has no
+  /// fighter, since a spectator plays in no team.
+  pub team: Option<Team>,
 }
 
 /// The fighters, the spectators and the names of a world that a board shows.
@@ -128,8 +145,13 @@ pub struct Board {
   pub room: String,
   /// The step of the world of the room, which counts from the start of its game.
   pub step: u64,
-  /// The rows: the fighters, then the spectators, each the most kills first, in the order of the
-  /// roster for the same kills.
+  /// The points of each team in a mode of teams, and none in another mode.
+  pub teams: Option<TeamPoints>,
+  /// The whole seconds left of the pause at the end of a round, or 0 while a round plays.
+  pub pause: u32,
+  /// The rows: the blue team, then the red team, then the players with no team, and in each group
+  /// the fighters, then the spectators, each the most kills first, in the order of the roster for
+  /// the same kills.
   pub rows: Vec<Row>,
 }
 
@@ -143,15 +165,17 @@ pub enum Scores {
 }
 
 impl Board {
-  /// The board of the room of `settings` at the `step` of its world, whose `roster` holds the
+  /// The board of the room of `settings` at the `state` of its world, whose `roster` holds the
   /// player `me`, with the fighters, the spectators and the names of the world that the client
-  /// shows as the server decided it. The fighters come first, the most kills first, then the
-  /// spectators, each with the kills, the deaths and the score that he holds in the round, the most
-  /// kills first too. A player of the roster that the world does not hold yet shows as a spectator
-  /// with nothing counted, and a player that no state named shows with his name in the roster.
-  pub(crate) fn new(
+  /// shows as the server decided it. In a mode of teams, the blue team comes first, then the red
+  /// team, then the players with no team. In each group, the fighters come first, the most kills
+  /// first, then the spectators, each with the kills, the deaths and the score that he holds in the
+  /// round, the most kills first too. A player of the roster that the world does not hold yet shows
+  /// as a spectator with nothing counted, and a player that no state named shows with his name in
+  /// the roster.
+  pub(crate) fn new<C>(
     settings: &Settings,
-    step: u64,
+    state: &State<C>,
     (me, roster): (Id, &[Member]),
     (fighters, spectators, names): Shown<'_>,
   ) -> Self {
@@ -172,22 +196,30 @@ impl Board {
           kills,
           deaths,
           score,
+          team: fighter.and_then(|fighter| fighter.team),
         }
       })
       .collect();
-    rows.sort_by_key(|row| (row.role == 0, Reverse(row.kills)));
+    rows.sort_by_key(|row| {
+      (row.team.is_none(), row.team == Some(Team::Red), row.role == 0, Reverse(row.kills))
+    });
     let map = settings.map.map().map_or("", |(name, _)| name);
     let heading = format!("{} \u{b7} {map}", settings.mode.name());
-    Self { heading, room: settings.name.clone(), step, rows }
+    let teams = state.mode().teams().then(|| state.team_points());
+    let (room, step, pause) = (settings.name.clone(), state.step(), state.seconds_left());
+    Self { heading, room, step, teams, pause, rows }
   }
 
   /// The parts that draw the board on a view of `size` pixels, in its units, which
   /// [`board_at`] places, in their order: the veil over the whole view, the back of the board,
-  /// its title, the mode and the map, the time, the name of the room, the headings, and each row
-  /// that it shows, its back then each of its texts, and the count of the players that it does not
-  /// show, at least 2, since a board that does not show each row shows one row less than it holds.
-  /// `width` gives the advance in units of a text in a font and a size in units. Each text is a
-  /// part of its own, so that a new second draws only its time, and a new value only its text.
+  /// its title, the mode and the map, the time, the points of the red and of the blue team in a
+  /// mode of teams, the name of the room, the headings, and each row that it shows, its back then
+  /// each of its texts, and the count of the players that it does not show, at least 2, since a
+  /// board that does not show each row shows one row less than it holds. During the pause at the
+  /// end of a round, the title is "Round ended", and the seconds left of the pause take the place
+  /// of the time. `width` gives the advance in units of a text in a font and a size in units. Each
+  /// text is a part of its own, so that a new second draws only its time, and a new value only its
+  /// text.
   pub fn parts(&self, size: [u32; 2], width: impl Fn(&str, Font, f64) -> f64) -> Vec<Part> {
     let (scale, corner) = board_at(size);
     let [w, h] = size.map(f64::from);
@@ -197,10 +229,23 @@ impl Board {
     parts.push(rounded(PANEL, PANEL_RADIUS, (BLACK, BACK), (BLACK, 1.0, 2.0)));
     let text = |words: &str, at, size, colour| verdana(words, at, size, colour, &width);
     let right = |words: &str, at, size, colour| ended(words, at, size, colour, &width);
-    parts.push(text("Scores", [18.0, 46.0], 24.0, WHITE));
+    let title = if self.pause > 0 { "Round ended" } else { "Scores" };
+    parts.push(text(title, [18.0, 46.0], 24.0, WHITE));
     parts.push(text(&self.heading, [18.0, 70.0], 13.0, SOFT));
-    parts.push(text("Time", [RIGHT - 107.25, 21.0], 12.0, TIME));
-    parts.push(right(&clock(self.step), [RIGHT, 21.0], 16.0, SOFT));
+    if self.pause > 0 {
+      let left = format!("{} s", self.pause);
+      let words = RIGHT - width(&left, Family::Verdana.into(), 16.0) - PAUSE_GAP;
+      parts.push(right("Next round in", [words, 21.0], 12.0, PAUSED));
+      parts.push(right(&left, [RIGHT, 21.0], 16.0, COUNTDOWN));
+    } else {
+      parts.push(text("Time", [RIGHT - 107.25, 21.0], 12.0, TIME));
+      parts.push(right(&clock(self.step), [RIGHT, 21.0], 16.0, SOFT));
+    }
+    if let Some(TeamPoints { blue, red }) = self.teams {
+      let [edge, step] = TEAMS;
+      parts.push(right(&format!("Red {red}"), [edge, 70.0], 14.0, RED));
+      parts.push(right(&format!("Blue {blue}"), [edge - step, 70.0], 14.0, BLUE));
+    }
     let room = cut(&self.room, ROOM_MOST, |words| width(words, Family::Verdana.into(), 13.0));
     parts.push(right(&room, [RIGHT, 51.0], 13.0, SOFT));
     let [left, top] = ROWS;
@@ -241,15 +286,26 @@ impl Board {
 }
 
 impl Row {
-  /// The parts of the row of `rank` whose top lies at `top`: its back, orange for the player and
-  /// grey for another, with its edge, then its rank, in white for the player, its name, with
-  /// " *dead*" while its fighter is down, its class, its kills, its deaths and its score, each
-  /// grey while its fighter is down. A name or a class too long for its column ends with "…".
+  /// The parts of the row of `rank` whose top lies at `top`: its back, orange for the player, else
+  /// blue or red for a player of a team and grey for another, with its edge and, for a player of a
+  /// team, a band of the ink of his team at its left, then its rank, in white for the player, its
+  /// name, with " *dead*" while its fighter is down, its class, its kills, its deaths and its
+  /// score, each grey while its fighter is down. A name or a class too long for its column ends
+  /// with "…".
   fn parts(&self, rank: usize, top: f64, width: &impl Fn(&str, Font, f64) -> f64) -> Vec<Part> {
     let left = ROWS[0];
-    let back = if self.me { MINE } else { GREY };
+    let side = self.team.map(|team| match team {
+      Team::Blue => (BLUE_ROW, BLUE),
+      Team::Red => (RED_ROW, RED),
+    });
+    let back = if self.me { MINE } else { side.map_or(GREY, |(back, _)| back) };
     let rect = [left, top, ROW[0], ROW[1]];
-    let mut parts = vec![rounded(rect, ROW_RADIUS, (back, HALF), (BLACK, HALF, 1.0))];
+    let mut first = rounded(rect, ROW_RADIUS, (back, HALF), (BLACK, HALF, 1.0));
+    if let Some((_, colour)) = side {
+      let [x, y, w, h] = BAND;
+      first.marks.push(Mark::Fill { rect: [left + x, top + y, w, h], colour });
+    }
+    let mut parts = vec![first];
     let base = top + ROW_BASE;
     let ranked = if self.me { WHITE } else { RANKED };
     parts.push(ended(&rank.to_string(), [left + RANK, base], 13.0, ranked, width));

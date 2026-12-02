@@ -32,7 +32,7 @@ use arena_client::view::View;
 use arena_protocol::{Answer, Client, Hello, Member, Mode, Server, VERSION, Welcome};
 use arena_sim::clip::Clip;
 use arena_sim::map::{FIRST, Map};
-use arena_sim::moves::{Id, World};
+use arena_sim::moves::{Id, Team, TeamPoints, World};
 use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::JsFuture;
 use wasm_bindgen_test::{wasm_bindgen_test, wasm_bindgen_test_configure};
@@ -214,22 +214,31 @@ async fn the_webgl2_of_the_page_draws_the_menu_over_the_world_with_its_texts_on_
   assert!(ink(30..44) > 50 && ink(46..52) == 0, "{} {}", ink(30..44), ink(46..52));
 }
 
-/// The board of the scores draws over the world: its veil darkens the world out of the board, and
-/// its title shows with the glyphs of the browser on its baseline.
-#[wasm_bindgen_test]
-async fn the_webgl2_of_the_page_draws_the_board_of_the_scores_over_its_veil() {
+/// The pixels of a view of 700 by 500 pixels on which the WebGL2 of the page draws the open
+/// `board` over a world with no block, the board at the scale 0.9 from the pixel `[59.75, 25]`.
+async fn board_drawn(board: Board) -> Vec<[u8; 4]> {
   let (device, queue) = webgl().await;
   let font = CanvasFont::new().expect("the page gives a canvas with a 2D context");
   let map = Map { blocks: &[], ramps: &[], ..FIRST };
   let mut screen = Screen::new(Painter::new(device.clone(), queue.clone(), FORMAT, font), map);
-  let row =
-    Row { me: true, dead: false, name: "Hello".to_owned(), role: 1, kills: 2, deaths: 1, score: 3 };
-  let heading = "DeathMatch \u{b7} Grey map".to_owned();
-  let board = Board { heading, room: "Quiet Harbor".to_owned(), step: 280, rows: vec![row] };
   let shown = Shown { scores: Some(Scores::Open(board)), ..Shown::default() };
   let view = View::new(&FIRST, [700, 500]);
-  let pixels =
-    painted(&device, &queue, [700, 500], |target| screen.draw(&view, &shown, target)).await;
+  painted(&device, &queue, [700, 500], |target| screen.draw(&view, &shown, target)).await
+}
+
+/// The row of a player with 2 kills, 1 death and a score of 3 in `team`.
+fn hello(me: bool, team: Option<Team>) -> Row {
+  let name = "Hello".to_owned();
+  Row { me, dead: false, name, role: 1, kills: 2, deaths: 1, score: 3, team }
+}
+
+/// The board of the scores draws over the world: its veil darkens the world out of the board, and
+/// its title shows with the glyphs of the browser on its baseline.
+#[wasm_bindgen_test]
+async fn the_webgl2_of_the_page_draws_the_board_of_the_scores_over_its_veil() {
+  let (heading, room) = ("DeathMatch \u{b7} Grey map".to_owned(), "Quiet Harbor".to_owned());
+  let rows = vec![hello(true, None)];
+  let pixels = board_drawn(Board { heading, room, step: 280, teams: None, pause: 0, rows }).await;
   let at = |x: usize, y: usize| pixels[y * 700 + x];
   let veiled = at(20, 250);
   let near =
@@ -239,6 +248,25 @@ async fn the_webgl2_of_the_page_draws_the_board_of_the_scores_over_its_veil() {
     rows.flat_map(|y| (76..160).map(move |x| (x, y))).filter(|&(x, y)| at(x, y)[0] > 128).count()
   };
   assert!(ink(47..67) > 50 && ink(68..74) == 0, "{} {}", ink(47..67), ink(68..74));
+}
+
+/// During the pause at the end of a round of a mode of teams, the title "Round ended" shows with
+/// the glyphs of the browser past the place where "Scores" ends, and the back of the row of a
+/// player of the blue team is blue between its texts.
+#[wasm_bindgen_test]
+async fn the_webgl2_of_the_page_draws_the_board_of_a_pause_with_the_rows_of_the_teams() {
+  let heading = "Team DeathMatch \u{b7} Grey map".to_owned();
+  let (room, teams) = ("Quiet Harbor".to_owned(), Some(TeamPoints { blue: 10, red: 0 }));
+  let rows = vec![hello(false, Some(Team::Blue))];
+  let pixels = board_drawn(Board { heading, room, step: 280, teams, pause: 20, rows }).await;
+  let at = |x: usize, y: usize| pixels[y * 700 + x];
+  let blue = at(438, 118).map(u16::from);
+  assert!(blue[2] > 80 && blue[2] > 3 * blue[0], "{blue:?}");
+  let ink = (47..67)
+    .flat_map(|y| (170..230).map(move |x| (x, y)))
+    .filter(|&(x, y)| at(x, y)[0] > 128)
+    .count();
+  assert!(ink > 50, "{ink}");
 }
 
 /// The window of winit in the page, as the client opens it, and each key that it heard, at its
