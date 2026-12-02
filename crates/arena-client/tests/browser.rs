@@ -19,6 +19,7 @@ use std::rc::Rc;
 use arena_client::cells::{BACK, Glyph, RAMP};
 use arena_client::creation::Creation;
 use arena_client::font::{CanvasFont, Family, Font, Glyphs, PAD, Writing};
+use arena_client::halo::Halo;
 use arena_client::lobby::{Hall, Lobby};
 use arena_client::menu::{Menu, Options, Quality, Roster};
 use arena_client::online::{Heard, Socket, Transport};
@@ -26,7 +27,7 @@ use arena_client::paint::{Painter, Plan};
 use arena_client::play::{Play, Shown};
 use arena_client::scores::{Board, Row, Scores};
 use arena_client::screen::Screen;
-use arena_client::sprites::{Frame, figure};
+use arena_client::sprites::{Frame, Sprite, figure};
 use arena_client::stage::{Showing, Stage};
 use arena_client::view::View;
 use arena_protocol::{Answer, Client, Hello, Member, Mode, Server, VERSION, Welcome};
@@ -135,7 +136,8 @@ async fn the_webgl2_of_the_page_draws_the_figure_over_the_map_and_one_frame_the_
   let [width, height] = view.shown();
   view.follow([-width / 2.0, -height / 2.0]);
   let frame = Frame { screen: [320.0, 200.0], time: 0.0, quality: Quality::High };
-  let sprites: Vec<_> = figure(&Clip::figure(), view.matrix(), frame).into_iter().collect();
+  let drawn = figure(&Clip::figure(), view.matrix(), frame);
+  let sprites: Vec<_> = drawn.into_iter().map(Sprite::Cells).collect();
   assert_eq!(sprites.len(), 1);
   let (map, shown) = (Shown::default(), Shown { sprites, ..Shown::default() });
   let map = painted(&device, &queue, [320, 200], |target| screen.draw(&view, &map, target)).await;
@@ -436,6 +438,28 @@ async fn the_webgl2_of_the_page_blurs_the_glow_of_a_patch_about_its_cells() {
   assert_eq!(at(20, 20), [200, 100, 50, 255]);
   let near = at(9, 20);
   assert!(near[0] > 43 && near[1] < 47 && near[2] < 58, "{near:?}");
+}
+
+/// The WebGL2 of the page fills the square of the halo of a team with its gradient, as the native
+/// client draws it: the colour of the team in its middle and halfway to its radius over the map,
+/// and the map alone past its radius.
+#[wasm_bindgen_test]
+async fn the_webgl2_of_the_page_draws_the_gradient_of_the_halo_of_a_team() {
+  let (device, queue) = webgl().await;
+  let font = CanvasFont::new().expect("the page gives a canvas with a 2D context");
+  let map = Map { blocks: &[], ramps: &[], ..FIRST };
+  let mut screen = Screen::new(Painter::new(device.clone(), queue.clone(), FORMAT, font), map);
+  let view = View::new(&FIRST, [160, 160]);
+  let rect = [10.0, 10.0, 136.5, 136.5];
+  let halo = Halo { team: Team::Blue, rect, radius: 67.747_84, opacity: 1.0 };
+  let shown = Shown { sprites: vec![Sprite::Halo(halo)], ..Shown::default() };
+  let pixels =
+    painted(&device, &queue, [160, 160], |target| screen.draw(&view, &shown, target)).await;
+  let at = |x: usize, y: usize| pixels[y * 160 + x];
+  assert_eq!(
+    [at(78, 78), at(112, 78), at(14, 14)],
+    [[31, 33, 128, 255], [37, 42, 92, 255], [43, 47, 58, 255]]
+  );
 }
 
 /// The device of the WebGL2 of the page, which a browser with no WebGPU draws with. The headless

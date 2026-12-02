@@ -11,6 +11,7 @@ pub mod feed;
 pub mod font;
 #[cfg(test)]
 mod gpu;
+pub mod halo;
 mod hit;
 mod hud;
 pub mod lobby;

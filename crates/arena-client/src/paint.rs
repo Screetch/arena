@@ -34,6 +34,7 @@ pub struct Painter<G> {
   glyphs: G,
   bake: wgpu::RenderPipeline,
   blur: wgpu::RenderPipeline,
+  radial: wgpu::RenderPipeline,
   show: wgpu::RenderPipeline,
   atlases: HashMap<[u32; 2], wgpu::TextureView>,
   screen: wgpu::Buffer,
@@ -88,6 +89,7 @@ impl<G: Glyphs> Painter<G> {
     let texture = wgpu::TextureFormat::Rgba8Unorm;
     let bake = pipeline(&device, include_str!("bake.wgsl"), texture, &[MARKS], blend);
     let blur = pipeline(&device, include_str!("blur.wgsl"), texture, &[], None);
+    let radial = pipeline(&device, include_str!("radial.wgsl"), texture, &[], None);
     let show = pipeline(&device, include_str!("show.wgsl"), format, &[SPOTS], blend);
     let screen = device.create_buffer(&wgpu::BufferDescriptor {
       label: Some("screen"),
@@ -101,7 +103,7 @@ impl<G: Glyphs> Painter<G> {
       entries: &[wgpu::BindGroupEntry { binding: 0, resource: screen.as_entire_binding() }],
     });
     let atlases = HashMap::new();
-    Self { device, queue, glyphs, bake, blur, show, atlases, screen, screen_group }
+    Self { device, queue, glyphs, bake, blur, radial, show, atlases, screen, screen_group }
   }
 
   /// Draws the glyphs of a patch of `plan` into a texture.
@@ -165,6 +167,50 @@ impl<G: Glyphs> Painter<G> {
     let shade = [red * opacity, green * opacity, blue * opacity, opacity];
     self.blurred(&across, &glow, [0.0, 1.0], sigma, shade);
     self.tile(glow, tile.size)
+  }
+
+  /// A texture of `size` pixels filled with a radial gradient about the pixel `centre`: the colour
+  /// of the first of `stops` at its centre, the colour of the last from `radius` pixels away, and a
+  /// mix of the two between, each colour with its opacity from 0 to 1. The colours mix before
+  /// their opacity multiplies them, as the gradient of a canvas mixes them.
+  pub fn radial(
+    &self,
+    size: [u32; 2],
+    centre: [f64; 2],
+    radius: f64,
+    stops: [([u8; 3], f64); 2],
+  ) -> Tile {
+    let colour = |([red, green, blue], opacity): ([u8; 3], f64)| {
+      [red, green, blue].map(|value| f32::from(value) / 255.0).into_iter().chain([single(opacity)])
+    };
+    let head = [single(centre[0]), single(centre[1]), single(radius), 0.0];
+    let values: Vec<f32> =
+      head.into_iter().chain(colour(stops[0])).chain(colour(stops[1])).collect();
+    let values = self.device.create_buffer_init(&BufferInitDescriptor {
+      label: Some("radial"),
+      contents: bytemuck::cast_slice(&values),
+      usage: wgpu::BufferUsages::UNIFORM,
+    });
+    let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+      label: Some("radial"),
+      layout: &self.radial.get_bind_group_layout(0),
+      entries: &[wgpu::BindGroupEntry { binding: 0, resource: values.as_entire_binding() }],
+    });
+    let view = self.texture(size);
+    let mut encoder =
+      self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    {
+      let attachments = cleared(&view, wgpu::Color::TRANSPARENT);
+      let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+        color_attachments: &attachments,
+        ..wgpu::RenderPassDescriptor::default()
+      });
+      pass.set_pipeline(&self.radial);
+      pass.set_bind_group(0, &group, &[]);
+      pass.draw(0..4, 0..1);
+    }
+    self.queue.submit([encoder.finish()]);
+    self.tile(view, size)
   }
 
   /// The texture of `picture`, whose colours are premultiplied, as the colours of a tile are.

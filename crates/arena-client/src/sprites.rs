@@ -8,6 +8,7 @@ use arena_sim::moves::PackKind;
 use libm::{cos, sin};
 
 use crate::cells::{Glyph, Look, Patch};
+use crate::halo::Halo;
 use crate::menu::Quality;
 use crate::sample::{Matrix, mul, sample};
 use crate::shapes::shapes;
@@ -61,6 +62,15 @@ impl Drawn {
     }
     self
   }
+}
+
+/// A part of the world that a frame draws: characters, or the halo of the team of a fighter.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Sprite {
+  /// Characters.
+  Cells(Drawn),
+  /// The halo of the team of a fighter.
+  Halo(Halo),
 }
 
 /// The screen on which a frame draws characters: its size, its time and the quality of its

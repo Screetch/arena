@@ -10,6 +10,7 @@ use arena_sim::moves::{Id, Intents, Key as Move};
 use winit::keyboard::{Key, KeyCode, NamedKey, PhysicalKey};
 
 use crate::feed::Feed;
+use crate::halo::Halo;
 use crate::hit;
 use crate::hud::{self, Pointer, health};
 use crate::lobby::{Asked, Hall};
@@ -17,7 +18,7 @@ use crate::menu::{Quality, Roster};
 use crate::online::{Scene, Session, Transport};
 use crate::sample::mul;
 use crate::scores::{self, Scores};
-use crate::sprites::{Drawn, Frame, effect, figure, pack};
+use crate::sprites::{Drawn, Frame, Sprite, effect, figure, pack};
 use crate::view::View;
 
 /// The most steps that one frame plays. A frame that owes more forgets the rest.
@@ -71,8 +72,9 @@ pub struct Hit {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Shown {
   /// The characters of the world and of the bar of the life of the player, in the order that they
-  /// cover each other, each fighter and the bar at the opacity of its fighter.
-  pub sprites: Vec<Drawn>,
+  /// cover each other, each fighter and the bar at the opacity of its fighter, and under the
+  /// figure of each fighter of a team the halo of its team, also at the opacity of its fighter.
+  pub sprites: Vec<Sprite>,
   /// The name of each fighter that the server named.
   pub names: Vec<Named>,
   /// The opacity of the red veil over the whole view, from 0 to 1, which a hit that wounds the
@@ -506,7 +508,7 @@ impl<T: Transport> Play<T> {
     })
   }
 
-  fn sprites(&self, frame: Frame) -> Vec<Drawn> {
+  fn sprites(&self, frame: Frame) -> Vec<Sprite> {
     let Some(scene) = self.session.scene() else { return Vec::new() };
     let matrix = self.view.matrix();
     let [left, top] = self.camera;
@@ -531,10 +533,14 @@ impl<T: Transport> Play<T> {
     for taking in scene.takes.iter().filter(|taking| near(taking.clip.x, taking.clip.y)) {
       drawn.extend(pack(taking.pack.kind, &taking.clip, matrix, frame));
     }
+    let mut sprites: Vec<Sprite> = drawn.drain(..).map(Sprite::Cells).collect();
     for fighter in scene.fighters.values() {
+      let opacity = fighter.opacity();
+      let halo = Halo::of(fighter.team, [fighter.x, fighter.y], opacity, matrix);
+      sprites.extend(halo.map(Sprite::Halo));
       let feet = mul(matrix, [1.0, 0.0, 0.0, 1.0, fighter.x + FEET[0], fighter.y + FEET[1]]);
       let shown = figure(fighter.figure(), feet, frame);
-      drawn.extend(shown.map(|shown| shown.faded(fighter.opacity())));
+      sprites.extend(shown.map(|shown| Sprite::Cells(shown.faded(opacity))));
     }
     for shot in &scene.shots {
       drawn.extend(effect(shot.effect(), &shot.clip, matrix, frame));
@@ -552,7 +558,8 @@ impl<T: Transport> Play<T> {
       bar.map(|bar| bar.faded(mine.opacity()))
     });
     drawn.extend(bar);
-    drawn
+    sprites.extend(drawn.into_iter().map(Sprite::Cells));
+    sprites
   }
 }
 
