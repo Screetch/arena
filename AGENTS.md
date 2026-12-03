@@ -150,7 +150,9 @@ wheel takes the next or the last weapon. + and - zoom, by their character. C doe
 on the menu. The web client takes the same keys. It draws the world of the server as characters, with the name of each
 fighter over its figure, under the figure of each fighter of a team, in the three modes of teams, a halo of the colour
 of its team, a disc that fades from its middle to its edge, at the opacity of its fighter, which the graphics adapter
-draws and which no quality of the graphics changes, the bar of the life of the player over his own fighter, a red veil
+draws and which no quality of the graphics changes, in Capture The Flag each flag in characters, which the quality of
+the graphics changes as it changes a figure, at its spot over the fighters, their shots and their effects while no
+fighter carries it, and on the back of its carrier, the bar of the life of the player over his own fighter, a red veil
 over the whole view that fades in a quarter of a second each time a shot wounds his own fighter, the word "HIT!" over
 his own fighter, a short white streak and the word with a yellow glow, which shrinks and fades in less than a second,
 each time a shot of his own fighter strikes another fighter, a parried shot too, each fighter that is down at half

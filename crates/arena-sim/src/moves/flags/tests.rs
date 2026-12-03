@@ -178,3 +178,15 @@ fn a_change_and_a_new_round_put_the_flags_back_at_their_spots() {
   placed(&mut world, Id(1), [330.0, 1799.0]);
   assert_eq!(flagged(&world.frame()), [Flagged::Taken { team: BLUE, by: Id(1) }]);
 }
+
+/// The clip of a flag at its spot stands there, stopped on the frame of its team, the same frame
+/// that the back of its carrier shows: 2 for the blue flag and 3 for the red one.
+#[test]
+fn the_clip_of_a_flag_stands_at_its_spot_on_the_frame_of_its_team() {
+  let shown = |flag: &Flag| {
+    let clip = flag.clip();
+    (clip.x, clip.y, clip.frame(), clip.frames(), clip.playing())
+  };
+  let clips: Vec<_> = home().iter().map(shown).collect();
+  assert_eq!(clips, [(330.0, 1773.0, 2, 3, false), (4600.0, 1593.0, 3, 3, false)]);
+}

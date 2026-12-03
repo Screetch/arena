@@ -18,7 +18,7 @@ use crate::menu::{Quality, Roster};
 use crate::online::{Scene, Session, Transport};
 use crate::sample::mul;
 use crate::scores::{self, Scores};
-use crate::sprites::{Drawn, Frame, Sprite, effect, figure, pack};
+use crate::sprites::{Drawn, Frame, Sprite, effect, figure, flag, pack};
 use crate::view::View;
 
 /// The most steps that one frame plays. A frame that owes more forgets the rest.
@@ -377,11 +377,11 @@ impl<T: Transport> Play<T> {
 
   /// Hears what the server sent, plays the steps that the time owes at `now` seconds since the last
   /// frame, at most 5, and gives what the frame shows: the characters of the packs, of the
-  /// fighters, of their shots, of their effects, of the drops and of the bar of the life of the
-  /// player, in the order that they cover each other, the names of the fighters, the veil of the
-  /// hits that wound the fighter, the screen of its death, the counter of the hits of its shots,
-  /// the log of the fights, the scores of the room, and the pointer of the game, each at
-  /// `quality`. With no server, it gives the pointer alone.
+  /// fighters, of their shots, of their effects, of the flags at their spots, of the drops and of
+  /// the bar of the life of the player, in the order that they cover each other, the names of the
+  /// fighters, the veil of the hits that wound the fighter, the screen of its death, the counter of
+  /// the hits of its shots, the log of the fights, the scores of the room, and the pointer of the
+  /// game, each at `quality`. With no server, it gives the pointer alone.
   pub fn frame(&mut self, now: f64, quality: Quality) -> Shown {
     self.session.hear();
     if let Some(last) = self.last {
@@ -547,6 +547,9 @@ impl<T: Transport> Play<T> {
     }
     for spawn in &scene.effects {
       drawn.extend(effect(spawn.effect, &spawn.clip, matrix, frame));
+    }
+    for planted in scene.flags.iter().filter(|planted| near(planted.x.into(), planted.y.into())) {
+      drawn.extend(flag(&planted.clip(), matrix, frame));
     }
     let live = scene.drops.live().iter();
     for drop in live.filter(|drop| near(drop.clip.x, drop.clip.y)) {

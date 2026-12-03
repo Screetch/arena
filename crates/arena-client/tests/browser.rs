@@ -1,9 +1,9 @@
-//! What differs in a browser, run in a headless browser by `sh script/web.sh test`: the glyphs
-//! that the 2D text of a canvas draws, the drawing of the client, of its lobby, of its screen
-//! that creates a room, of its menu and of the board of its scores on the WebGL2 of the page, with
-//! the texts of the browser on their baselines, Tab on the canvas of its window, which stays in
-//! the page, and the WebSocket of the page, which joins the server of arena that listens at the
-//! port of the protocol on the host of the page, answers its pings, and enters a room as a
+//! What differs in a browser, run in a headless browser by `sh script/web.sh test`: the glyphs that
+//! the 2D text of a canvas draws, the drawing of the client, of its flags, of its lobby, of its
+//! screen that creates a room, of its menu and of the board of its scores on the WebGL2 of the
+//! page, with the texts of the browser on their baselines, Tab on the canvas of its window, which
+//! stays in the page, and the WebSocket of the page, which joins the server of arena that listens
+//! at the port of the protocol on the host of the page, answers its pings, and enters a room as a
 //! spectator, whose menu and view the stage of the client shows. The other tests of the client
 //! build only for a system, so these stand apart from their modules.
 #![cfg(target_arch = "wasm32")]
@@ -27,13 +27,13 @@ use arena_client::paint::{Painter, Plan};
 use arena_client::play::{Play, Shown};
 use arena_client::scores::{Board, Row, Scores};
 use arena_client::screen::Screen;
-use arena_client::sprites::{Frame, Sprite, figure};
+use arena_client::sprites::{Frame, Sprite, figure, flag};
 use arena_client::stage::{Showing, Stage};
 use arena_client::view::View;
 use arena_protocol::{Answer, Client, Hello, Member, Mode, Server, VERSION, Welcome};
-use arena_sim::clip::Clip;
+use arena_sim::clip::{At, Clip};
 use arena_sim::map::{FIRST, Map};
-use arena_sim::moves::{Id, Team, TeamPoints, World};
+use arena_sim::moves::{Flag, Id, Team, TeamPoints, World};
 use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::JsFuture;
 use wasm_bindgen_test::{wasm_bindgen_test, wasm_bindgen_test_configure};
@@ -147,6 +147,41 @@ async fn the_webgl2_of_the_page_draws_the_figure_over_the_map_and_one_frame_the_
     painted(&device, &queue, [320, 200], |target| screen.draw(&view, &shown, target)).await;
   assert_ne!(map, figure);
   assert_eq!(figure, again);
+}
+
+/// The WebGL2 of the page draws the red flag at its spot over the map, and the figure with the
+/// blue flag on its back otherwise than the bare figure, as the native client does.
+#[wasm_bindgen_test]
+async fn the_webgl2_of_the_page_draws_a_flag_at_its_spot_and_on_the_back_of_a_figure() {
+  let (device, queue) = webgl().await;
+  let font = CanvasFont::new().expect("the page gives a canvas with a 2D context");
+  let mut screen = Screen::new(Painter::new(device.clone(), queue.clone(), FORMAT, font), FIRST);
+  let mut view = View::new(&FIRST, [320, 200]);
+  let [width, height] = view.shown();
+  view.follow([-width / 2.0, -height / 2.0]);
+  let frame = Frame { screen: [320.0, 200.0], time: 0.0, quality: Quality::High };
+  let planted = Flag { team: Team::Red, x: 0, y: 0, carrier: None }.clip();
+  let mut carrier = Clip::figure();
+  let back = carrier.named_mut("flag").expect("the figure holds its flag");
+  back.visible = true;
+  back.stop_at(At::Frame(2));
+  let parts = [
+    flag(&planted, view.matrix(), frame),
+    figure(&Clip::figure(), view.matrix(), frame),
+    figure(&carrier, view.matrix(), frame),
+  ];
+  let map = Shown::default();
+  let map = painted(&device, &queue, [320, 200], |target| screen.draw(&view, &map, target)).await;
+  let mut drawn = Vec::new();
+  for part in parts {
+    let sprites = vec![Sprite::Cells(part.expect("each part stands in the screen"))];
+    let shown = Shown { sprites, ..Shown::default() };
+    drawn.push(
+      painted(&device, &queue, [320, 200], |target| screen.draw(&view, &shown, target)).await,
+    );
+  }
+  assert!(drawn.iter().all(|one| *one != map));
+  assert_ne!(drawn[1], drawn[2]);
 }
 
 /// The lobby draws its texts with the glyphs of the browser, each on its baseline, over its bar.

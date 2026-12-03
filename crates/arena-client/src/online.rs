@@ -40,7 +40,7 @@ use arena_protocol::{
 use arena_sim::clip::Clip;
 use arena_sim::map::{FIRST, Map};
 use arena_sim::moves::{
-  Drops, Fighter, Id, Intents, Pack, Seeded, Shot, Spawn, Start, Taking, World,
+  Drops, Fighter, Flag, Id, Intents, Pack, Seeded, Shot, Spawn, Start, Taking, World,
 };
 
 use forecast::Forecast;
@@ -246,6 +246,9 @@ pub(crate) struct Scene<'a> {
   pub(crate) takes: Vec<&'a Taking>,
   /// The effects that play, in the same order.
   pub(crate) effects: Vec<&'a Spawn>,
+  /// The flags that stand at their spots at the shown step, but each flag that the client predicts
+  /// that the fighter of the player took.
+  pub(crate) flags: Vec<&'a Flag>,
   /// The drops of the shown steps.
   pub(crate) drops: &'a Drops,
   /// The name of each fighter of each state that the client got.
@@ -668,6 +671,7 @@ impl Seen {
     fighters.extend(mine);
     let taking = |id: u32| show.takes().iter().any(|taking| taking.pack.id == id);
     let standing = state.packs().iter().filter(|pack| !taking(pack.id) && !forecast.took(pack.id));
+    let planted = |flag: &&Flag| flag.carrier.is_none() && !forecast.bore(flag.team);
     Scene {
       me,
       fighters,
@@ -676,6 +680,7 @@ impl Seen {
       packs: standing.collect(),
       takes: show.takes().iter().chain(forecast.takes()).collect(),
       effects: show.effects().iter().chain(forecast.effects()).collect(),
+      flags: state.flags().iter().filter(planted).collect(),
       drops: show.drops(),
       names: &self.names,
       feed: &self.feed,

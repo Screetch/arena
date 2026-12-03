@@ -38,6 +38,9 @@ const SMOKE: Look = Look {
 /// The box of the figure, about its feet: `[left, top, right, bottom]`.
 const FIGURE_BOX: [f64; 4] = [-120.0, -170.0, 120.0, 120.0];
 
+/// The box of a flag about its spot: `[left, top, right, bottom]`.
+const FLAG_BOX: [f64; 4] = [-60.0, -88.0, 8.0, 34.0];
+
 /// The shape whose box gives the box of the smoke of a smoke bomb.
 const SMOKE_SHAPE: u16 = 249;
 
@@ -122,6 +125,13 @@ pub fn pack(kind: PackKind, clip: &Clip, matrix: Matrix, frame: Frame) -> Option
   inside(clip, matrix, bounds, PACK, frame)
 }
 
+/// The characters of the clip `clip` of a flag, which stands at its spot on the map, whose units
+/// `matrix` takes to the pixels of `frame`, in the look of the figure, so that the quality of the
+/// graphics changes it as it changes the figure.
+pub fn flag(clip: &Clip, matrix: Matrix, frame: Frame) -> Option<Drawn> {
+  inside(clip, matrix, FLAG_BOX, FIGURE, frame)
+}
+
 /// The characters of `clip` in the box `bounds` about its place on the map, which its fields give,
 /// turned and scaled, in `look`.
 #[expect(clippy::float_cmp, reason = "a clip with no scale holds exactly 1")]
@@ -186,12 +196,12 @@ pub(crate) fn drawn(
 #[cfg(test)]
 pub(crate) mod tests {
   use arena_sim::clip::{At, Clip, Effect};
-  use arena_sim::moves::{Pack, PackKind};
+  use arena_sim::moves::{Flag, Pack, PackKind, Team};
 
   use std::fmt::Debug;
   use std::str::FromStr;
 
-  use super::{Drawn, Frame, effect, figure, pack};
+  use super::{Drawn, Frame, effect, figure, flag, pack};
   use crate::menu::Quality;
 
   const SCREEN: [f64; 2] = [2000.0, 2000.0];
@@ -369,6 +379,20 @@ pub(crate) mod tests {
         let drawn = pack(kind, &clip, [k, 0.0, 0.0, k, 1000.0, 1000.0], high(0.0));
         check(case, drawn.as_ref(), &lines);
       }
+    }
+  }
+
+  /// Each case draws the clip of a flag at a frame, 2 for the blue flag and 3 for the red one, at a
+  /// scale.
+  #[test]
+  fn each_flag_shows_the_characters_of_each_frame() {
+    for (case, lines) in cases(include_str!("sprites/flags.txt"), "flag ") {
+      let words: Vec<&str> = case.split(' ').collect();
+      let (frame, k): (u16, f64) = (field(&words, 1), number(words[2]));
+      let mut clip = Flag { team: Team::Blue, x: 0, y: 0, carrier: None }.clip();
+      clip.stop_at(At::Frame(frame));
+      let drawn = flag(&clip, [k, 0.0, 0.0, k, 1000.0, 1000.0], high(0.0));
+      check(case, drawn.as_ref(), &lines);
     }
   }
 }
