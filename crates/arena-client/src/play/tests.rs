@@ -8,12 +8,12 @@ use arena_protocol::{
 use arena_sim::clip::Clip;
 use arena_sim::map::FIRST;
 use arena_sim::moves::{
-  Burst, Fighter, Id, Intents, Key as Move, PackKind, Placing, SPAWNS, Spray, Team, TeamPoints,
-  World,
+  Burst, Fighter, Flag, Id, Intents, Key as Move, PackKind, Placing, SPAWNS, Spray, Team,
+  TeamPoints, World,
 };
 use winit::keyboard::{Key, KeyCode, NamedKey, PhysicalKey};
 
-use super::{Play, Shown};
+use super::{FEET, Play, Shown};
 use crate::cells::Patch;
 use crate::hit::corner;
 use crate::hud::{HEALTH_LOOK, health};
@@ -22,7 +22,7 @@ use crate::online::fake::{End, Faults, Net, Script};
 use crate::online::{Heard, Transport};
 use crate::sample::mul;
 use crate::scores::Scores;
-use crate::sprites::{Drawn, FIGURE, Frame, PACK, Sprite};
+use crate::sprites::{Drawn, FIGURE, Frame, PACK, Sprite, figure, flag};
 
 /// A frame of a window of 1600 by 1000 pixels at the best quality, as the bar of life draws it.
 const HIGH: Frame = Frame { screen: [1600.0, 1000.0], time: 0.0, quality: Quality::High };
@@ -991,6 +991,124 @@ fn the_halo_of_each_fighter_follows_its_team_under_its_figure_in_a_mode_of_teams
   change(&net, Mode::DeathMatch);
   play_steps(&mut play, &net, 20);
   assert_eq!(halos(&shown(&mut play)), []);
+}
+
+/// The characters of the flag of `team` at its spot, as the last frame of `play` at `quality` would
+/// draw it, none when it stands out of the screen, and the place of that flag among the characters
+/// of `shown`, if it shows there.
+fn planted(
+  play: &Play<End>,
+  shown: &Shown,
+  team: Team,
+  quality: Quality,
+) -> (Option<Drawn>, Option<usize>) {
+  let [x, y] = if team == Team::Blue { [330, 1773] } else { [4600, 1593] };
+  let now = play.last.unwrap_or(0.0);
+  let frame = Frame { screen: play.view.size().map(f64::from), time: now % 1000.0, quality };
+  let clip = Flag { team, x, y, carrier: None }.clip();
+  let drawn = flag(&clip, play.view.matrix(), frame);
+  let at = characters(&shown.sprites).iter().position(|one| Some(*one) == drawn.as_ref());
+  (drawn, at)
+}
+
+/// The figure of the fighter of the player in the scene of `play`, and the frame of the flag on its
+/// back, or none while it hides it.
+fn back(play: &Play<End>) -> (Clip, Option<u16>) {
+  let scene = play.session.scene().expect("the scene");
+  let clip = scene.fighters[&Id(1)].figure().clone();
+  let flag = clip.named("flag").expect("the figure holds its flag");
+  let frame = flag.visible.then(|| flag.frame());
+  (clip, frame)
+}
+
+/// Checks that each quality draws the red flag at its spot, and not the blue flag, in the same
+/// cells, over the figure and under the bar of life, at 16, 9 and 4 points in each cell.
+fn each_quality_draws_the_red_flag_in_the_same_cells(play: &mut Play<End>) {
+  let mut patches = Vec::new();
+  for quality in [Quality::High, Quality::Medium, Quality::Low] {
+    let shown = play.frame(play.last.unwrap_or(0.0), quality);
+    let count = characters(&shown.sprites).len();
+    let (red, at) = planted(play, &shown, Team::Red, quality);
+    assert_eq!(at, Some(count - 2), "{quality:?}");
+    assert_eq!(planted(play, &shown, Team::Blue, quality).1, None, "{quality:?}");
+    patches.push(red.expect("the red flag stands in the screen").patch);
+  }
+  let cells: Vec<_> = patches.iter().map(|patch| Patch { points: 0, ..*patch }).collect();
+  assert_eq!((cells[1], cells[2]), (cells[0], cells[0]));
+  assert_eq!(patches.iter().map(|patch| patch.points).collect::<Vec<_>>(), [4, 3, 2]);
+}
+
+/// Checks that the next frame of `play` shows the red flag on the back of the figure of the player,
+/// whose characters differ from those of the bare figure, and not at its spot.
+fn carries(play: &mut Play<End>) {
+  let carried = play.frame(play.last.unwrap_or(0.0), Quality::High);
+  let (clip, frame) = back(play);
+  assert_eq!(frame, Some(3));
+  assert_eq!(planted(play, &carried, Team::Red, Quality::High).1, None);
+  let mut bare = clip.clone();
+  bare.named_mut("flag").expect("the figure holds its flag").visible = false;
+  let scene = play.session.scene().expect("the scene");
+  let mine = &scene.fighters[&Id(1)];
+  let feet = mul(play.view.matrix(), [1.0, 0.0, 0.0, 1.0, mine.x + FEET[0], mine.y + FEET[1]]);
+  let time = play.last.unwrap_or(0.0) % 1000.0;
+  let frame = Frame { screen: play.view.size().map(f64::from), time, quality: Quality::High };
+  let drawn = characters(&carried.sprites);
+  assert!(drawn.contains(&&figure(&clip, feet, frame).expect("the figure shows")));
+  assert!(!drawn.contains(&&figure(&bare, feet, frame).expect("the figure shows")));
+}
+
+/// In [`Mode::DeathMatch`], no flag shows. When the room changes to [`Mode::CaptureTheFlag`], the
+/// one fighter of the room stands where it stood, at the last red spawn, and joins the blue team.
+/// The red flag shows at its spot near it, over the figure and under the bar of life, at 16, 9 and
+/// 4 points in each of its cells at each quality, while the blue flag stands far from the view. The
+/// fighter walks to the red flag and takes it: the flag shows no more at its spot, and shows on the
+/// back of the figure, on the frame of the red flag. On a window of 2880 by 1800 pixels, the flag
+/// stands in 17 by 29 cells of 8 pixels. A change to [`Mode::TeamDeathMatch`] takes the flags off
+/// the map and off the back.
+#[test]
+fn a_flag_shows_at_its_spot_and_on_the_back_of_its_carrier_in_capture_the_flag_alone() {
+  let (mut play, net) = online([1600, 1000]);
+  play_steps(&mut play, &net, 3);
+  net.borrow_mut().rise_at(Id(1), 1, SPAWNS[8]);
+  play_steps(&mut play, &net, 6);
+  let shown = |play: &mut Play<End>, quality| play.frame(play.last.unwrap_or(0.0), quality);
+  let change = |net: &Shared<Net>, mode| {
+    net.borrow_mut().world().change(Id(1), arena_sim::moves::Change::Mode(mode));
+  };
+  let dm = shown(&mut play, Quality::High);
+  assert_eq!(
+    [Team::Blue, Team::Red].map(|team| planted(&play, &dm, team, Quality::High).1),
+    [None; 2]
+  );
+  change(&net, Mode::CaptureTheFlag);
+  play_steps(&mut play, &net, 20);
+  each_quality_draws_the_red_flag_in_the_same_cells(&mut play);
+  play.resize([2880, 1800]);
+  let wide = shown(&mut play, Quality::High);
+  let (red, at) = planted(&play, &wide, Team::Red, Quality::High);
+  let patch = red.expect("the red flag stands in the screen").patch;
+  let size = ([patch.columns, patch.rows], [patch.width, patch.height]);
+  assert_eq!((at.is_some(), size), (true, ([17, 29], [8, 8])));
+  play.resize([1600, 1000]);
+  assert_eq!(back(&play).1, None);
+  let right = letter(KeyCode::KeyD, "d");
+  assert!(give(&mut play, &right, true));
+  let mut steps = 0;
+  while back(&play).1.is_none() {
+    play_steps(&mut play, &net, 1);
+    steps += 1;
+    assert!(steps < 100, "the fighter reaches the red flag");
+  }
+  assert!(give(&mut play, &right, false));
+  for _ in 0..10 {
+    carries(&mut play);
+    play_steps(&mut play, &net, 1);
+  }
+  change(&net, Mode::TeamDeathMatch);
+  play_steps(&mut play, &net, 10);
+  let tdm = shown(&mut play, Quality::High);
+  assert_eq!(planted(&play, &tdm, Team::Red, Quality::High).1, None);
+  assert_eq!(back(&play).1, None);
 }
 
 /// A play of a player who enters a room as a spectator, on a window of `size` pixels, once it got

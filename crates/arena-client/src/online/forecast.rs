@@ -164,6 +164,14 @@ impl Forecast {
       .any(|foreseen| matches!(foreseen.made, Made::Take(take) if take.pack.id == id))
   }
 
+  /// Says whether a predicted start took the flag of `team`, which may stand at its spot no more.
+  pub(super) fn bore(&self, team: Team) -> bool {
+    self
+      .foreseen
+      .iter()
+      .any(|foreseen| matches!(foreseen.made, Made::Flag(flag, _) if flag == team))
+  }
+
   /// The clip of the counter of the hits of the shots of the fighter of the player, while it shows.
   pub(super) fn hit(&self) -> Option<&Clip> {
     self.hit.shown()

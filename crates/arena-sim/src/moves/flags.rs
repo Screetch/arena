@@ -9,7 +9,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::{Chance, Fighter, Id, Mode, Start, State, Team, World};
-use crate::clip::At;
+use crate::clip::{At, Book, Clip};
 
 /// A flag of a team, in [`Mode::CaptureTheFlag`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -23,6 +23,21 @@ pub struct Flag {
   /// The fighter that carries it on its back, or none while it stands at its spot. The carrier is
   /// a fighter of the world, alive after each step.
   pub carrier: Option<Id>,
+}
+
+/// The clip of a flag in the book of the figure, whose frame 2 is the blue flag and whose frame 3
+/// is the red one.
+const FLAG: u16 = 53;
+
+impl Flag {
+  /// The clip of the flag at its spot, stopped on the frame of its team, as it stands while no
+  /// fighter carries it.
+  pub fn clip(&self) -> Clip {
+    let mut clip = Clip::new(Book::Figure, FLAG);
+    clip.stop_at(At::Frame(self.team.frame()));
+    (clip.x, clip.y) = (self.x.into(), self.y.into());
+    clip
+  }
 }
 
 /// What a step did to a flag. It reaches each client among the starts of the step, as a line of
