@@ -15,6 +15,7 @@ use crate::hit;
 use crate::hud::{self, Pointer, health};
 use crate::lobby::{Asked, Hall};
 use crate::menu::{Quality, Roster};
+use crate::notes::Notes;
 use crate::online::{Scene, Session, Transport};
 use crate::sample::mul;
 use crate::scores::{self, Scores};
@@ -89,9 +90,12 @@ pub struct Shown {
   pub feed: Feed,
   /// The scores of the room, from the first state that the client got in it: the button, and the
   /// board while the pointer of the window stands over the button, while the player holds Tab, and
-  /// during the pause at the end of a round. They lie over the log and under the pointer of the
-  /// game.
+  /// during the pause at the end of a round, else the line of the score. They lie over the log and
+  /// under the notes.
   pub scores: Option<Scores>,
+  /// The notes of the flags and of the end of a round, over the scores and under the pointer of
+  /// the game.
+  pub notes: Notes,
   /// The pointer of the game, while the pointer of the window stands over the play.
   pub pointer: Option<Drawn>,
   /// The quality of the graphics of the frame, at which the screen draws the counter of the hits.
@@ -380,8 +384,9 @@ impl<T: Transport> Play<T> {
   /// fighters, of their shots, of their effects, of the flags at their spots, of the drops and of
   /// the bar of the life of the player, in the order that they cover each other, the names of the
   /// fighters, the veil of the hits that wound the fighter, the screen of its death, the counter of
-  /// the hits of its shots, the log of the fights, the scores of the room, and the pointer of the
-  /// game, each at `quality`. With no server, it gives the pointer alone.
+  /// the hits of its shots, the log of the fights, the scores of the room or the line of the score,
+  /// the notes, and the pointer of the game, each at `quality`. With no server, it gives the
+  /// pointer alone.
   pub fn frame(&mut self, now: f64, quality: Quality) -> Shown {
     self.session.hear();
     if let Some(last) = self.last {
@@ -412,13 +417,13 @@ impl<T: Transport> Play<T> {
     let down =
       death.map(|death| Down { killer: death.killer.as_ref().map(|(_, name)| name.clone()) });
     let hit = scene.as_ref().and_then(|scene| self.hit(scene));
-    let feed = scene.map(|scene| scene.feed.clone()).unwrap_or_default();
+    let feed = scene.as_ref().map(|scene| scene.feed.clone()).unwrap_or_default();
+    let notes = scene.map(|scene| scene.notes.clone()).unwrap_or_default();
     let open = self.tab || self.over && scores::over(self.pixel, self.view.size());
-    let scores = self
-      .session
-      .board()
-      .map(|board| if open || board.pause > 0 { Scores::Open(board) } else { Scores::Shut });
-    Shown { sprites, names, veil, down, hit, feed, scores, pointer, quality }
+    let scores = self.session.board().zip(self.session.tally()).map(|(board, tally)| {
+      if open || board.pause > 0 { Scores::Open(board) } else { Scores::Shut(tally) }
+    });
+    Shown { sprites, names, veil, down, hit, feed, scores, notes, pointer, quality }
   }
 
   /// The steps of the world that the last frame played.

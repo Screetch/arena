@@ -208,15 +208,33 @@ release of Tab, and a window or a tab that loses the focus shut the board in the
 and the board shuts at the next round unless the pointer or Tab holds it. While the menu shows, neither the button nor
 the board shows, and Tab does nothing. In a browser, Tab keeps the focus in the canvas. The quality of the graphics
 changes nothing of the button and of the board, and a frame draws on the processor only the parts of the board that
-change. When its window or its tab loses the focus or stops to show, the client lets go each key and the button of its
-player and sends these intents at once, plays on each second with no drawing while it shows no frame, and shows the last
-state of the server at once when it shows again. The client predicts the fighter of its player: it shows at once the
-moves of that fighter and what it starts, its shots, its effects, the effects of its specials, the packs that it takes
-and its "HIT!" when one of its shots strikes another fighter, and it ends each of these starts that the server did not
-make, and each of these starts that a new round ends. It shows the rest about 100 ms in the past, as the server decided
-it: each other fighter, with a warp at the step of the warp and the return of each fighter at the step of a new round,
-at the end of a pause, what each other fighter starts, the hits of each shot, the lines of the log, the life of the
-player, his veil and his death. Claude Code reads this file through `CLAUDE.md`, which holds only `@AGENTS.md`.
+change. The line of the score stands at the top of the view, in its middle, at the scale of the interface of the player,
+while the board does not show: in a mode of teams, `Blue` and the points of the blue team in blue, a dot, and the points
+of the red team and `Red` in red, with under them the name of the mode and its goal, `first to` 10 times the limit of
+kills in Team DeathMatch, `rounds won` in Team DeathMatch w/ no respawn and `captures` in Capture The Flag; in
+DeathMatch, the name of the mode and `first to` the limit of kills; and in Last Man Standing, the name of the mode and
+the count of the fighters alive. Notes show over the view and over the board. In Capture The Flag, each take, return and
+capture of a flag shows a note near the top of the view: `You have the enemy flag !` to its carrier, `The enemy has your
+flag !` to the team of a flag that another fighter took, `Flag returned to its place` to each player, and at a capture
+`They stole your flag =(` to the team of the flag and `+1 for your team !` to the other team, while a player with no
+team sees no note of a take of another and of a capture. The end of each round shows a note at the middle of the view:
+`BLUE TEAM WINS` or `RED TEAM WINS`, which a spectator does not see, `YOU WIN`, the name of the winner in capitals and
+`WINS`, or `ROUND ENDED` with no winner. A note is a text in bold with a black edge and a glow, over a bar of the colour
+of the glow. It comes to its place in a quarter of a second, a note of a flag from above and a note of a win from a
+larger size, while it fades in and its bar grows, shows whole until its first second ends, then fades out in 5 seconds,
+and a new note takes the place of the note at its place. The line and the notes follow the world that the client shows
+as the server decided it, the menu hides them, and the quality of the graphics changes nothing of them. A frame draws on
+the processor only a text of the line whose value changes, and the text and the bar of a note once, which the graphics
+adapter then moves, stretches and fades. When its window or its tab loses the focus or stops to show, the client lets go
+each key and the button of its player and sends these intents at once, plays on each second with no drawing while it
+shows no frame, and shows the last state of the server at once when it shows again. The client predicts the fighter of
+its player: it shows at once the moves of that fighter and what it starts, its shots, its effects, the effects of its
+specials, the packs that it takes and its "HIT!" when one of its shots strikes another fighter, and it ends each of
+these starts that the server did not make, and each of these starts that a new round ends. It shows the rest about 100
+ms in the past, as the server decided it: each other fighter, with a warp at the step of the warp and the return of each
+fighter at the step of a new round, at the end of a pause, what each other fighter starts, the hits of each shot, the
+lines of the log, the life of the player, his veil and his death. Claude Code reads this file through `CLAUDE.md`, which
+holds only `@AGENTS.md`.
 
 The shape of the game is fixed, and each crate serves it:
 

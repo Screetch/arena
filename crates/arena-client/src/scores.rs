@@ -17,6 +17,7 @@ use arena_sim::moves::{Fighter, Id, Spectator, State, Team, TeamPoints};
 use crate::creation::alone;
 use crate::font::{Family, Font};
 use crate::hud;
+use crate::notes::Tally;
 use crate::picture::{Anchor, Line, Mark, outline};
 use crate::stage::Part;
 
@@ -76,8 +77,9 @@ const PAUSED: [u8; 3] = [0x8a; 3];
 const COUNTDOWN: [u8; 3] = [0xff, 0xd2, 0x7a];
 const BLUE_ROW: [u8; 3] = [40, 80, 190];
 const RED_ROW: [u8; 3] = [170, 40, 40];
-const BLUE: [u8; 3] = [0x55, 0x88, 0xff];
-const RED: [u8; 3] = [0xff, 0x55, 0x55];
+/// The ink of the blue and of the red team, on the board and on the line of the score.
+pub(crate) const BLUE: [u8; 3] = [0x55, 0x88, 0xff];
+pub(crate) const RED: [u8; 3] = [0xff, 0x55, 0x55];
 /// The opacity of the veil over the view.
 const VEIL: f64 = 0.35;
 /// The opacity of the back of the board.
@@ -158,8 +160,8 @@ pub struct Board {
 /// What the view of a room shows of its scores.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Scores {
-  /// The button alone.
-  Shut,
+  /// The button alone, and the line of the score that the tally gives.
+  Shut(Tally),
   /// The board over its veil, and the lit button over them.
   Open(Board),
 }

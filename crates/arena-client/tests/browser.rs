@@ -1,11 +1,11 @@
 //! What differs in a browser, run in a headless browser by `sh script/web.sh test`: the glyphs that
 //! the 2D text of a canvas draws, the drawing of the client, of its flags, of its lobby, of its
-//! screen that creates a room, of its menu and of the board of its scores on the WebGL2 of the
-//! page, with the texts of the browser on their baselines, Tab on the canvas of its window, which
-//! stays in the page, and the WebSocket of the page, which joins the server of arena that listens
-//! at the port of the protocol on the host of the page, answers its pings, and enters a room as a
-//! spectator, whose menu and view the stage of the client shows. The other tests of the client
-//! build only for a system, so these stand apart from their modules.
+//! screen that creates a room, of its menu, of the board of its scores, of the line of the score
+//! and of a note on the WebGL2 of the page, with the texts of the browser on their baselines, Tab
+//! on the canvas of its window, which stays in the page, and the WebSocket of the page, which joins
+//! the server of arena that listens at the port of the protocol on the host of the page, answers
+//! its pings, and enters a room as a spectator, whose menu and view the stage of the client shows.
+//! The other tests of the client build only for a system, so these stand apart from their modules.
 #![cfg(target_arch = "wasm32")]
 #![expect(
   clippy::expect_used,
@@ -13,6 +13,7 @@
 )]
 
 use std::cell::{Cell, RefCell};
+use std::collections::BTreeMap;
 use std::ops::Range;
 use std::rc::Rc;
 
@@ -22,6 +23,7 @@ use arena_client::font::{CanvasFont, Family, Font, Glyphs, PAD, Writing};
 use arena_client::halo::Halo;
 use arena_client::lobby::{Hall, Lobby};
 use arena_client::menu::{Menu, Options, Quality, Roster};
+use arena_client::notes::{Notes, Tally};
 use arena_client::online::{Heard, Socket, Transport};
 use arena_client::paint::{Painter, Plan};
 use arena_client::play::{Play, Shown};
@@ -33,7 +35,7 @@ use arena_client::view::View;
 use arena_protocol::{Answer, Client, Hello, Member, Mode, Server, VERSION, Welcome};
 use arena_sim::clip::{At, Clip};
 use arena_sim::map::{FIRST, Map};
-use arena_sim::moves::{Flag, Id, Team, TeamPoints, World};
+use arena_sim::moves::{Flag, Id, Line, Team, TeamPoints, World};
 use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::JsFuture;
 use wasm_bindgen_test::{wasm_bindgen_test, wasm_bindgen_test_configure};
@@ -304,6 +306,36 @@ async fn the_webgl2_of_the_page_draws_the_board_of_a_pause_with_the_rows_of_the_
     .filter(|&(x, y)| at(x, y)[0] > 128)
     .count();
   assert!(ink > 50, "{ink}");
+}
+
+/// A note of a win of the player at its full opacity and the line of a room of
+/// [`Mode::TeamDeathMatch`] draw over the world on the WebGL2 of the page, with the glyphs of the
+/// browser: the glyphs of the note show in its colour at the middle of the view, and the points of
+/// the blue team show in its colour at the top of the view, at the left of its middle.
+#[wasm_bindgen_test]
+async fn the_webgl2_of_the_page_draws_a_note_and_the_line_of_the_score() {
+  let (device, queue) = webgl().await;
+  let font = CanvasFont::new().expect("the page gives a canvas with a 2D context");
+  let map = Map { blocks: &[], ramps: &[], ..FIRST };
+  let mut screen = Screen::new(Painter::new(device.clone(), queue.clone(), FORMAT, font), map);
+  let mut notes = Notes::default();
+  notes.line(Line::Won(Id(1)), (Id(1), false), &BTreeMap::new());
+  (0..40).for_each(|_| notes.step());
+  let points = TeamPoints { blue: 10, red: 0 };
+  let tally = Tally { mode: Mode::TeamDeathMatch, kills: 20, points, alive: 2 };
+  let shown = Shown { scores: Some(Scores::Shut(tally)), notes, ..Shown::default() };
+  let view = View::new(&FIRST, [700, 500]);
+  let pixels =
+    painted(&device, &queue, [700, 500], |target| screen.draw(&view, &shown, target)).await;
+  let count = |rows: Range<usize>, columns: Range<usize>, near: fn([u8; 4]) -> bool| {
+    rows
+      .flat_map(|y| columns.clone().map(move |x| y * 700 + x))
+      .filter(|&at| near(pixels[at]))
+      .count()
+  };
+  let glyphs = count(220..280, 250..450, |pixel| pixel == [0xff, 0xd2, 0x7a, 255]);
+  let blue = count(5..25, 250..340, |pixel| pixel[2] > 200 && pixel[0] < 120);
+  assert!(glyphs > 100 && blue > 10, "{glyphs} {blue}");
 }
 
 /// The window of winit in the page, as the client opens it, and each key that it heard, at its

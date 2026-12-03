@@ -6,16 +6,19 @@ use arena_sim::map::Map;
 
 use crate::cells::{BACK, Glyph, Grid, TILE};
 use crate::creation::Creation;
+use crate::creation::alone;
 use crate::down;
 use crate::feed::{self, Block};
-use crate::font::{Family, Font, Glyphs, Writing, Written};
+use crate::font::{Family, Font, Glyphs, PAD, Writing, Written};
 use crate::halo::Halo;
 use crate::hit;
+use crate::hud;
 use crate::lobby::{Hall, Lobby};
 use crate::login::{Login, placed};
 use crate::menu::{Figure, Menu, Options, Quality, Roster};
+use crate::notes::{self, Cut, Letters, Notes};
 use crate::paint::{Painter, Plan, Tile};
-use crate::picture::{self, Line, Mark, Picture};
+use crate::picture::{self, Anchor, Line, Mark, Picture};
 use crate::play::{Hit, Named, Shown};
 use crate::scores::{self, Scores};
 use crate::sprites::{self, Drawn, Frame, Sprite};
@@ -23,8 +26,8 @@ use crate::stage::{Part, fit};
 use crate::veil;
 use crate::view::View;
 
-/// The sigma of the glow of a name, in pixels: half the blur of the shadow of its canvas.
-const GLOW: f64 = 1.0;
+/// The black glow of the name of a fighter: the blur of its shadow and its offset, in pixels.
+const GLOW: Shadow = (2.0, [0.0; 2]);
 
 /// The tiles of a map that the painter drew at the scale of the last view.
 ///
@@ -55,9 +58,13 @@ pub struct Screen<G> {
   board: Layer,
   /// The parts of the button of the scores that showed last.
   button: Layer,
+  /// The texts of the line of the score that showed last.
+  line: Layer,
+  /// The textures of the notes that showed last.
+  notes: Vec<Inked>,
   /// The textures of the names that the last frame showed, by their text and the bits of their
   /// size.
-  names: HashMap<(String, u64), Label>,
+  names: HashMap<(String, u64), Writ>,
   /// The textures of the figures of the cards that the last frame of the menu showed, each with
   /// the pixel of its top left corner and what it was drawn for.
   figures: Vec<(Pose, (Tile, [i32; 2]))>,
@@ -96,11 +103,26 @@ impl Pose {
 type Staged = (Part, Vec<(Tile, [i32; 2])>);
 
 /// The parts of a screen that showed last, drawn for their place, and the textures of the texts
-/// that they showed as parts of their own.
+/// that they showed as parts of their own, each with the shadow of the layer, if any.
 #[derive(Default)]
 struct Layer {
   staged: Option<(Placed, Vec<Staged>)>,
   writs: HashMap<Pen, Writ>,
+  shadow: Option<Shadow>,
+}
+
+/// The black shadow of a text: its blur, as a canvas blurs a shadow, and its offset, in pixels.
+type Shadow = (f64, [f64; 2]);
+
+/// The textures of a note that showed last, drawn for its letters at a scale of pixels for each
+/// unit: its text, with the pixel of the middle of the text in it and its size in pixels, and the
+/// left end, the middle and the right end of its bar, which its cut cut.
+struct Inked {
+  letters: Letters,
+  scale: f64,
+  text: (Tile, [f64; 2], [u32; 2]),
+  bar: [Tile; 3],
+  cut: Cut,
 }
 
 /// The scale of the units of a screen in pixels, and the pixel at which its units start.
@@ -112,9 +134,6 @@ type Pen = (String, Font, u64, [u8; 3]);
 
 /// The texture of a text that a part shows alone, with the text as its font wrote it.
 type Writ = (Tile, Written);
-
-/// The texture of the name of a fighter, with the advance and the origin of its text.
-type Label = (Tile, f64, [f64; 2]);
 
 /// A block of texts, and its texture with the pixel of its top left corner, or none when it holds
 /// no text.
@@ -134,6 +153,7 @@ impl<G: Glyphs + Writing> Screen<G> {
     let (glyphs, kept) = (HashMap::new(), HashMap::new());
     let (veil, down, log, said) = (None, None, None, None);
     let (stage, board, button) = (Layer::default(), Layer::default(), Layer::default());
+    let line = Layer { shadow: Some(notes::SHADOW), ..Layer::default() };
     let (names, figures, grid, halos) = (HashMap::new(), Vec::new(), None, Vec::new());
     Self {
       painter,
@@ -149,6 +169,8 @@ impl<G: Glyphs + Writing> Screen<G> {
       stage,
       board,
       button,
+      line,
+      notes: Vec::new(),
       names,
       figures,
       halos,
@@ -158,7 +180,7 @@ impl<G: Glyphs + Writing> Screen<G> {
   /// Draws on `target` the part of the map that `view` shows, and over it what the play shows: the
   /// characters of its sprites in their order, the name of each fighter over them, the veil, the
   /// screen of a death, the counter of the hits, the log of the fights, the message of a kill, the
-  /// scores of the room, and the pointer of the game over all.
+  /// scores of the room or the line of the score, the notes, and the pointer of the game over all.
   pub fn draw(&mut self, view: &View, shown: &Shown, target: &wgpu::TextureView) {
     self.world(view, shown, &[], target);
   }
@@ -259,6 +281,7 @@ impl<G: Glyphs + Writing> Screen<G> {
     if let Some(scores) = &shown.scores {
       baked.extend(self.scores(view.size(), scores));
     }
+    baked.extend(self.notes(view.size(), &shown.notes));
     baked.extend(shown.pointer.iter().flat_map(|drawn| self.sprite(drawn)));
     let mut tiles: Vec<(&Tile, [i32; 2])> = spots
       .iter()
@@ -321,17 +344,25 @@ impl<G: Glyphs + Writing> Screen<G> {
   }
 
   /// The textures of `scores` on a view of `size` pixels, each with the pixel of its top left
-  /// corner: the board while they are open, then the button over it. Each keeps its parts as
-  /// [`Layer::parted`] says, so a frame with no change draws nothing, and a board that opens again
-  /// draws only what changed while it was shut.
+  /// corner: the board while they are open, else the line of the score, then the button over them.
+  /// Each keeps its parts as [`Layer::parted`] says, so a frame with no change draws nothing, a
+  /// board that opens again draws only what changed while it was shut, and the line draws again
+  /// only a text whose value changes.
   fn scores(&mut self, size: [u32; 2], scores: &Scores) -> Vec<(Tile, [i32; 2])> {
     let font = self.painter.font();
-    let mut tiles = Vec::new();
-    if let Scores::Open(board) = scores {
-      let placed = scores::board_at(size);
-      let parts = board.parts(size, units(font, placed.0));
-      tiles = self.board.parted(&self.painter, parts, placed);
-    }
+    let mut tiles = match scores {
+      Scores::Open(board) => {
+        let placed = scores::board_at(size);
+        let parts = board.parts(size, units(font, placed.0));
+        self.board.parted(&self.painter, parts, placed)
+      }
+      Scores::Shut(tally) => {
+        let placed = notes::line_at(size);
+        let width = units(font, placed.0);
+        let parts = tally.lines(&width).into_iter().map(|line| alone(line, &width)).collect();
+        self.line.parted(&self.painter, parts, placed)
+      }
+    };
     let placed = scores::button_at(size);
     let parts = scores::button(matches!(scores, Scores::Open(_)), units(font, placed.0));
     tiles.extend(self.button.parted(&self.painter, parts.into(), placed));
@@ -363,14 +394,17 @@ impl<G: Glyphs + Writing> Screen<G> {
   /// The texture of the name of a fighter, white with a black glow, at the opacity of its fighter,
   /// with the pixel of its top left corner. The screen draws again only a name whose text and size
   /// the last frame did not show, and keeps in `shown` the names of this frame.
-  fn name(&mut self, named: &Named, shown: &mut HashMap<(String, u64), Label>) -> (Tile, [i32; 2]) {
+  fn name(&mut self, named: &Named, shown: &mut HashMap<(String, u64), Writ>) -> (Tile, [i32; 2]) {
     let key = (named.name.clone(), named.size.to_bits());
     let (last, painter) = (&mut self.names, &self.painter);
-    let (tile, width, origin) = &*shown.entry(key).or_insert_with_key(|key| {
-      last.remove(key).unwrap_or_else(|| label(painter, &named.name, named.size))
+    let (tile, written) = &*shown.entry(key).or_insert_with_key(|key| {
+      let font = Family::SansSerif.into();
+      let (text, at, anchor) = (named.name.clone(), [0.0; 2], Anchor::Top);
+      let line = Line { text, at, font, size: named.size, colour: [255; 3], anchor };
+      last.remove(key).unwrap_or_else(|| writ(painter, &line, named.size, Some(GLOW)))
     });
     let [x, y] = named.at;
-    let corner = [x - width / 2.0 - origin[0], y - origin[1]];
+    let corner = [x - written.width / 2.0 - written.origin[0], y - written.origin[1]];
     (tile.faded(named.opacity), corner.map(|at| pixel(at.round())))
   }
 
@@ -386,6 +420,40 @@ impl<G: Glyphs + Writing> Screen<G> {
     let message = said.and_then(|said| kept(&self.painter, &mut self.said, said));
     drawn.extend(message.map(|(tile, corner)| (tile.faded(feed.opacity()), corner)));
     drawn
+  }
+
+  /// The textures of `notes` on a view of `size` pixels, each at the opacity of its note, with the
+  /// pixel of its top left corner: the text of each note, then the left end, the middle and the
+  /// right end of its bar, which the graphics adapter moves and stretches to the pose of the note.
+  /// The screen draws a note once for each scale, and keeps it while it shows.
+  fn notes(&mut self, size: [u32; 2], notes: &Notes) -> Vec<(Tile, [i32; 2])> {
+    let scale = hud::scale(size);
+    let mut kept = std::mem::take(&mut self.notes);
+    let mut tiles = Vec::new();
+    for note in notes.shown() {
+      let letters = note.letters(units(self.painter.font(), scale));
+      let at = kept
+        .iter()
+        .position(|inked| inked.letters == letters && inked.scale.to_bits() == scale.to_bits());
+      let inked = at.map_or_else(|| self.inked(letters, scale), |at| kept.swap_remove(at));
+      let pose = note.pose(size, inked.letters.width);
+      let (tile, middle, drawn) = &inked.text;
+      let (corner, shown) = pose.text(scale, *middle, *drawn);
+      tiles.push((tile.stretched(shown).faded(pose.opacity), corner));
+      for (tile, (corner, shown)) in inked.bar.iter().zip(pose.bar(scale, &inked.cut)) {
+        tiles.push((tile.stretched(shown).faded(pose.opacity), corner));
+      }
+      self.notes.push(inked);
+    }
+    tiles
+  }
+
+  /// The textures of a note of `letters` at `scale` pixels for each unit.
+  fn inked(&self, letters: Letters, scale: f64) -> Inked {
+    let (picture, middle) = letters.picture(scale, self.painter.font());
+    let text = (self.painter.picture(&picture), middle, picture.size());
+    let bar = letters.bar(scale).map(|picture| self.painter.picture(&picture));
+    Inked { cut: letters.cut(scale), letters, scale, text, bar }
   }
 
   /// The texture of the counter of the hits at `quality`, with the pixel of its top left corner.
@@ -434,21 +502,24 @@ impl<G: Glyphs + Writing> Screen<G> {
   }
 }
 
-/// The texture of the name `name` of a fighter in a font of `size` pixels, white with a black glow,
-/// with the advance and the origin of its text.
-fn label<G: Glyphs + Writing>(painter: &Painter<G>, name: &str, size: f64) -> Label {
-  let written = painter.font().write(name, Family::SansSerif.into(), size);
+/// The texture of the text of `line` in a font of `size` pixels, over its black `shadow`, if any,
+/// with the text as its font wrote it, and pixels about it that hold its shadow.
+fn writ<G: Glyphs + Writing>(
+  painter: &Painter<G>,
+  line: &Line,
+  size: f64,
+  shadow: Option<Shadow>,
+) -> Writ {
+  let mut written = painter.font().write(&line.text, line.font, size);
+  if let Some((blur, offset)) = shadow {
+    let reach = (1.5 * blur + offset[0].abs().max(offset[1].abs())).ceil();
+    written = picture::padded(&written, whole(reach).saturating_sub(PAD));
+  }
   let mut picture = Picture::new(written.size, 1.0, [0.0, 0.0]);
-  picture.shadow(&written, written.origin, GLOW, [0; 3], 1.0);
-  picture.text(&written, written.origin, [255; 3]);
-  (painter.picture(&picture), written.width, written.origin)
-}
-
-/// The texture of the text of `line` in a font of `size` pixels, with the text as its font wrote
-/// it.
-fn writ<G: Glyphs + Writing>(painter: &Painter<G>, line: &Line, size: f64) -> Writ {
-  let written = painter.font().write(&line.text, line.font, size);
-  let mut picture = Picture::new(written.size, 1.0, [0.0, 0.0]);
+  if let Some((blur, [x, y])) = shadow {
+    let at = [written.origin[0] + x, written.origin[1] + y];
+    picture.shadow(&written, at, blur / 2.0, [0; 3], 1.0);
+  }
   picture.text(&written, written.origin, line.colour);
   (painter.picture(&picture), written)
 }
@@ -471,7 +542,8 @@ impl Layer {
       (Vec::new(), HashMap::new(), Vec::new());
     for part in parts {
       if let [Mark::Text(line)] = part.marks.as_slice() {
-        tiles.push(writ_at(painter, line, placed, (&mut self.writs, &mut writs)));
+        let pen = (line, self.shadow);
+        tiles.push(writ_at(painter, pen, placed, (&mut self.writs, &mut writs)));
         continue;
       }
       let at = kept.iter().position(|(drawn, _)| *drawn == part);
@@ -486,21 +558,22 @@ impl Layer {
 }
 
 /// The texture of `line`, a part of its own of a screen whose units of `scale` pixels start at the
-/// pixel `corner`, with the pixel of its top left corner. The texture holds the text alone, and a
-/// text stands at whole pixels, so a text that moves keeps its texture. It is drawn again only
-/// when the last frame of its layer, whose texts `last` holds, did not show its text, its font,
-/// its size and its colour, and `shown` keeps the texts of this frame.
+/// pixel `corner`, over the shadow of its layer, if any, with the pixel of its top left corner.
+/// The texture holds the text alone, and a text stands at whole pixels, so a text that moves keeps
+/// its texture. It is drawn again only when the last frame of its layer, whose texts `last` holds,
+/// did not show its text, its font, its size and its colour, and `shown` keeps the texts of this
+/// frame.
 fn writ_at<G: Glyphs + Writing>(
   painter: &Painter<G>,
-  line: &Line,
+  (line, shadow): (&Line, Option<Shadow>),
   (scale, corner): Placed,
   (last, shown): (&mut HashMap<Pen, Writ>, &mut HashMap<Pen, Writ>),
 ) -> (Tile, [i32; 2]) {
   let size = line.size * scale;
   let key = (line.text.clone(), line.font, size.to_bits(), line.colour);
-  let (tile, written) = &*shown
-    .entry(key)
-    .or_insert_with_key(|key| last.remove(key).unwrap_or_else(|| writ(painter, line, size)));
+  let (tile, written) = &*shown.entry(key).or_insert_with_key(|key| {
+    last.remove(key).unwrap_or_else(|| writ(painter, line, size, shadow))
+  });
   let at = [0, 1].map(|axis| corner[axis] + line.at[axis] * scale);
   (tile.clone(), picture::corner(written, line.top(written, at, size)).map(pixel))
 }
@@ -714,7 +787,7 @@ mod tests {
   use arena_sim::moves::{Id, Line};
   use winit::keyboard::{Key, KeyCode, NamedKey, PhysicalKey};
 
-  use super::{Layer, Map, Pen, Placed, Pose, Screen, marked, units};
+  use super::{Layer, Map, Pen, Placed, Pose, Screen, Tile, marked, units};
   use crate::cells::{Glyph, Look, Patch};
   use crate::creation::Creation;
   use crate::feed::Feed;
@@ -729,6 +802,7 @@ mod tests {
   use crate::lobby::{Hall, Lobby};
   use crate::login::{Login, placed};
   use crate::menu::{Menu, Options, Picked, Quality, Roster};
+  use crate::notes::{Letters, Notes, Tally};
   use crate::picture::Mark;
   use crate::play::{Down, Hit, Named, Shown};
   use crate::scores::{Board, Row, Scores};
@@ -891,8 +965,8 @@ mod tests {
   /// keep them, with the pixels of their textures. A layer that `draw` draws at a new place draws
   /// each of its parts again.
   fn redrawn(screen: &mut Screen<Halves>, draw: impl FnOnce(&mut Screen<Halves>)) -> (usize, u32) {
-    fn layers(screen: &Screen<Halves>) -> [&Layer; 3] {
-      [&screen.stage, &screen.board, &screen.button]
+    fn layers(screen: &Screen<Halves>) -> [&Layer; 4] {
+      [&screen.stage, &screen.board, &screen.button, &screen.line]
     }
     let before: Vec<(Option<Placed>, Vec<Part>, Vec<Pen>)> = layers(screen)
       .into_iter()
@@ -904,6 +978,7 @@ mod tests {
       })
       .collect();
     let poses: Vec<Pose> = screen.figures.iter().map(|(pose, _)| *pose).collect();
+    let noted: Vec<Letters> = screen.notes.iter().map(|inked| inked.letters.clone()).collect();
     draw(screen);
     let mut drawn: Vec<u32> = Vec::new();
     for (layer, (placed, mut parts, pens)) in layers(screen).into_iter().zip(before) {
@@ -922,6 +997,10 @@ mod tests {
     }
     let figures = screen.figures.iter().filter(|(pose, _)| !poses.contains(pose));
     drawn.extend(figures.map(|(_, (tile, _))| tile.pixels()));
+    let fresh = screen.notes.iter().filter(|inked| !noted.contains(&inked.letters));
+    drawn.extend(
+      fresh.map(|inked| inked.text.0.pixels() + inked.bar.iter().map(Tile::pixels).sum::<u32>()),
+    );
     (drawn.len(), drawn.iter().sum())
   }
 
@@ -1874,30 +1953,118 @@ mod tests {
     assert_eq!(pixels, [6_727, 0, 162, 243, 81, 324]);
   }
 
+  /// A note of a win of the player at full opacity and the line of a room of
+  /// [`Mode::TeamDeathMatch`] on a view of 2880 by 1800 pixels: the glyphs of the note show in its
+  /// colour at the middle of the view, the points of the blue team show in its colour at the top of
+  /// the view, and the quality of the graphics changes no pixel of them. At the first step of a
+  /// note, its opacity is 0, and the view shows none of it.
+  #[test]
+  fn a_note_and_the_line_of_the_score_show_in_their_colours_whatever_the_quality() {
+    const COLOUR: [u8; 4] = [0xff, 0xd2, 0x7a, 255];
+    const BLUE: [u8; 4] = [0x55, 0x88, 0xff, 255];
+    let gpu = Gpu::held();
+    let font = SystemFont::find().expect("the system holds its fonts");
+    let mut screen = Screen::new(gpu.painter_of(font), Map { blocks: &[], ramps: &[], ..FIRST });
+    let size = [2880, 1800];
+    let view = View::new(&FIRST, size);
+    let points = TeamPoints { blue: 10, red: 0 };
+    let tally = Tally { mode: Mode::TeamDeathMatch, kills: 20, points, alive: 2 };
+    let shown = |steps: u32, quality| {
+      let mut notes = Notes::default();
+      notes.line(Line::Won(Id(1)), (Id(1), false), &BTreeMap::new());
+      (0..steps).for_each(|_| notes.step());
+      Shown { scores: Some(Scores::Shut(tally)), notes, quality, ..Shown::default() }
+    };
+    let mut painted = |shown: &Shown| gpu.painted(size, |target| screen.draw(&view, shown, target));
+    let (high, low) = (painted(&shown(40, Quality::High)), painted(&shown(40, Quality::Low)));
+    let first = painted(&shown(0, Quality::High));
+    let count = |pixels: &[[u8; 4]], rows: std::ops::Range<usize>, colour: [u8; 4]| {
+      pixels[rows.start * 2880..rows.end * 2880].iter().filter(|&&pixel| pixel == colour).count()
+    };
+    assert!(high == low, "the quality changes no pixel of the note and of the line");
+    assert!(count(&high, 850..950, COLOUR) > 1000, "the glyphs of the note");
+    assert!(count(&high, 10..60, BLUE) > 50, "the points of the blue team");
+    assert_eq!((count(&first, 850..950, COLOUR), count(&first, 10..60, BLUE) > 50), (0, true));
+  }
+
+  /// Each event of the line of the score and of the notes on a window of 1440 by 900 points at a
+  /// density of 2, where they stand at the scale 2.16 of the interface, draws on the processor only
+  /// what it changes, as the parts, the texts alone and the notes that the screen keeps count them,
+  /// each with the pixels of its textures: the button, INFO and the line of a room of
+  /// [`Mode::DeathMatch`] at first; nothing for a frame with no change; the four texts of the line
+  /// of [`Mode::TeamDeathMatch`] at a change of the mode; the points of the blue team alone for its
+  /// kill; the text and the three pieces of the bar of a note of a win, once; nothing while the
+  /// note comes, holds and fades, since the graphics adapter moves, stretches and fades it; and the
+  /// note of a flag alone when it comes beside the note of the win.
+  #[test]
+  fn each_event_of_the_line_of_the_score_and_of_the_notes_draws_only_what_it_changes() {
+    let gpu = Gpu::held();
+    let mut screen = Screen::new(gpu.painter(), FIRST);
+    let size = [2880, 1800];
+    let view = View::new(&FIRST, size);
+    let tally =
+      |mode, blue| Tally { mode, kills: 20, points: TeamPoints { blue, red: 0 }, alive: 2 };
+    let names = BTreeMap::from([(Id(1), "Me".to_owned())]);
+    let won = |steps: u32| {
+      let mut notes = Notes::default();
+      notes.line(Line::TeamWon(Team::Blue), (Id(1), false), &names);
+      (0..steps).for_each(|_| notes.step());
+      notes
+    };
+    let mut both = won(120);
+    both.flag(arena_sim::moves::Flagged::Captured(Team::Red), Id(1), Some(Team::Blue));
+    let events = [
+      (tally(Mode::DeathMatch, 0), Notes::default()),
+      (tally(Mode::DeathMatch, 0), Notes::default()),
+      (tally(Mode::TeamDeathMatch, 0), Notes::default()),
+      (tally(Mode::TeamDeathMatch, 10), Notes::default()),
+      (tally(Mode::TeamDeathMatch, 10), won(1)),
+      (tally(Mode::TeamDeathMatch, 10), won(2)),
+      (tally(Mode::TeamDeathMatch, 10), won(120)),
+      (tally(Mode::TeamDeathMatch, 10), both),
+    ];
+    let mut counts = Vec::new();
+    for (tally, notes) in events {
+      let shown = Shown { scores: Some(Scores::Shut(tally)), notes, ..Shown::default() };
+      counts.push(redrawn(&mut screen, |screen| {
+        gpu.painted(size, |target| screen.draw(&view, &shown, target));
+      }));
+    }
+    let (parts, pixels): (Vec<usize>, Vec<u32>) = counts.into_iter().unzip();
+    assert_eq!(parts, [3, 0, 4, 1, 1, 0, 0, 1]);
+    assert_eq!(pixels, [1_164, 0, 676, 169, 14_281, 0, 0, 14_026]);
+  }
+
   /// Each event of the scores on a window of 1440 by 900 points at a density of 2, where the board
   /// stands at the scale 3.24 and the button at 2.16, draws again only the parts that it changes,
   /// as the parts and the texts alone that the screen keeps count them, each with the pixels of its
   /// textures, which the slices of the veil, of the back of the board and of the backs of the rows
-  /// and of the button keep small: the button and INFO at first; nothing for a frame with no
-  /// change; the veil, the back, the texts and the rows of the board and the lit back of the
-  /// button when it opens; nothing for a frame with no change; the time alone for a new second;
-  /// the rows that the kill of the player moves and the texts that change for the kill; the back
-  /// of the button when the board shuts; and the back of the button alone when the board opens
-  /// again on the same values.
+  /// and of the button keep small: the button, INFO and the line of the score at first; nothing for
+  /// a frame with no change; the veil, the back, the texts and the rows of the board and the lit
+  /// back of the button when it opens; nothing for a frame with no change; the time alone for a new
+  /// second; the rows that the kill of the player moves and the texts that change for the kill; the
+  /// back of the button when the board shuts, since the line keeps its text; and the back of the
+  /// button alone when the board opens again on the same values.
   #[test]
   fn each_event_of_the_scores_draws_again_only_the_parts_that_it_changes() {
     let gpu = Gpu::held();
     let mut screen = Screen::new(gpu.painter(), FIRST);
     let size = [2880, 1800];
     let view = View::new(&FIRST, size);
+    let shut = Scores::Shut(Tally {
+      mode: Mode::DeathMatch,
+      kills: 20,
+      points: TeamPoints::default(),
+      alive: 2,
+    });
     let events = [
-      Scores::Shut,
-      Scores::Shut,
+      shut.clone(),
+      shut.clone(),
       Scores::Open(two(280, 0)),
       Scores::Open(two(280, 0)),
       Scores::Open(two(320, 0)),
       Scores::Open(two(320, 2)),
-      Scores::Shut,
+      shut,
       Scores::Open(two(320, 2)),
     ];
     let mut counts = Vec::new();
@@ -1908,7 +2075,7 @@ mod tests {
       }));
     }
     let (parts, pixels): (Vec<usize>, Vec<u32>) = counts.into_iter().unzip();
-    assert_eq!(parts, [2, 0, 23, 0, 1, 5, 1, 1]);
-    assert_eq!(pixels, [995, 0, 6_515, 0, 81, 2_215, 914, 914]);
+    assert_eq!(parts, [3, 0, 23, 0, 1, 5, 1, 1]);
+    assert_eq!(pixels, [1_164, 0, 6_515, 0, 81, 2_215, 914, 914]);
   }
 }
