@@ -3,6 +3,108 @@
 Each release of arena is listed here, the newest first. release-please writes the entry of each release from the
 titles of the pull requests that it holds, as [the template of a pull request](.github/pull_request_template.md) says.
 
+## [0.6.0](https://github.com/Screetch/arena/compare/v0.5.0...v0.6.0) (2026-12-02)
+
+
+### ⚠ BREAKING CHANGES
+
+* **client:** Show the halo of the team under each fighter ([#122](https://github.com/Screetch/arena/issues/122))
+* **client:** Show the teams and the pause of a round on the board ([#120](https://github.com/Screetch/arena/issues/120))
+* **sim:** Take the role out of the entry of a player in a world ([#117](https://github.com/Screetch/arena/issues/117))
+* **client:** Choose the five modes on the room screen and the menu ([#115](https://github.com/Screetch/arena/issues/115))
+* **sim:** Take, carry and capture the flags of Capture The Flag ([#109](https://github.com/Screetch/arena/issues/109))
+* **sim:** Change the class of a fighter at its next rise ([#107](https://github.com/Screetch/arena/issues/107))
+* **sim:** Let each player enter a room as a spectator ([#106](https://github.com/Screetch/arena/issues/106))
+* **sim:** Bring the rules of the modes in line with their design ([#105](https://github.com/Screetch/arena/issues/105))
+* **sim:** End the round at a change of the map, not of the mode ([#104](https://github.com/Screetch/arena/issues/104))
+* **sim:** Pause the game at the end of a round won ([#103](https://github.com/Screetch/arena/issues/103))
+* **sim:** Keep a dead fighter down until the next round ([#102](https://github.com/Screetch/arena/issues/102))
+* **sim:** Count the points of the teams in Team DeathMatch ([#101](https://github.com/Screetch/arena/issues/101))
+* **sim:** Play the five modes of a room, with a blue and a red team ([#100](https://github.com/Screetch/arena/issues/100))
+* **client:** Show the scores of a room under the button INFO ([#99](https://github.com/Screetch/arena/issues/99))
+* **sim:** Count the deaths and the points of each fighter ([#98](https://github.com/Screetch/arena/issues/98))
+* **client:** Let the quality of the graphics cut the work of a frame ([#94](https://github.com/Screetch/arena/issues/94))
+* **client:** Show the figure of each class on its card on the menu ([#87](https://github.com/Screetch/arena/issues/87))
+* **client:** Choose the class of the fighter on the menu ([#86](https://github.com/Screetch/arena/issues/86))
+* **client:** Let the creator kick and change the room from the menu ([#85](https://github.com/Screetch/arena/issues/85))
+* **client:** Open a menu with Escape in a room ([#84](https://github.com/Screetch/arena/issues/84))
+* **server:** Let the creator of a room change its map and its mode ([#83](https://github.com/Screetch/arena/issues/83))
+* **server:** Let the creator of a room kick a player ([#82](https://github.com/Screetch/arena/issues/82))
+* **client:** Take the keys of a move by their place on the keyboard ([#81](https://github.com/Screetch/arena/issues/81))
+* **server:** Tell each player of a room who plays in it ([#80](https://github.com/Screetch/arena/issues/80))
+* **protocol:** Refuse a control character at the ends of a room name ([#73](https://github.com/Screetch/arena/issues/73))
+* **client:** Show the screen that creates a room with its settings ([#72](https://github.com/Screetch/arena/issues/72))
+* **sim:** End the round when a fighter reaches the limit of kills ([#71](https://github.com/Screetch/arena/issues/71))
+* **server:** Create a room with the settings that its player gives ([#69](https://github.com/Screetch/arena/issues/69))
+* **client:** Draw again only the changed parts of sign-in and names ([#65](https://github.com/Screetch/arena/issues/65))
+* **client:** Draw again only the parts of the lobby that change ([#64](https://github.com/Screetch/arena/issues/64))
+* **client:** Show the lobby after the sign-in screen ([#62](https://github.com/Screetch/arena/issues/62))
+* **server:** Hold a lobby and rooms on the server ([#61](https://github.com/Screetch/arena/issues/61))
+* **client:** Show a log of the fights at the top right of the view ([#57](https://github.com/Screetch/arena/issues/57))
+* **client:** Show HIT! over the fighter whose shot strikes ([#56](https://github.com/Screetch/arena/issues/56))
+
+### Features
+
+* **client:** Choose the class of the fighter on the menu ([#86](https://github.com/Screetch/arena/issues/86)) ([aec51bc](https://github.com/Screetch/arena/commit/aec51bc076276ab042e8353c07b6169e3a229b15))
+* **client:** Choose the five modes on the room screen and the menu ([#115](https://github.com/Screetch/arena/issues/115)) ([21162d2](https://github.com/Screetch/arena/commit/21162d21067389789224505e49b76d73d8df219c))
+* **client:** Close the menu at the choice of a class ([#96](https://github.com/Screetch/arena/issues/96)) ([7252c7a](https://github.com/Screetch/arena/commit/7252c7afc568c779480a3acf05edb0c5a45793a9))
+* **client:** Let the creator kick and change the room from the menu ([#85](https://github.com/Screetch/arena/issues/85)) ([ef49e5c](https://github.com/Screetch/arena/commit/ef49e5c1948cf411d956ff2652f6775cbd153318))
+* **client:** Open a menu with Escape in a room ([#84](https://github.com/Screetch/arena/issues/84)) ([4f6f1fe](https://github.com/Screetch/arena/commit/4f6f1fee11c6739b5254e0e2fb8c93ab68f23431))
+* **client:** Pick the spectator card with 0 on the menu ([#113](https://github.com/Screetch/arena/issues/113)) ([fff8d8d](https://github.com/Screetch/arena/commit/fff8d8d76c713e0c13631e120d29834e770c4400))
+* **client:** Show a log of the fights at the top right of the view ([#57](https://github.com/Screetch/arena/issues/57)) ([9680ab5](https://github.com/Screetch/arena/commit/9680ab5ddeb4bdd76855c3adb898633a3f3868d7))
+* **client:** Show HIT! at the step of the predicted strike ([#59](https://github.com/Screetch/arena/issues/59)) ([01de37f](https://github.com/Screetch/arena/commit/01de37f13cba43e426f2606dd9dd9aa670dd7b6a))
+* **client:** Show HIT! over the fighter whose shot strikes ([#56](https://github.com/Screetch/arena/issues/56)) ([284e7c5](https://github.com/Screetch/arena/commit/284e7c546dde23a581395513c122d7b9cee18fc4))
+* **client:** Show the figure of each class on its card on the menu ([#87](https://github.com/Screetch/arena/issues/87)) ([963551d](https://github.com/Screetch/arena/commit/963551d82061e8d0ee5b7bc78865af6dcbbe9fdb))
+* **client:** Show the halo of the team under each fighter ([#122](https://github.com/Screetch/arena/issues/122)) ([98fd9b2](https://github.com/Screetch/arena/commit/98fd9b21183a34bf41a17413fa0de1703d44083d))
+* **client:** Show the lobby after the sign-in screen ([#62](https://github.com/Screetch/arena/issues/62)) ([713100d](https://github.com/Screetch/arena/commit/713100d91c6de08e9324b50109303cfe402b5047))
+* **client:** Show the map of each room in the list of the lobby ([#70](https://github.com/Screetch/arena/issues/70)) ([3e7be60](https://github.com/Screetch/arena/commit/3e7be60b72323f188c7af189d2650ee2f6f9bdce))
+* **client:** Show the scores of a room under the button INFO ([#99](https://github.com/Screetch/arena/issues/99)) ([600e504](https://github.com/Screetch/arena/commit/600e50438e1e6770dcd9635a2a8816c9a8752e4e))
+* **client:** Show the screen that creates a room with its settings ([#72](https://github.com/Screetch/arena/issues/72)) ([6203ead](https://github.com/Screetch/arena/commit/6203ead5c457001a742da49d3866c2554fe2faea))
+* **client:** Show the teams and the pause of a round on the board ([#120](https://github.com/Screetch/arena/issues/120)) ([f53978d](https://github.com/Screetch/arena/commit/f53978d8083b0c4fbf5108c4f968934f736ff4d1))
+* **client:** Take the keys of a move by their place on the keyboard ([#81](https://github.com/Screetch/arena/issues/81)) ([2f294b2](https://github.com/Screetch/arena/commit/2f294b230a6bf0bb6afb963fa698f4c8a99935ca))
+* **server:** Create a room with the settings that its player gives ([#69](https://github.com/Screetch/arena/issues/69)) ([e1f6d01](https://github.com/Screetch/arena/commit/e1f6d01be9582fdec2faac1c22b0bfd35031aee5))
+* **server:** Hold a lobby and rooms on the server ([#61](https://github.com/Screetch/arena/issues/61)) ([d83eee6](https://github.com/Screetch/arena/commit/d83eee674a997009ea5c5fcfc7e500a15cec74f7))
+* **server:** Let the creator of a room change its map and its mode ([#83](https://github.com/Screetch/arena/issues/83)) ([f1ce505](https://github.com/Screetch/arena/commit/f1ce50543fdadbb5718a4b1cf9905a674724dbaf))
+* **server:** Let the creator of a room kick a player ([#82](https://github.com/Screetch/arena/issues/82)) ([d343b22](https://github.com/Screetch/arena/commit/d343b223a3a48a8e38d9b5bb19019b050f4ec2ab))
+* **server:** Tell each player of a room who plays in it ([#80](https://github.com/Screetch/arena/issues/80)) ([1cd6be2](https://github.com/Screetch/arena/commit/1cd6be2098433012fc8f44401c1f5261cbc460eb))
+* **sim:** Change the class of a fighter at its next rise ([#107](https://github.com/Screetch/arena/issues/107)) ([47f9f94](https://github.com/Screetch/arena/commit/47f9f942e1e8d8f063dafeec57183fad99b57613))
+* **sim:** Count the deaths and the points of each fighter ([#98](https://github.com/Screetch/arena/issues/98)) ([de80609](https://github.com/Screetch/arena/commit/de806098e4b75127e602d0a0d9b0cbe8637c0ff2))
+* **sim:** Count the points of the teams in Team DeathMatch ([#101](https://github.com/Screetch/arena/issues/101)) ([6d1b129](https://github.com/Screetch/arena/commit/6d1b12955596b70480345fc3ffbe17a1a2c182b9))
+* **sim:** End the round at a change of the map, not of the mode ([#104](https://github.com/Screetch/arena/issues/104)) ([75e6527](https://github.com/Screetch/arena/commit/75e65272098f3cbd3e56cb58c2f29387e3da931e))
+* **sim:** End the round when a fighter reaches the limit of kills ([#71](https://github.com/Screetch/arena/issues/71)) ([892794e](https://github.com/Screetch/arena/commit/892794e7a9c05e01ace77e6ffdfafc09bd432bf2))
+* **sim:** Keep a dead fighter down until the next round ([#102](https://github.com/Screetch/arena/issues/102)) ([e169c73](https://github.com/Screetch/arena/commit/e169c73e295896d5ed32d04c6f3a3bc5d519c7f9))
+* **sim:** Let each player enter a room as a spectator ([#106](https://github.com/Screetch/arena/issues/106)) ([2bf2b05](https://github.com/Screetch/arena/commit/2bf2b0536de9272b0a88edeba82fcfaf8e700411))
+* **sim:** Pause the game at the end of a round won ([#103](https://github.com/Screetch/arena/issues/103)) ([85744a2](https://github.com/Screetch/arena/commit/85744a2ed976920b92d48aefe03de633f4259872))
+* **sim:** Play the five modes of a room, with a blue and a red team ([#100](https://github.com/Screetch/arena/issues/100)) ([273c560](https://github.com/Screetch/arena/commit/273c5607380df87d0a877cd24e4568d971949a83))
+* **sim:** Take, carry and capture the flags of Capture The Flag ([#109](https://github.com/Screetch/arena/issues/109)) ([2dfb2cf](https://github.com/Screetch/arena/commit/2dfb2cf9878c6e66d2a135905fa9a647f454f5ba))
+
+
+### Fixes
+
+* **ci:** Retry apt-get in the gates after a network fault ([#77](https://github.com/Screetch/arena/issues/77)) ([b499f92](https://github.com/Screetch/arena/commit/b499f927f5309290720c48125e726a913bde2a59))
+* **client:** Cover the socket tests the same way on each machine ([#89](https://github.com/Screetch/arena/issues/89)) ([e50e753](https://github.com/Screetch/arena/commit/e50e7532c77da76dfe65e2f60557ecc2c745972f))
+* **client:** Log the lines of the first state of a room ([#97](https://github.com/Screetch/arena/issues/97)) ([43e83ba](https://github.com/Screetch/arena/commit/43e83bab71a47f1b8c5c128bf5b302c8b74ad374))
+* **client:** Show no wheel at a rise and send no aim from a spectator ([#111](https://github.com/Screetch/arena/issues/111)) ([6fcc073](https://github.com/Screetch/arena/commit/6fcc0731e3ae76fdcae264534842cc4e62e6564e))
+* **client:** Show the role of the fighter on the card of the menu ([#90](https://github.com/Screetch/arena/issues/90)) ([c3bd8c1](https://github.com/Screetch/arena/commit/c3bd8c10203157fe54e1258be983b92935623f99))
+* **client:** Step the socket tests at the pace of the server ([#91](https://github.com/Screetch/arena/issues/91)) ([4fb0a95](https://github.com/Screetch/arena/commit/4fb0a957327238f0ef1bf2f0592ec5614b9ed2a7))
+* **protocol:** Refuse a control character at the ends of a room name ([#73](https://github.com/Screetch/arena/issues/73)) ([d44db1e](https://github.com/Screetch/arena/commit/d44db1ee629626f77e72b6d4c23b169413f315a1))
+* **sim:** Bring the rules of the modes in line with their design ([#105](https://github.com/Screetch/arena/issues/105)) ([d20b7b7](https://github.com/Screetch/arena/commit/d20b7b7b8f3da9c5ac4c81db2d39f18301b478a4))
+* **sim:** Keep a fighter that is down on the pose of its death ([#95](https://github.com/Screetch/arena/issues/95)) ([488e624](https://github.com/Screetch/arena/commit/488e6248072d852e1a71df4b88d6bbd32e540557))
+* **sim:** Place the packs of a new round at the step of its end ([#75](https://github.com/Screetch/arena/issues/75)) ([2ee96d6](https://github.com/Screetch/arena/commit/2ee96d6dbefff1bcec5ecfa805cbbacb4bf2440a))
+* **sim:** Take the role out of the entry of a player in a world ([#117](https://github.com/Screetch/arena/issues/117)) ([1bd142c](https://github.com/Screetch/arena/commit/1bd142cda8422063b2d8c631605ddde2decfba9e))
+
+
+### Performance
+
+* **client:** Cut the parts of the screen that creates a room ([#79](https://github.com/Screetch/arena/issues/79)) ([33a2a46](https://github.com/Screetch/arena/commit/33a2a468772c83d5cbc6e08d8854aa8f0708a62f))
+* **client:** Draw again only the changed parts of sign-in and names ([#65](https://github.com/Screetch/arena/issues/65)) ([286cabf](https://github.com/Screetch/arena/commit/286cabf33e8e4c2ae24b3c4d83315a064915b60d))
+* **client:** Draw again only the parts of the lobby that change ([#64](https://github.com/Screetch/arena/issues/64)) ([656c8fa](https://github.com/Screetch/arena/commit/656c8fafa5b45e589e61c6342245ccac5f32214d))
+* **client:** Draw each change of the lobby and sign-in in one frame ([#68](https://github.com/Screetch/arena/issues/68)) ([df7e12c](https://github.com/Screetch/arena/commit/df7e12c5d2df170cbea545bc61b0647c2c31df02))
+* **client:** Draw each event of the menu in the next frame ([#92](https://github.com/Screetch/arena/issues/92)) ([9e47e61](https://github.com/Screetch/arena/commit/9e47e616bc6110f654f6ba0c802a555b5575db95))
+* **client:** Let the quality of the graphics cut the work of a frame ([#94](https://github.com/Screetch/arena/issues/94)) ([fbdeb03](https://github.com/Screetch/arena/commit/fbdeb0340d659e5ad889c92c2a1ec21668aae670))
+* **client:** Measure a stroke only at the pixels near its line ([#78](https://github.com/Screetch/arena/issues/78)) ([0651d33](https://github.com/Screetch/arena/commit/0651d336d489c80c048c91c163c83630b0d3544b))
+* **client:** Measure only the edge pixels of each mark of a picture ([#63](https://github.com/Screetch/arena/issues/63)) ([0bfe33a](https://github.com/Screetch/arena/commit/0bfe33a40c871933fcf21d26b371f37bdce4a6a5))
+
 ## [0.5.0](https://github.com/Screetch/arena/compare/v0.4.0...v0.5.0) (2026-11-24)
 
 
