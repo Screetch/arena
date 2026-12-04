@@ -326,6 +326,43 @@ impl Picture {
     self.covered(written, &covers, at, colour);
   }
 
+  /// Draws the edge of `width` pixels that a canvas strokes with round joins about the glyphs of
+  /// `written`, in `colour` at the opacity `opacity`, as [`Picture::text`] places the glyphs: each
+  /// pixel takes the most cover of a glyph within half the width from it, so the edge also covers
+  /// the glyphs, which a text drawn over it hides.
+  pub fn outline(
+    &mut self,
+    written: &Written,
+    at: [f64; 2],
+    width: f64,
+    colour: [u8; 3],
+    opacity: f64,
+  ) {
+    let (reach, pad) = (width / 2.0, steps(width / 2.0));
+    let written = padded(written, pad.unsigned_abs().into());
+    let [wide, high] = written.size.map(|side| side as usize);
+    // The pad holds the reach of the edge, so each pixel that an offset reaches lies in the mask.
+    let offsets: Vec<(isize, isize, f64)> = (-pad..=pad)
+      .flat_map(|dy| (-pad..=pad).map(move |dx| (dx, dy)))
+      .map(|(dx, dy)| {
+        let weight = (reach + 0.5 - f64::from(dx).hypot(f64::from(dy))).clamp(0.0, 1.0);
+        (isize::from(dx), isize::from(dy), weight)
+      })
+      .filter(|&(_, _, weight)| weight > 0.0)
+      .collect();
+    let mut covers = vec![0.0; wide * high];
+    for (index, &cover) in written.mask.iter().enumerate().filter(|&(_, &cover)| cover > 0) {
+      let cover = f64::from(cover) / 255.0 * opacity;
+      for &(dx, dy, weight) in &offsets {
+        let [x, y] =
+          [(index % wide).wrapping_add_signed(dx), (index / wide).wrapping_add_signed(dy)];
+        let spot = &mut covers[y * wide + x];
+        *spot = f64::max(*spot, cover * weight);
+      }
+    }
+    self.covered(&written, &covers, at, colour);
+  }
+
   /// Draws the cover of `written` blurred by a Gaussian of `sigma` pixels in `colour` at the
   /// opacity `opacity`, with its origin at the nearest whole pixel to the pixel `at`, as a canvas
   /// draws the shadow of a text.
@@ -557,7 +594,7 @@ fn past(at: f64, rect: [f64; 4], axis: usize, radius: f64) -> f64 {
 }
 
 /// `written` with `pad` more pixels of no cover on each side, which hold the reach of a blur.
-fn padded(written: &Written, pad: u32) -> Written {
+pub(crate) fn padded(written: &Written, pad: u32) -> Written {
   let [width, height] = written.size;
   let wide = width + 2 * pad;
   let mut mask = vec![0; (wide * (height + 2 * pad)) as usize];
@@ -762,6 +799,21 @@ mod tests {
   fn line(text: &str, at: [f64; 2], size: f64, anchor: Anchor) -> Mark {
     let font = Family::Arial.into();
     Mark::Text(Line { text: text.to_owned(), at, font, size, colour: WHITE, anchor })
+  }
+
+  /// The edge of 5 pixels about a glyph of one pixel covers each pixel within 2.5 pixels of it
+  /// whole, the pixels on the edge of that disc in part, and none past it, in its colour at its
+  /// opacity.
+  #[test]
+  fn the_edge_of_a_text_covers_a_disc_of_half_its_width_about_each_glyph() {
+    let written =
+      Written { size: [1, 1], mask: vec![255], origin: [0.0; 2], width: 1.0, ascent: 0.0 };
+    let mut picture = Picture::new([9, 9], 1.0, [0.0; 2]);
+    picture.outline(&written, [4.0, 4.0], 5.0, [0; 3], 0.5);
+    let alpha: Vec<u8> = picture.bytes().iter().skip(4 * 9).take(9).map(|pixel| pixel[3]).collect();
+    assert_eq!(alpha, [0, 0, 128, 128, 128, 128, 128, 0, 0]);
+    let corner = picture.bytes()[9 + 1][3];
+    assert_eq!(corner, 0);
   }
 
   #[test]

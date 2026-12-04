@@ -686,9 +686,16 @@ fn doom(id: u32, by: Id) -> Start {
 /// step 1, then a state of the step 9 whose steps from 2 to 9 started `starts`, which names the
 /// fighters of `kept` alone. Each step of the session then shows the next step of the server.
 fn started(starts: Vec<Vec<Start>>, kept: &[u32]) -> Scripted {
-  let mut session = welcomed(true);
   let mut world = World::new(FIRST, Seeded::new(1));
   assert!(entered(&mut world));
+  heard(world, starts, kept)
+}
+
+/// A session of the player 4, `Hello`, in `world`, beside the player 5, `Other`, that heard the
+/// state of the next step of the world, then a state of 8 steps later whose steps started
+/// `starts`, which names the players of `kept` alone, as [`started`] says.
+fn heard(mut world: World<Seeded>, starts: Vec<Vec<Start>>, kept: &[u32]) -> Scripted {
+  let mut session = welcomed(true);
   let names = BTreeMap::from([(Id(4), "Hello".to_owned()), (Id(5), "Other".to_owned())]);
   let state = |world: &World<Seeded>, starts, names: BTreeMap<Id, String>| {
     let shared = Shared { world: world.state().clone(), starts, names };
@@ -790,6 +797,65 @@ fn the_lines_of_the_first_state_of_a_room_enter_the_log_at_once() {
     logged("Hello", "killed", Some("Other"), MINE),
   ];
   assert_eq!(logs(&session), (lines, Some(("Other".to_owned(), 1))));
+}
+
+/// The texts of the notes that the session shows after each of `steps` steps.
+fn notes(session: &mut Scripted, steps: usize) -> Vec<Vec<String>> {
+  let mut shown = Vec::new();
+  for _ in 0..steps {
+    session.step(idle());
+    let notes = session.scene().expect("the scene").notes.shown();
+    shown.push(notes.iter().map(|note| note.text.clone()).collect());
+  }
+  shown
+}
+
+/// A world of `mode` where the player 4 asks `role` and the player 5 the role 2, so that their
+/// fighters enter at the next step: the fighter 4 in the blue team and the fighter 5 in the red
+/// team in a mode of teams, since the blue team takes the first fighter of a tie.
+fn playing_in(mode: Mode, role: u8) -> World<Seeded> {
+  let mut world = World::new(FIRST, Seeded::new(1));
+  world.play(mode);
+  assert!(joins(&mut world, Id(4), role) && joins(&mut world, Id(5), 2));
+  world
+}
+
+/// In [`Mode::CaptureTheFlag`], the shown steps take the flag of the player, of the blue team,
+/// return it, give the flag of the red team to the player, and capture it: each event shows the
+/// note that it has for the player, which takes the place of the note before it. In
+/// [`Mode::DeathMatch`], the same events show no note.
+#[test]
+fn each_event_of_a_flag_of_capture_the_flag_shows_its_note_for_the_team_of_the_player() {
+  let mut starts = vec![Vec::new(); 8];
+  starts[0] = vec![Start::Flag(Flagged::Taken { team: Team::Blue, by: Id(5) })];
+  starts[1] = vec![Start::Flag(Flagged::Returned(Team::Blue))];
+  starts[2] = vec![Start::Flag(Flagged::Taken { team: Team::Red, by: Id(4) })];
+  starts[3] = vec![Start::Flag(Flagged::Captured(Team::Red))];
+  let mut session = heard(playing_in(Mode::CaptureTheFlag, 1), starts.clone(), &[4, 5]);
+  let texts = [
+    "The enemy has your flag !",
+    "Flag returned to its place",
+    "You have the enemy flag !",
+    "+1 for your team !",
+  ];
+  assert_eq!(notes(&mut session, 4), texts.map(|text| vec![text.to_owned()]));
+  let mut session = heard(playing_in(Mode::DeathMatch, 1), starts, &[4, 5]);
+  assert_eq!(notes(&mut session, 4), vec![Vec::<String>::new(); 4]);
+}
+
+/// In [`Mode::TeamDeathMatch`], the win of the blue team shows its note to the fighter of the
+/// player, but not to a player who watches as a spectator, while the end of a round with no winner
+/// shows its note to both, in the place of the note before it.
+#[test]
+fn the_win_of_a_team_shows_its_note_to_a_fighter_and_not_to_a_spectator() {
+  let mut starts = vec![Vec::new(); 8];
+  starts[0] = vec![Start::Line(Line::TeamWon(Team::Blue))];
+  starts[1] = vec![Start::Line(Line::Ended)];
+  let (won, ended) = (vec!["BLUE TEAM WINS".to_owned()], vec!["ROUND ENDED".to_owned()]);
+  let mut fighting = heard(playing_in(Mode::TeamDeathMatch, 1), starts.clone(), &[4, 5]);
+  assert_eq!(notes(&mut fighting, 2), [won, ended.clone()]);
+  let mut watching = heard(playing_in(Mode::TeamDeathMatch, 0), starts, &[4, 5]);
+  assert_eq!(notes(&mut watching, 2), [Vec::new(), ended]);
 }
 
 /// The hit of a shot of `by` that wounds `wounded`, or the parry of a shield when it wounds none.

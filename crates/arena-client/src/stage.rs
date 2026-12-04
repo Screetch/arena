@@ -10,6 +10,7 @@ use crate::creation::Creation;
 use crate::lobby::{Asked, Cursor, Hall, Lobby};
 use crate::login::{Fault, Login, Sent, placed};
 use crate::menu::{Menu, Options, Picked, Roster};
+use crate::notes::Notes;
 use crate::online::Transport;
 use crate::picture::Mark;
 use crate::play::{Play, Shown};
@@ -247,7 +248,7 @@ impl<T: Transport> Stage<T> {
   /// that the server changed shows there as a fault. A player who enters a room enters it as a
   /// spectator, and the menu opens at once on the cards of the classes, as Escape opens it. The
   /// figures of the lit cards of the menu move at each step that the frame plays. The menu hides
-  /// the scores of the room.
+  /// the scores of the room, the line of the score and the notes.
   pub fn frame(&mut self, now: f64) -> Shown {
     let mut shown = self.play.frame(now, self.options.quality);
     if let Some(why) = self.play.ended() {
@@ -299,6 +300,7 @@ impl<T: Transport> Stage<T> {
     }
     if self.menu.is_some() {
       shown.scores = None;
+      shown.notes = Notes::default();
     }
     shown
   }

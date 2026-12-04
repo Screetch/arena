@@ -14,8 +14,10 @@
 //! that wounds the fighter of the player shows the red veil, and the death of that fighter keeps
 //! the name of its killer. The client keeps the players of its room as the server said them last,
 //! until the player goes back to the lobby, or until the creator of the room kicks him there, which
-//! the chat of the lobby tells him. The board of the scores of the room counts the fighters of the
-//! world that the client shows as the server decided it, never as the client predicts them.
+//! the chat of the lobby tells him. The board of the scores of the room and the line of the score
+//! count the fighters of the world that the client shows as the server decided it, never as the
+//! client predicts them, and each end of a round and each event of a flag of a shown step shows
+//! its note.
 //! No code here waits for a message, reads a clock or starts a thread: the frames give the time,
 //! and the transport gives what came.
 
@@ -52,6 +54,7 @@ use timeline::Timeline;
 
 use crate::feed::Feed;
 use crate::lobby::{Asked, Hall};
+use crate::notes::{Notes, Tally};
 use crate::scores::Board;
 use crate::veil::Veil;
 
@@ -199,6 +202,8 @@ struct Seen {
   names: BTreeMap<Id, String>,
   /// The log of the fights, and the message of the last kill of the player.
   feed: Feed,
+  /// The notes of the flags and of the end of a round.
+  notes: Notes,
   /// The veil of the hits that wounded the fighter of the player.
   veil: Veil,
   /// The death of the fighter of the player, while the shown step holds it down.
@@ -255,6 +260,8 @@ pub(crate) struct Scene<'a> {
   pub(crate) names: &'a BTreeMap<Id, String>,
   /// The log of the fights, and the message of the last kill of the player.
   pub(crate) feed: &'a Feed,
+  /// The notes of the flags and of the end of a round.
+  pub(crate) notes: &'a Notes,
   /// The opacity of the veil of the hits that wounded the fighter of the player, from 0 to 1.
   pub(crate) veil: f64,
   /// The clip of the counter of the hits of the shots of the fighter of the player, while it
@@ -472,6 +479,17 @@ impl<T: Transport> Session<T> {
     Some(Board::new(&playing.settings, world.state(), (me, &playing.roster), shown))
   }
 
+  /// What the line of the score shows of the room of the player, from the first state that the
+  /// client got in it: the mode, the points of the teams and the fighters alive of the world that
+  /// the client shows as the server decided it, and the limit of kills of the room.
+  pub(crate) fn tally(&self) -> Option<Tally> {
+    let (_, playing) = self.room()?;
+    let world = playing.seen.as_ref()?.timeline.state();
+    let alive = world.fighters().values().filter(|fighter| fighter.life > 0).count();
+    let (mode, points) = (world.state().mode(), world.state().team_points());
+    Some(Tally { mode, kills: playing.settings.kills, points, alive })
+  }
+
   /// The fighter of the player and his play, while he is in a room.
   fn room(&self) -> Option<(Id, &Playing)> {
     let Link::Joined(joined) = &self.link else { return None };
@@ -647,7 +665,8 @@ impl Playing {
       let (timeline, feed, veil) =
         (Timeline::new(self.map, shared), Feed::default(), Veil::default());
       let forecast = Forecast::new(me);
-      let mut seen = Seen { predicted, forecast, timeline, names, feed, veil, death: None };
+      let notes = Notes::default();
+      let mut seen = Seen { predicted, forecast, timeline, names, feed, notes, veil, death: None };
       for started in &first {
         seen.log(me, started);
       }
@@ -684,6 +703,7 @@ impl Seen {
       drops: show.drops(),
       names: &self.names,
       feed: &self.feed,
+      notes: &self.notes,
       veil: self.veil.opacity(),
       hit: forecast.hit(),
       death: self.death.as_ref(),
@@ -702,16 +722,28 @@ impl Seen {
     });
   }
 
-  /// Adds to the log each line that `started` holds, as the player of the fighter `me` sees it,
-  /// with the team of that fighter in the shown world, then ages the message of a kill by a step.
+  /// Adds to the log each line that `started` holds, and shows the note of each end of a round
+  /// and, in [`Mode::CaptureTheFlag`], of each event of a flag that it holds, as the player of the
+  /// fighter `me` sees it, with the team of that fighter in the shown world, or as a spectator
+  /// when that world holds no fighter of his. It then ages the message of a kill and the notes by
+  /// a step.
   fn log(&mut self, me: Id, started: &[Start]) {
-    let team = self.timeline.state().fighters().get(&me).and_then(|fighter| fighter.team);
+    let shown = self.timeline.state();
+    let fighter = shown.fighters().get(&me);
+    let (team, watching) = (fighter.and_then(|fighter| fighter.team), fighter.is_none());
+    let flags = shown.state().mode() == Mode::CaptureTheFlag;
     for start in started {
-      if let Start::Line(line) = start {
-        self.feed.add(*line, me, team, &self.names);
+      match start {
+        Start::Line(line) => {
+          self.feed.add(*line, me, team, &self.names);
+          self.notes.line(*line, (me, watching), &self.names);
+        }
+        Start::Flag(flagged) if flags => self.notes.flag(*flagged, me, team),
+        _ => {}
       }
     }
     self.feed.step();
+    self.notes.step();
   }
 }
 

@@ -17,6 +17,7 @@ mod hud;
 pub mod lobby;
 pub mod login;
 pub mod menu;
+pub mod notes;
 pub mod online;
 pub mod paint;
 pub mod picture;

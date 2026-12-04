@@ -18,6 +18,7 @@ use crate::cells::Patch;
 use crate::hit::corner;
 use crate::hud::{HEALTH_LOOK, health};
 use crate::menu::Quality;
+use crate::notes::Tally;
 use crate::online::fake::{End, Faults, Net, Script};
 use crate::online::{Heard, Transport};
 use crate::sample::mul;
@@ -789,7 +790,7 @@ fn scores(play: &mut Play<End>) -> Option<Scores> {
 
 /// Says whether the next frame of `play` shows the scores, and whether it shows their board.
 fn opened(play: &mut Play<End>) -> Option<bool> {
-  scores(play).map(|scores| scores != Scores::Shut)
+  scores(play).map(|scores| matches!(scores, Scores::Open(_)))
 }
 
 /// The button of the scores shows from the first state of the room. The board shows in the next
@@ -912,7 +913,7 @@ fn a_board_of_teams_follows_the_server_and_shows_during_the_pause_alone() {
   }
   let (mut seconds, mut points) = (Vec::new(), Vec::new());
   for _ in 0..1200 {
-    let open = scores(&mut play).is_some_and(|scores| scores != Scores::Shut);
+    let open = scores(&mut play).is_some_and(|scores| matches!(scores, Scores::Open(_)));
     let board = play.session.board().expect("the board of the room");
     let step = usize::try_from(board.step).expect("a step of a test");
     let world = World::from_state(FIRST, net.borrow().played[step - 1].state.clone());
@@ -940,6 +941,64 @@ fn a_board_of_teams_follows_the_server_and_shows_during_the_pause_alone() {
   assert_eq!(seconds, wanted);
   let (none, won) = (TeamPoints::default(), TeamPoints { blue: 10, red: 0 });
   assert_eq!(points, [none, won, none]);
+}
+
+/// A room of [`Mode::DeathMatch`] changes to [`Mode::TeamDeathMatch`] with a limit of 1 kill, and
+/// the other fighter, of the blue team, kills the fighter of the player, of the red team. The line
+/// of the score shows while the board is shut, with the mode, the limit of kills, the points of
+/// the teams and the fighters alive of the world that the client shows as the server decided it,
+/// so it shows the mode of the room before its change first. The kill that wins the round shows
+/// the note of the win of the blue team at the shown step that logs it, and the board of the
+/// pause opens at the next step, under the note for its 239 other steps.
+#[test]
+fn the_line_of_the_score_follows_the_server_and_the_win_of_a_team_shows_its_note() {
+  const OTHER: Id = Id(9);
+  let (mut play, net) = joined([2880, 1800]);
+  {
+    let mut server = net.borrow_mut();
+    server.name(OTHER, "Other");
+    server.rise_at(OTHER, 3, SPAWNS[0]);
+    server.world().change(Id(1), arena_sim::moves::Change::Mode(Mode::TeamDeathMatch));
+    server.world().end_rounds_at(1);
+    let aim = [SPAWNS[0][0] + 100.0, SPAWNS[0][1] - 60.0];
+    let firing = Intents { keys: [false; 5], aim, button: true, slot: 2, role: 3 };
+    assert!(server.world().intend(OTHER, firing));
+  }
+  let (mut tallies, mut noted, mut over) = (Vec::new(), None, 0);
+  for _ in 0..400 {
+    let shown = play.frame(play.last.unwrap_or(0.0) + 0.025, Quality::High);
+    let board = play.session.board().expect("the board of the room");
+    let step = usize::try_from(board.step).expect("a step of a test");
+    let world = World::from_state(FIRST, net.borrow().played[step - 1].state.clone());
+    let state = world.state();
+    let alive = world.fighters().values().filter(|fighter| fighter.life > 0).count();
+    let tally = Tally { mode: state.mode(), kills: 20, points: state.team_points(), alive };
+    match shown.scores {
+      Some(Scores::Shut(shut)) => {
+        assert_eq!(shut, tally, "step {step}");
+        if tallies.last() != Some(&shut) {
+          tallies.push(shut);
+        }
+      }
+      Some(Scores::Open(_)) => assert!(board.pause > 0, "step {step}"),
+      None => panic!("the scores show from the first state"),
+    }
+    let texts: Vec<String> = shown.notes.shown().iter().map(|note| note.text.clone()).collect();
+    if noted.is_none() && !texts.is_empty() {
+      noted = Some((texts.clone(), shown.feed.lines().back().map(|line| line.verb)));
+    }
+    if matches!(shown.scores, Some(Scores::Open(_))) && !texts.is_empty() {
+      over += 1;
+    }
+    net.borrow_mut().step();
+  }
+  let (red, won) = (TeamPoints::default(), TeamPoints { blue: 10, red: 0 });
+  let tally = |mode, points| Tally { mode, kills: 20, points, alive: 2 };
+  let first = [tally(Mode::DeathMatch, red), tally(Mode::TeamDeathMatch, red)];
+  assert_eq!(tallies.get(..2), Some(first.as_slice()));
+  assert!(tallies.iter().all(|shut| shut.points != won), "the line shuts during the pause");
+  assert_eq!(noted, Some((vec!["BLUE TEAM WINS".to_owned()], Some("won the round"))));
+  assert_eq!(over, 239, "the note shows over the board of the pause until it goes");
 }
 
 /// The halos of the sprites of `shown`, in their order, each with the team and the opacity that

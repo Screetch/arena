@@ -753,7 +753,7 @@ fn the_menu_hides_the_scores_and_takes_tab() {
     now += 0.025;
     let scores = stage.frame(now).scores;
     net.borrow_mut().step();
-    scores.map(|scores| scores != Scores::Shut)
+    scores.map(|scores| matches!(scores, Scores::Open(_)))
   };
   for _ in 0..5 {
     opened(&mut stage);
