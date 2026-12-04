@@ -3,6 +3,17 @@
 Each release of arena is listed here, the newest first. release-please writes the entry of each release from the
 titles of the pull requests that it holds, as [the template of a pull request](.github/pull_request_template.md) says.
 
+## [0.7.0](https://github.com/Screetch/arena/compare/v0.6.1...v0.7.0) (2026-12-04)
+
+
+### ⚠ BREAKING CHANGES
+
+* **client:** Show the line of the score and the notes of a round ([#125](https://github.com/Screetch/arena/issues/125))
+
+### Features
+
+* **client:** Show the line of the score and the notes of a round ([#125](https://github.com/Screetch/arena/issues/125)) ([822ebfc](https://github.com/Screetch/arena/commit/822ebfc03247dbc5a0be2e8b6bdb9a0d3573799b))
+
 ## [0.6.1](https://github.com/Screetch/arena/compare/v0.6.0...v0.6.1) (2026-12-03)
 
 
