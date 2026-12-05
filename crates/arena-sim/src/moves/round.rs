@@ -166,7 +166,7 @@ impl<C: Chance> World<C> {
   /// [`World::end_rounds_at`] says, and ends the pause.
   pub(super) fn restart(&mut self) {
     self.started.push(Start::Round);
-    self.retire(|one| one.intents.role == 0);
+    self.retire(|one| one.intents.role == 0, false);
     for id in self.asked() {
       let fighter = self.entering(id);
       self.state.fighters.insert(id, fighter);
@@ -178,8 +178,11 @@ impl<C: Chance> World<C> {
     for fighter in fighters.values_mut() {
       fighter.renew(tallies, &mut *chance);
     }
-    for spectator in spectators.values_mut().filter(|_| tallies) {
-      (spectator.kills, spectator.deaths) = (0, 0);
+    for spectator in spectators.values_mut() {
+      spectator.benched = None;
+      if tallies {
+        (spectator.kills, spectator.deaths) = (0, 0);
+      }
     }
     if *mode == Mode::TeamDeathMatch {
       *team_points = TeamPoints::default();

@@ -1891,17 +1891,19 @@ mod tests {
       deaths: 0,
       score: 0,
       team: None,
+      flag: None,
     };
     let mut rows = vec![row(false, "Other", 1), row(true, "Player", kills)];
     rows.sort_by_key(|row| std::cmp::Reverse(row.kills));
     let (heading, room) = ("DeathMatch \u{b7} Grey map".to_owned(), "Quiet Harbor".to_owned());
-    Board { heading, room, step, teams: None, pause: 0, rows }
+    let (mode, points) = (Mode::DeathMatch, TeamPoints::default());
+    Board { heading, room, step, mode, points, pause: 0, rows }
   }
 
-  /// The board of a room of a mode of teams at the step 280, where the player of the blue team
-  /// holds `kills`, each of 10 points for his team, against a player of the red team, with `pause`
-  /// seconds left of the pause at the end of a round.
-  fn duel(kills: u32, pause: u32) -> Board {
+  /// The board of a room of [`Mode::CaptureTheFlag`] at the step 280, where the player of the blue
+  /// team holds `kills` and his team `captures` points, against a player of the red team, with
+  /// `pause` seconds left of the pause at the end of a round.
+  fn duel(kills: u32, captures: u32, pause: u32) -> Board {
     let row = |me: bool, name: &str, kills: u32, team: Team| Row {
       me,
       dead: false,
@@ -1911,35 +1913,40 @@ mod tests {
       deaths: 0,
       score: 0,
       team: Some(team),
+      flag: None,
     };
     let rows = vec![row(true, "Player", kills, Team::Blue), row(false, "Other", 0, Team::Red)];
-    let heading = "Team DeathMatch \u{b7} Grey map".to_owned();
-    let teams = Some(TeamPoints { blue: 10 * kills, red: 0 });
-    Board { heading, room: "Quiet Harbor".to_owned(), step: 280, teams, pause, rows }
+    let heading = "Capture The Flag \u{b7} Grey map".to_owned();
+    let (mode, points) = (Mode::CaptureTheFlag, TeamPoints { blue: captures, red: 0 });
+    Board { heading, room: "Quiet Harbor".to_owned(), step: 280, mode, points, pause, rows }
   }
 
-  /// Each event of the teams and of the pause on the board, on a window of 1440 by 900 points at
-  /// a density of 2, where the board stands at the scale 3.24, draws again only the parts that it
-  /// changes, as the parts and the texts alone that the screen keeps count them, each with the
-  /// pixels of its textures, which the slices of the backs of the rows and of their bands keep
-  /// small: the whole board with the rows of the two teams when it opens; nothing for a frame with
-  /// no change; the points of the blue team and the kills of the player for his kill, since the
-  /// back of his row keeps its colour; the title, the words of the pause and its seconds when the
-  /// round ends; the seconds alone for a new second of the pause; and the texts that the next round
-  /// changes again when it starts.
+  /// Each event of the board of a mode of teams, on a window of 1440 by 900 points at a density of
+  /// 2, where the board stands at the scale 3.24, draws again only the parts that it changes, as
+  /// the parts and the texts alone that the screen keeps count them, each with the pixels of its
+  /// textures, which the slices of the veil, of the back of the board and of the backs and the
+  /// edges of the rows keep small: the whole board with its two columns when it opens; nothing for
+  /// a frame with no change; the kills of the player for his kill; the points of his team for a
+  /// capture; the title, the words of the pause and its seconds when the round ends; the seconds
+  /// alone for a new second of the pause; the texts that the next round changes again when it
+  /// starts; and the line of the score and the back of the button when the board shuts.
   #[test]
   fn each_event_of_the_teams_and_of_the_pause_draws_again_only_the_parts_that_it_changes() {
     let gpu = Gpu::held();
     let mut screen = Screen::new(gpu.painter(), FIRST);
     let size = [2880, 1800];
     let view = View::new(&FIRST, size);
+    let points = TeamPoints { blue: 1, red: 0 };
+    let tally = Tally { mode: Mode::CaptureTheFlag, kills: 20, points, alive: 2 };
     let events = [
-      Scores::Open(duel(0, 0)),
-      Scores::Open(duel(0, 0)),
-      Scores::Open(duel(1, 0)),
-      Scores::Open(duel(1, 20)),
-      Scores::Open(duel(1, 19)),
-      Scores::Open(duel(0, 0)),
+      Scores::Open(duel(0, 0, 0)),
+      Scores::Open(duel(0, 0, 0)),
+      Scores::Open(duel(1, 0, 0)),
+      Scores::Open(duel(1, 1, 0)),
+      Scores::Open(duel(1, 1, 20)),
+      Scores::Open(duel(1, 1, 19)),
+      Scores::Open(duel(1, 1, 0)),
+      Scores::Shut(tally),
     ];
     let mut counts = Vec::new();
     for scores in events {
@@ -1949,8 +1956,8 @@ mod tests {
       }));
     }
     let (parts, pixels): (Vec<usize>, Vec<u32>) = counts.into_iter().unzip();
-    assert_eq!(parts, [25, 0, 2, 3, 1, 4]);
-    assert_eq!(pixels, [6_727, 0, 162, 243, 81, 324]);
+    assert_eq!(parts, [27, 0, 1, 1, 3, 1, 3, 5]);
+    assert_eq!(pixels, [7_800, 0, 81, 81, 243, 81, 243, 1_590]);
   }
 
   /// A note of a win of the player at full opacity and the line of a room of

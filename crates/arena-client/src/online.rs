@@ -55,7 +55,7 @@ use timeline::Timeline;
 use crate::feed::Feed;
 use crate::lobby::{Asked, Hall};
 use crate::notes::{Notes, Tally};
-use crate::scores::Board;
+use crate::scores::{Board, Shown};
 use crate::veil::Veil;
 
 /// The steps of intents that wait for the server at most: a second. Past them, the client drops the
@@ -469,14 +469,19 @@ impl<T: Transport> Session<T> {
   }
 
   /// The board of the scores of the room of the player, from the first state that the client got
-  /// in it, with the fighters and their names of the world that the client shows as the server
-  /// decided it.
+  /// in it, with the fighters, the spectators, the flags and the names of the world that the client
+  /// shows as the server decided it.
   pub(crate) fn board(&self) -> Option<Board> {
     let (me, playing) = self.room()?;
     let seen = playing.seen.as_ref()?;
     let world = seen.timeline.state();
-    let shown = (world.fighters(), world.spectators(), &seen.names);
-    Some(Board::new(&playing.settings, world.state(), (me, &playing.roster), shown))
+    let shown = Shown {
+      fighters: world.fighters(),
+      spectators: world.spectators(),
+      flags: world.flags(),
+      names: &seen.names,
+    };
+    Some(Board::new(&playing.settings, world.state(), (me, &playing.roster), &shown))
   }
 
   /// What the line of the score shows of the room of the player, from the first state that the

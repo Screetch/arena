@@ -197,12 +197,22 @@ the board shows one row for each player of the room, the most kills first, in th
 same kills, with his rank, his name, with " *dead*" while his fighter is down, his class, and his kills, his deaths and
 his score. The spectators come after the fighters, the most kills first too, each with Spectator and the kills, the
 deaths and the score that he holds in the round, and a player that the world of the shown state does not hold yet shows
-as a spectator with nothing counted. In a mode of teams, the board shows the points of the blue and of the red team at
-its top right, and the rows of the blue team come first, then those of the red team, then those of the players with no
-team, as a spectator, each group in the order above. The row of a player of a team is blue or red, with a band of the
-ink of his team at its left. The row of the player is orange, and the texts of a fighter that is down are grey. The
+as a spectator with nothing counted. A player that a mode with no respawn benched keeps the row of his fighter, down,
+grey and with " *dead*", with its class, among the fighters and in the column of his team, though the world holds him as
+a spectator, until the next round, or until a change of the map or of the mode splits the fighters again. On the whole
+width, the row of the player is orange, and the texts of a fighter that is down are grey. In a mode with no team, the
 board holds 15 rows: with more players, it shows the first 14, the row of the player in place of the last one when he is
-not among them, and the count of the others. Its values are those of the world that the client shows as the server
+not among them, and the count of the others. In a mode of teams, the time, or the seconds left of the pause, stands at
+the right of the head under the name of the room, and the points of the blue team, a colon and the points of the red
+team stand at its middle, each in the ink of its team, over their unit: `points · 10 per kill` in Team DeathMatch,
+`rounds won` in Team DeathMatch w/ no respawn and `captures` in Capture The Flag. The mode and the map shrink so that
+they end before that unit. Under the head, the two teams stand face to face in two columns, the blue team at the left,
+each under its name, BLUE TEAM or RED TEAM, and in Team DeathMatch w/ no respawn under the count of its fighters alive
+over the count of its rows. A row of a column holds the rank of the player in his team, his name, in Capture The Flag a
+flag in the ink of the team of the flag that he carries, and his kills, his deaths and his score, with no class. It is
+blue or red, and the row of the player has an edge of orange inside it. Each column shows the rows that fit above the
+spectators, with the row of the player and the count of the others as above, and the spectators come under the deeper
+column, on the whole width, with no rank. Its values are those of the world that the client shows as the server
 decided it, never its prediction, and its room, mode and map are those that the server gave when the player entered the
 room. A press on the button plays as anywhere else in the view. During the pause, the title of the board says Round
 ended, and the seconds left of the pause take the place of the time. A pointer that leaves the button or the window, a

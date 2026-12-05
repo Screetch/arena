@@ -15,14 +15,16 @@ use winit::keyboard::{Key, KeyCode, NamedKey, PhysicalKey};
 
 use super::{FEET, Play, Shown};
 use crate::cells::Patch;
+use crate::font::Font;
 use crate::hit::corner;
 use crate::hud::{HEALTH_LOOK, health};
 use crate::menu::Quality;
 use crate::notes::Tally;
 use crate::online::fake::{End, Faults, Net, Script};
 use crate::online::{Heard, Transport};
+use crate::picture::Mark;
 use crate::sample::mul;
-use crate::scores::Scores;
+use crate::scores::{Board, Scores};
 use crate::sprites::{Drawn, FIGURE, Frame, PACK, Sprite, figure, flag};
 
 /// A frame of a window of 1600 by 1000 pixels at the best quality, as the bar of life draws it.
@@ -918,12 +920,13 @@ fn a_board_of_teams_follows_the_server_and_shows_during_the_pause_alone() {
     let step = usize::try_from(board.step).expect("a step of a test");
     let world = World::from_state(FIRST, net.borrow().played[step - 1].state.clone());
     let state = world.state();
-    let teams = state.mode().teams().then(|| state.team_points());
-    assert_eq!((board.teams, board.pause), (teams, state.seconds_left()), "step {step}");
+    let teams = state.mode().teams();
+    let decided = (state.mode(), state.team_points(), state.seconds_left());
+    assert_eq!((board.mode, board.points, board.pause), decided, "step {step}");
     let of = |id| world.fighters().get(&id).and_then(|fighter| fighter.team);
     let rows: Vec<_> = board.rows.iter().map(|row| (row.name.as_str(), row.team)).collect();
     let decided = [("Other", of(OTHER)), ("Player", of(Id(1)))];
-    if teams.is_some() {
+    if teams {
       assert_eq!(rows, decided, "step {step}");
       assert_eq!(decided.map(|(_, team)| team), [Some(Team::Blue), Some(Team::Red)]);
     }
@@ -931,8 +934,8 @@ fn a_board_of_teams_follows_the_server_and_shows_during_the_pause_alone() {
     if seconds.last() != Some(&board.pause) {
       seconds.push(board.pause);
     }
-    if let Some(teams) = board.teams.filter(|_| points.last() != board.teams.as_ref()) {
-      points.push(teams);
+    if board.mode.teams() && points.last() != Some(&board.points) {
+      points.push(board.points);
     }
     net.borrow_mut().step();
   }
@@ -941,6 +944,105 @@ fn a_board_of_teams_follows_the_server_and_shows_during_the_pause_alone() {
   assert_eq!(seconds, wanted);
   let (none, won) = (TeamPoints::default(), TeamPoints { blue: 10, red: 0 });
   assert_eq!(points, [none, won, none]);
+}
+
+/// The texts of the counts of the fighters alive of the two teams on `board`, as its parts draw
+/// them, in the order of the columns.
+fn alive_counts(board: &Board) -> Vec<String> {
+  let width = |text: &str, _: Font, _: f64| 7.0 * f64::from(u16::try_from(text.len()).unwrap_or(0));
+  let parts = board.parts([2880, 1800], width);
+  let texts = parts.iter().flat_map(|part| &part.marks).filter_map(|mark| match mark {
+    Mark::Text(line) if line.text.ends_with(" alive") => Some(line.text.clone()),
+    _ => None,
+  });
+  texts.collect()
+}
+
+/// In each mode with no respawn, four fighters stand at three of the [`SPAWNS`]: the fighter of the
+/// player and the fighter `MATE` in the red team in [`Mode::TeamDeathMatchNoRespawn`], since they
+/// entered first, and the fighter `OTHER` strikes the fighter of the player with lightnings until
+/// it dies, while three fighters stay alive, so the round goes on. At each frame, the row of the
+/// player holds the fall, the role and the team of his fighter as the state of the server at the
+/// shown step holds them, never the prediction. Once the server benches his fighter, 100 steps
+/// after its death, the row stays the row of that fighter, down, with its role and in its team, for
+/// 300 steps, until a change of the map ends the round and splits the fighters again: he shows as
+/// a spectator through its pause, and the next round raises his fighter. In
+/// [`Mode::TeamDeathMatchNoRespawn`], his death lowers the count of the alive of his team and keeps
+/// the count of its players while he is benched.
+#[test]
+fn a_benched_player_keeps_the_row_of_his_fighter_down_until_the_next_round() {
+  for mode in [Mode::TeamDeathMatchNoRespawn, Mode::LastManStanding] {
+    let (mut play, net) = benching(mode);
+    let (mut fought, mut benched, mut counts) = (None, Vec::new(), Vec::new());
+    let mut watched = 0;
+    for _ in 0..1400 {
+      scores(&mut play);
+      let board = play.session.board().expect("the board of the room");
+      let step = usize::try_from(board.step).expect("a step of a test");
+      let world = World::from_state(FIRST, net.borrow().played[step - 1].state.clone());
+      let mine = board.rows.iter().find(|row| row.me).expect("the row of the player");
+      let seen = (mine.dead, mine.role, mine.team);
+      if let Some(fighter) = world.fighters().get(&Id(1)) {
+        assert_eq!(seen, (fighter.downed(), fighter.role, fighter.team), "{mode:?} {step}");
+        fought = Some((fighter.role, fighter.team));
+      } else if let Some(role) = world.spectators()[&Id(1)].benched() {
+        let (asked, team) = fought.expect("the player fought before his bench");
+        assert_eq!((seen, role), ((true, asked, team), asked), "{mode:?} {step}");
+        benched.push(step);
+      } else {
+        assert_eq!(seen, (false, 0, None), "{mode:?} {step}");
+        watched += 1;
+      }
+      let count = alive_counts(&board);
+      if !count.is_empty() && counts.last() != Some(&count) {
+        counts.push(count);
+      }
+      if benched.len() == 300 {
+        net.borrow_mut().world().change(Id(1), arena_sim::moves::Change::Map(FIRST));
+      }
+      net.borrow_mut().step();
+    }
+    assert_eq!(benched.len(), 300 + 4, "{mode:?}: the client shows the server 4 steps late");
+    assert!(watched > 700, "{mode:?} shows the player as a spectator for {watched} steps");
+    assert!(world_holds_fighter(&net, Id(1)), "{mode:?}: the next round raises the player");
+    let alive = |red: &str| vec!["2 / 2 alive".to_owned(), format!("{red} alive")];
+    let wanted = if mode == Mode::TeamDeathMatchNoRespawn {
+      vec![alive("2 / 2"), alive("1 / 2"), alive("1 / 1"), alive("2 / 2")]
+    } else {
+      vec![]
+    };
+    assert_eq!(counts, wanted, "{mode:?}");
+  }
+}
+
+/// A play of the player in a room of `mode` whose server holds three other fighters at three of
+/// the [`SPAWNS`], `MATE`, `OTHER` and `FOURTH` in their order of entry, so that `MATE` joins the
+/// team of the player in [`Mode::TeamDeathMatchNoRespawn`], and `OTHER` strikes the fighter of the
+/// player with lightnings.
+fn benching(mode: Mode) -> (Play<End>, Shared<Net>) {
+  let (play, net) = joined([2880, 1800]);
+  {
+    let mut server = net.borrow_mut();
+    let mut members = vec![Member { id: Id(1), name: "Player".to_owned() }];
+    for (id, name, spawn) in [(Id(7), "Mate", 1), (Id(8), "Other", 0), (Id(9), "Fourth", 2)] {
+      server.name(id, name);
+      server.rise_at(id, 3, SPAWNS[spawn]);
+      members.push(Member { id, name: name.to_owned() });
+    }
+    server.world().change(Id(1), arena_sim::moves::Change::Mode(mode));
+    server.roster(&members);
+    let aim = [SPAWNS[0][0] + 100.0, SPAWNS[0][1] - 60.0];
+    let firing = Intents { keys: [false; 5], aim, button: true, slot: 2, role: 3 };
+    assert!(server.world().intend(Id(8), firing));
+  }
+  (play, net)
+}
+
+/// Says whether the last state that the server played holds the fighter `id`.
+fn world_holds_fighter(net: &Shared<Net>, id: Id) -> bool {
+  let net = net.borrow();
+  let last = net.played.last().expect("the server played");
+  World::from_state(FIRST, last.state.clone()).fighters().contains_key(&id)
 }
 
 /// A room of [`Mode::DeathMatch`] changes to [`Mode::TeamDeathMatch`] with a limit of 1 kill, and
@@ -1097,6 +1199,17 @@ fn each_quality_draws_the_red_flag_in_the_same_cells(play: &mut Play<End>) {
   assert_eq!(patches.iter().map(|patch| patch.points).collect::<Vec<_>>(), [4, 3, 2]);
 }
 
+/// The flag that the board of `play` shows on the row of the player, and the flag that he carries
+/// in the state of the server at the step that the board shows.
+fn flagged(play: &Play<End>, net: &Shared<Net>) -> (Option<Team>, Option<Team>) {
+  let board = play.session.board().expect("the board of the room");
+  let step = usize::try_from(board.step).expect("a step of a test");
+  let world = World::from_state(FIRST, net.borrow().played[step - 1].state.clone());
+  let carrier = world.flags().iter().find(|flag| flag.carrier == Some(Id(1)));
+  let mine = board.rows.iter().find(|row| row.me).and_then(|row| row.flag);
+  (mine, carrier.map(|flag| flag.team))
+}
+
 /// Checks that the next frame of `play` shows the red flag on the back of the figure of the player,
 /// whose characters differ from those of the bare figure, and not at its spot.
 fn carries(play: &mut Play<End>) {
@@ -1121,7 +1234,9 @@ fn carries(play: &mut Play<End>) {
 /// The red flag shows at its spot near it, over the figure and under the bar of life, at 16, 9 and
 /// 4 points in each of its cells at each quality, while the blue flag stands far from the view. The
 /// fighter walks to the red flag and takes it: the flag shows no more at its spot, and shows on the
-/// back of the figure, on the frame of the red flag. On a window of 2880 by 1800 pixels, the flag
+/// back of the figure, on the frame of the red flag, at once, while the board of the scores shows
+/// the flag on his row once the state of the server that it shows holds him as the carrier. On a
+/// window of 2880 by 1800 pixels, the flag
 /// stands in 17 by 29 cells of 8 pixels. A change to [`Mode::TeamDeathMatch`] takes the flags off
 /// the map and off the back.
 #[test]
@@ -1150,6 +1265,7 @@ fn a_flag_shows_at_its_spot_and_on_the_back_of_its_carrier_in_capture_the_flag_a
   assert_eq!((at.is_some(), size), (true, ([17, 29], [8, 8])));
   play.resize([1600, 1000]);
   assert_eq!(back(&play).1, None);
+  net.borrow_mut().roster(&[Member { id: Id(1), name: "Player".to_owned() }]);
   let right = letter(KeyCode::KeyD, "d");
   assert!(give(&mut play, &right, true));
   let mut steps = 0;
@@ -1159,10 +1275,15 @@ fn a_flag_shows_at_its_spot_and_on_the_back_of_its_carrier_in_capture_the_flag_a
     assert!(steps < 100, "the fighter reaches the red flag");
   }
   assert!(give(&mut play, &right, false));
+  let mut flags = Vec::new();
   for _ in 0..10 {
     carries(&mut play);
+    let (shown, decided) = flagged(&play, &net);
+    assert_eq!(shown, decided);
+    flags.push(shown);
     play_steps(&mut play, &net, 1);
   }
+  assert_eq!((flags[0], flags[9]), (None, Some(Team::Red)), "the board follows the server");
   change(&net, Mode::TeamDeathMatch);
   play_steps(&mut play, &net, 10);
   let tdm = shown(&mut play, Quality::High);

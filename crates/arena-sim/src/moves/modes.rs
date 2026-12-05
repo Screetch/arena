@@ -121,7 +121,7 @@ impl<C: Chance> World<C> {
   /// fighter has a team. The points of each team go back to 0, and the flags of the mode stand at
   /// their spots with no carrier, as [`Flag`] says. Each fighter stays where it stands,
   /// and rises at a spawn of its new team at its next rise. A spectator takes no team, and his
-  /// fighter joins one when it enters, as a fighter that enters does.
+  /// fighter joins one when it enters, as a fighter that enters does. No spectator stays benched.
   ///
   /// [`Flag`]: super::Flag
   pub fn play(&mut self, mode: Mode) {
@@ -134,7 +134,7 @@ impl<C: Chance> World<C> {
       fighter.team = mode.teams().then_some(if at < half { Team::Red } else { Team::Blue });
     }
     for spectator in self.state.spectators.values_mut() {
-      spectator.team = None;
+      (spectator.team, spectator.benched) = (None, None);
     }
     self.plant();
   }
