@@ -50,17 +50,23 @@ const RANK: f64 = 24.0;
 const ROW_BASE: f64 = 17.0;
 /// The baseline of the headings, above the top of the first row.
 const HEADS_ABOVE: f64 = 5.6;
-/// The right edge of the time and of the name of the room.
-const RIGHT: f64 = BOARD[0] - 6.5;
+/// The right edge of the scores, at which the name of the room ends, and the time of a head that
+/// stands aside.
+const RIGHT: f64 = ROWS[0] + COLUMNS[4].at;
+/// The middle of the rows, on which the time of a head centres on the line of the title.
+const MIDDLE: f64 = ROWS[0] + ROW[0] / 2.0;
 /// The most width of the name of the room.
 const ROOM_MOST: f64 = 300.0;
 /// The most rows that the board shows.
 const ROWS_MOST: usize = 15;
-/// The right edge of the points of the red team, which is the right edge of the scores, and the
-/// step from it to the right edge of the points of the blue team, on the baseline of the mode.
-const TEAMS: [f64; 2] = [ROWS[0] + COLUMNS[4].at, 80.0];
-/// The gap between the words of the pause and its seconds.
-const PAUSE_GAP: f64 = 6.0;
+/// The step from the right edge of the points of the red team, which is [`RIGHT`], to the right
+/// edge of the points of the blue team, on the baseline of the mode.
+const TEAMS: f64 = 80.0;
+/// The gap between the label of the time, or of the pause, and its value.
+const TIME_GAP: f64 = 6.0;
+/// The size of the mode and of the map, and the least size to which they shrink to fit.
+const HEADING: f64 = 13.0;
+const HEADING_LEAST: f64 = 9.0;
 /// The band in the colour of its team at the left of a row, from the top left corner of the row.
 const BAND: [f64; 4] = [1.0, 1.0, 4.0, ROW[1] - 2.0];
 
@@ -214,14 +220,12 @@ impl Board {
 
   /// The parts that draw the board on a view of `size` pixels, in its units, which
   /// [`board_at`] places, in their order: the veil over the whole view, the back of the board,
-  /// its title, the mode and the map, the time, the points of the red and of the blue team in a
-  /// mode of teams, the name of the room, the headings, and each row that it shows, its back then
-  /// each of its texts, and the count of the players that it does not show, at least 2, since a
-  /// board that does not show each row shows one row less than it holds. During the pause at the
-  /// end of a round, the title is "Round ended", and the seconds left of the pause take the place
-  /// of the time. `width` gives the advance in units of a text in a font and a size in units. Each
-  /// text is a part of its own, so that a new second draws only its time, and a new value only its
-  /// text.
+  /// its head, as [`Board::head`] gives it with the time at the middle of the rows, the points of
+  /// the red and of the blue team in a mode of teams, the headings, and each row that it shows,
+  /// its back then each of its texts, and the count of the players that it does not show, at
+  /// least 2, since a board that does not show each row shows one row less than it holds. `width`
+  /// gives the advance in units of a text in a font and a size in units. Each text is a part of
+  /// its own, so that a new second draws only its time, and a new value only its text.
   pub fn parts(&self, size: [u32; 2], width: impl Fn(&str, Font, f64) -> f64) -> Vec<Part> {
     let (scale, corner) = board_at(size);
     let [w, h] = size.map(f64::from);
@@ -229,27 +233,13 @@ impl Board {
     let veil = faded(VEIL, Mark::Fill { rect: view, colour: BLACK });
     let mut parts = vec![Part { rect: view, marks: vec![veil] }];
     parts.push(rounded(PANEL, PANEL_RADIUS, (BLACK, BACK), (BLACK, 1.0, 2.0)));
+    parts.extend(self.head(None, &width));
     let text = |words: &str, at, size, colour| verdana(words, at, size, colour, &width);
     let right = |words: &str, at, size, colour| ended(words, at, size, colour, &width);
-    let title = if self.pause > 0 { "Round ended" } else { "Scores" };
-    parts.push(text(title, [18.0, 46.0], 24.0, WHITE));
-    parts.push(text(&self.heading, [18.0, 70.0], 13.0, SOFT));
-    if self.pause > 0 {
-      let left = format!("{} s", self.pause);
-      let words = RIGHT - width(&left, Family::Verdana.into(), 16.0) - PAUSE_GAP;
-      parts.push(right("Next round in", [words, 21.0], 12.0, PAUSED));
-      parts.push(right(&left, [RIGHT, 21.0], 16.0, COUNTDOWN));
-    } else {
-      parts.push(text("Time", [RIGHT - 107.25, 21.0], 12.0, TIME));
-      parts.push(right(&clock(self.step), [RIGHT, 21.0], 16.0, SOFT));
-    }
     if let Some(TeamPoints { blue, red }) = self.teams {
-      let [edge, step] = TEAMS;
-      parts.push(right(&format!("Red {red}"), [edge, 70.0], 14.0, RED));
-      parts.push(right(&format!("Blue {blue}"), [edge - step, 70.0], 14.0, BLUE));
+      parts.push(right(&format!("Red {red}"), [RIGHT, 70.0], 14.0, RED));
+      parts.push(right(&format!("Blue {blue}"), [RIGHT - TEAMS, 70.0], 14.0, BLUE));
     }
-    let room = cut(&self.room, ROOM_MOST, |words| width(words, Family::Verdana.into(), 13.0));
-    parts.push(right(&room, [RIGHT, 51.0], 13.0, SOFT));
     let [left, top] = ROWS;
     let heads = top - HEADS_ABOVE;
     parts.push(right("#", [left + RANK, heads], 12.0, HEAD));
@@ -267,6 +257,45 @@ impl Board {
       let at = [left + COLUMNS[0].at, row_top + 16.0];
       parts.push(text(&format!("+ {hidden} players"), at, 13.0, SOFT));
     }
+    parts
+  }
+
+  /// The parts of the head of the board, in their order: its title, "Scores", or "Round ended"
+  /// during the pause at the end of a round, the mode and the map under it, the label and the
+  /// value of the time, or of the seconds left of the pause, and the name of the room, which ends
+  /// at [`RIGHT`] on the line of the title, cut with "…" past [`ROOM_MOST`]. With no `aside`, the
+  /// label and the value stand together at the middle of the rows on the line of the title. With
+  /// `aside`, the width that the mode and the map do not pass, the value ends at [`RIGHT`] on the
+  /// line of the mode, with its label before it, and the mode and the map that would pass that
+  /// width take the size that fits it, rounded down to a half unit, and [`HEADING_LEAST`] units at
+  /// least.
+  fn head(&self, aside: Option<f64>, width: &impl Fn(&str, Font, f64) -> f64) -> Vec<Part> {
+    let advance = |words: &str, size| width(words, Family::Verdana.into(), size);
+    let text = |words: &str, at, size, colour| verdana(words, at, size, colour, width);
+    let right = |words: &str, at, size, colour| ended(words, at, size, colour, width);
+    let (title, label, value, inks) = if self.pause > 0 {
+      ("Round ended", "Next round in", format!("{} s", self.pause), (PAUSED, COUNTDOWN))
+    } else {
+      ("Scores", "Time", clock(self.step), (TIME, SOFT))
+    };
+    let wide = advance(&self.heading, HEADING);
+    let size = aside
+      .filter(|&free| wide > free)
+      .map_or(HEADING, |free| ((HEADING * free / wide * 2.0).floor() / 2.0).max(HEADING_LEAST));
+    let mut parts =
+      vec![text(title, [18.0, 46.0], 24.0, WHITE), text(&self.heading, [18.0, 70.0], size, SOFT)];
+    let valued = advance(&value, 16.0);
+    if aside.is_some() {
+      parts.push(right(&value, [RIGHT, 70.0], 16.0, inks.1));
+      parts.push(right(label, [RIGHT - valued - TIME_GAP, 70.0], 12.0, inks.0));
+    } else {
+      let labelled = advance(label, 12.0);
+      let left = MIDDLE - (labelled + TIME_GAP + valued) / 2.0;
+      parts.push(text(label, [left, 46.0], 12.0, inks.0));
+      parts.push(text(&value, [left + labelled + TIME_GAP, 46.0], 16.0, inks.1));
+    }
+    let room = cut(&self.room, ROOM_MOST, |words| advance(words, 13.0));
+    parts.push(right(&room, [RIGHT, 46.0], 13.0, SOFT));
     parts
   }
 

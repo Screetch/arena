@@ -4,7 +4,7 @@ use arena_protocol::{Member, Settings};
 use arena_sim::map::FIRST;
 use arena_sim::moves::{Change, Id, Intents, Mode, Seeded, Team, TeamPoints, World};
 
-use super::{Board, board_at, button, button_at, clock, over};
+use super::{Board, board_at, button, button_at, over};
 use crate::font::{Family, Font};
 use crate::picture::{Anchor, Line, Mark, outline};
 use crate::stage::Part;
@@ -23,6 +23,9 @@ const GREY: [u8; 3] = [0x66; 3];
 const MINE: [u8; 3] = [0xca, 0x79, 0x02];
 const RANKED: [u8; 3] = [0xbb; 3];
 const DEAD: [u8; 3] = [0x9a; 3];
+const TIME: [u8; 3] = [0x54; 3];
+const PAUSED: [u8; 3] = [0x8a; 3];
+const COUNTDOWN: [u8; 3] = [0xff, 0xd2, 0x7a];
 
 /// A player of a room: his name, and the kills, the deaths, the points in tenths, the role of his
 /// fighter, from 1 to 3, or 0 when he has none, whether it is down, and its team.
@@ -129,15 +132,15 @@ fn round(
 }
 
 /// The parts of the board that do not change with its rows, from its back to its headings, at the
-/// time `time` with its left edge `left`, for the room "Quiet Harbor".
-fn head(time: &str, left: f64) -> Vec<Part> {
+/// time `time` of four characters, for the room "Quiet Harbor".
+fn head(time: &str) -> Vec<Part> {
   vec![
     round([4.15, 5.0, 636.8, 491.95], 3.0, (BLACK, 0.8), (BLACK, 1.0, 2.0)),
     text("Scores", 18.0, 46.0, 24.0, WHITE),
     text("DeathMatch \u{b7} Grey map", 18.0, 70.0, 13.0, SOFT),
-    text("Time", 531.25, 21.0, 12.0, [0x54; 3]),
-    text(time, left, 21.0, 16.0, SOFT),
-    text("Quiet Harbor", 554.5, 51.0, 13.0, SOFT),
+    text("Time", 291.474_999_999_999_97, 46.0, 12.0, TIME),
+    text(time, 325.474_999_999_999_97, 46.0, 16.0, SOFT),
+    text("Quiet Harbor", 538.4, 46.0, 13.0, SOFT),
     text("#", 29.4, 94.4, 12.0, HEAD),
     text("Name", 46.4, 94.4, 12.0, HEAD),
     text("Class", 342.9, 94.4, 12.0, HEAD),
@@ -176,7 +179,7 @@ fn shown(board: &Board) -> Vec<Part> {
 #[test]
 fn the_board_of_one_player_draws_the_marks_of_the_reference() {
   let one = board(&[player("Player", 2, 1, 370)], 1, 280, "Quiet Harbor");
-  let mut wanted = head("0:07", 610.5);
+  let mut wanted = head("0:07");
   let texts =
     [("1", 29.4), ("Player", 46.4), ("Ninja", 342.9), ("2", 478.4), ("1", 517.9), ("37", 608.4)];
   wanted.extend(row(100.0, true, texts, (WHITE, WHITE)));
@@ -192,7 +195,7 @@ fn the_rows_follow_the_kills_and_the_order_of_the_roster_for_a_tie() {
     Player { role: 3, ..player("Bob", 5, 0, 500) },
     player("Cid", 3, 4, -40),
   ];
-  let mut wanted = head("0:00", 610.5);
+  let mut wanted = head("0:00");
   let bob =
     [("1", 29.4), ("Bob", 46.4), ("Mage", 342.9), ("5", 478.4), ("0", 517.9), ("50", 608.4)];
   wanted.extend(row(100.0, false, bob, (RANKED, WHITE)));
@@ -289,11 +292,11 @@ fn a_mode_of_teams_shows_the_points_of_each_team_and_the_rows_of_blue_then_red_t
   let parts = shown(&Board { teams: Some(TeamPoints { blue: 10, red: 0 }), ..one });
   let wanted = [
     text("Team DeathMatch \u{b7} Grey map", 18.0, 70.0, 13.0, SOFT),
-    text("Time", 531.25, 21.0, 12.0, [0x54; 3]),
-    text("0:00", 610.5, 21.0, 16.0, SOFT),
+    text("Time", 291.474_999_999_999_97, 46.0, 12.0, TIME),
+    text("0:00", 325.474_999_999_999_97, 46.0, 16.0, SOFT),
+    text("Quiet Harbor", 538.4, 46.0, 13.0, SOFT),
     text("Red 0", 587.4, 70.0, 14.0, [0xff, 0x55, 0x55]),
     text("Blue 10", 493.4, 70.0, 14.0, [0x55, 0x88, 0xff]),
-    text("Quiet Harbor", 554.5, 51.0, 13.0, SOFT),
   ];
   assert_eq!(parts[2..8], wanted);
   let rows: Vec<&Part> = parts.iter().skip(14).step_by(7).collect();
@@ -312,24 +315,66 @@ fn a_mode_of_teams_shows_the_points_of_each_team_and_the_rows_of_blue_then_red_t
   assert_eq!(shown_names, wanted.iter().collect::<Vec<_>>());
 }
 
-/// During the pause at the end of a round, which a change of the map starts with 20 seconds, the
-/// board draws the marks of the reference: "Round ended" in place of "Scores", and the words "Next
-/// round in" in grey, 6 units before the seconds left in yellow, in place of the time.
+/// In [`Mode::DeathMatch`] and in [`Mode::LastManStanding`], the head draws the marks of the
+/// reference: while a round plays, "Scores" and the time after its label, the two together at the
+/// middle of the rows on the line of the title, and the name of the room at the right edge of the
+/// scores on that line; during the pause at the end of a round, which a change of the map starts
+/// with 20 seconds, "Round ended", and the words "Next round in" in grey, 6 units before the
+/// seconds left in yellow, in place of the time, at 20 seconds and at 1.
 #[test]
-fn the_board_of_a_pause_shows_round_ended_and_the_seconds_left_in_place_of_the_time() {
+fn the_head_centres_the_time_or_the_seconds_left_of_the_pause_on_the_line_of_the_title() {
   let players = [player("Player", 0, 0, 0)];
-  let mut paused = world(&players);
-  paused.change(Id(1), Change::Map(FIRST));
-  let one = board_of(&paused, &players, 1, "Quiet Harbor");
-  assert_eq!(one.pause, 20);
-  let wanted = [
-    text("Round ended", 18.0, 46.0, 24.0, WHITE),
-    text("DeathMatch \u{b7} Grey map", 18.0, 70.0, 13.0, SOFT),
-    text("Next round in", 513.5, 21.0, 12.0, [0x8a; 3]),
-    text("20 s", 610.5, 21.0, 16.0, [0xff, 0xd2, 0x7a]),
-    text("Quiet Harbor", 554.5, 51.0, 13.0, SOFT),
+  let room = text("Quiet Harbor", 538.4, 46.0, 13.0, SOFT);
+  let modes = [
+    (Mode::DeathMatch, "DeathMatch \u{b7} Grey map"),
+    (Mode::LastManStanding, "Last Man Standing \u{b7} Grey map"),
   ];
-  assert_eq!(shown(&one)[1..6], wanted);
+  for (mode, heading) in modes {
+    let mut paused = world(&players);
+    paused.play(mode);
+    let heading = text(heading, 18.0, 70.0, 13.0, SOFT);
+    let wanted = [
+      text("Scores", 18.0, 46.0, 24.0, WHITE),
+      heading.clone(),
+      text("Time", 291.474_999_999_999_97, 46.0, 12.0, TIME),
+      text("0:00", 325.474_999_999_999_97, 46.0, 16.0, SOFT),
+      room.clone(),
+    ];
+    assert_eq!(shown(&board_of(&paused, &players, 1, "Quiet Harbor"))[1..6], wanted);
+    paused.change(Id(1), Change::Map(FIRST));
+    let one = board_of(&paused, &players, 1, "Quiet Harbor");
+    assert_eq!(one.pause, 20);
+    let wanted = [
+      text("Round ended", 18.0, 46.0, 24.0, WHITE),
+      heading,
+      text("Next round in", 259.974_999_999_999_97, 46.0, 12.0, PAUSED),
+      text("20 s", 356.974_999_999_999_97, 46.0, 16.0, COUNTDOWN),
+      room.clone(),
+    ];
+    assert_eq!(shown(&one)[1..6], wanted);
+    let last = [
+      text("Next round in", 263.474_999_999_999_97, 46.0, 12.0, PAUSED),
+      text("1 s", 360.474_999_999_999_97, 46.0, 16.0, COUNTDOWN),
+    ];
+    assert_eq!(shown(&Board { pause: 1, ..one })[3..5], last);
+  }
+}
+
+/// The time counts the steps of the world in whole seconds, in minutes and seconds, and the head
+/// centres it with its label at the middle of the rows, so that a longer time starts further left.
+#[test]
+fn the_time_shows_minutes_and_seconds_at_the_middle_of_the_rows() {
+  let one = [player("Player", 0, 0, 0)];
+  let times = [
+    (0, "0:00", [291.474_999_999_999_97, 325.474_999_999_999_97]),
+    (2399, "0:59", [291.474_999_999_999_97, 325.474_999_999_999_97]),
+    (2600, "1:05", [291.474_999_999_999_97, 325.474_999_999_999_97]),
+    (146_400, "61:00", [287.974_999_999_999_97, 321.974_999_999_999_97]),
+  ];
+  for (step, time, [label, value]) in times {
+    let wanted = [text("Time", label, 46.0, 12.0, TIME), text(time, value, 46.0, 16.0, SOFT)];
+    assert_eq!(shown(&board(&one, 1, step, "Quiet Harbor"))[3..5], wanted);
+  }
 }
 
 /// A name or a room too long for its place ends with "…", as long as it fits with it.
@@ -341,10 +386,46 @@ fn a_long_name_and_a_long_room_end_with_an_ellipsis() {
   assert_eq!(
     [&parts[5], &parts[14]],
     [
-      &text("A room whose name runs past three hundred\u{2026}", 344.5, 51.0, 13.0, SOFT),
+      &text("A room whose name runs past three hundred\u{2026}", 328.4, 46.0, 13.0, SOFT),
       &text("Abcdefghijklmnopqrstuvwxyzabcdefghijklmn\u{2026}", 46.4, 117.0, 16.0, WHITE),
     ]
   );
+}
+
+/// The head that stands aside, the form that a board of a mode of teams takes, ends the time at
+/// the right edge of the scores on the line of the mode, with its label 6 units before it, or the
+/// seconds left of the pause with their words, and keeps the mode and the map at 13 units while
+/// they fit the width free, else shrinks them to the size that fits, rounded down to a half unit,
+/// and to 9 units at least.
+#[test]
+fn the_head_aside_ends_the_time_on_the_line_of_the_mode_and_shrinks_the_mode_to_fit() {
+  let quiet = board(&[player("Player", 0, 0, 0)], 1, 280, "Quiet Harbor");
+  let aside = |heading: &str, pause: u32, free: f64| {
+    Board { heading: heading.to_owned(), pause, ..quiet.clone() }.head(Some(free), &width)
+  };
+  let room = text("Quiet Harbor", 538.4, 46.0, 13.0, SOFT);
+  let fits = "Team DeathMatch \u{b7} Grey map";
+  let wanted = [
+    text("Scores", 18.0, 46.0, 24.0, WHITE),
+    text(fits, 18.0, 70.0, 13.0, SOFT),
+    text("0:07", 594.4, 70.0, 16.0, SOFT),
+    text("Time", 560.4, 70.0, 12.0, TIME),
+    room.clone(),
+  ];
+  assert_eq!(aside(fits, 0, 222.475), wanted);
+  let shrinks = "Team DeathMatch w/ no respawn \u{b7} Grey map";
+  assert_eq!(aside(shrinks, 0, 257.475)[1], text(shrinks, 18.0, 70.0, 11.5, SOFT));
+  let least = "Team DeathMatch w/ no respawn \u{b7} A map whose name runs far past the width";
+  assert_eq!(aside(least, 0, 257.475)[1], text(least, 18.0, 70.0, 9.0, SOFT));
+  let flags = "Capture The Flag \u{b7} Grey map";
+  let wanted = [
+    text("Round ended", 18.0, 46.0, 24.0, WHITE),
+    text(flags, 18.0, 70.0, 13.0, SOFT),
+    text("12 s", 594.4, 70.0, 16.0, COUNTDOWN),
+    text("Next round in", 497.4, 70.0, 12.0, PAUSED),
+    room,
+  ];
+  assert_eq!(aside(flags, 12, 257.475), wanted);
 }
 
 /// The players `P1` to `P16`, whose fighters hold 16 kills down to 1.
@@ -430,10 +511,4 @@ fn the_button_takes_the_pointer_on_its_edge_and_the_board_stands_at_the_centre_o
   );
   let fill = Mark::Fill { rect: veil.rect, colour: BLACK };
   assert_eq!(veil.marks, [Mark::Faded { opacity: 0.35, marks: vec![fill] }]);
-}
-
-/// The time counts the steps of the world in whole seconds, in minutes and seconds.
-#[test]
-fn the_time_shows_minutes_and_seconds() {
-  assert_eq!([0, 2399, 2600, 146_400].map(clock), ["0:00", "0:59", "1:05", "61:00"]);
 }

@@ -190,8 +190,10 @@ with the kills, the deaths and the points of his fighter until the next round, a
 that he asked last. In a room, the button INFO stands at the top left of the view, at the scale of the interface of the
 player. While the pointer stands over it, while the player holds Tab, or during the pause at the end of a round, a veil
 darkens the view and the board of the scores shows at its centre, over the log of the fights and under the pointer of
-the game: the mode and the map of the room, the time since the start of its game, which a new round does not restart,
-its name, and one row for each player of the room, the most kills first, in the order in which they entered it for the
+the game. Its head shows the title Scores at its top left, with the mode and the map of the room under it, the word
+Time and the time since the start of its game, which a new round does not restart, together at the middle of the line
+of the title, and the name of the room at the right end of that line, over the column of the scores. Under its head,
+the board shows one row for each player of the room, the most kills first, in the order in which they entered it for the
 same kills, with his rank, his name, with " *dead*" while his fighter is down, his class, and his kills, his deaths and
 his score. The spectators come after the fighters, the most kills first too, each with Spectator and the kills, the
 deaths and the score that he holds in the round, and a player that the world of the shown state does not hold yet shows
