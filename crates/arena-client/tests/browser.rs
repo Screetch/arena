@@ -268,7 +268,7 @@ async fn board_drawn(board: Board) -> Vec<[u8; 4]> {
 /// The row of a player with 2 kills, 1 death and a score of 3 in `team`.
 fn hello(me: bool, team: Option<Team>) -> Row {
   let name = "Hello".to_owned();
-  Row { me, dead: false, name, role: 1, kills: 2, deaths: 1, score: 3, team }
+  Row { me, dead: false, name, role: 1, kills: 2, deaths: 1, score: 3, team, flag: None }
 }
 
 /// The board of the scores draws over the world: its veil darkens the world out of the board, and
@@ -277,7 +277,8 @@ fn hello(me: bool, team: Option<Team>) -> Row {
 async fn the_webgl2_of_the_page_draws_the_board_of_the_scores_over_its_veil() {
   let (heading, room) = ("DeathMatch \u{b7} Grey map".to_owned(), "Quiet Harbor".to_owned());
   let rows = vec![hello(true, None)];
-  let pixels = board_drawn(Board { heading, room, step: 280, teams: None, pause: 0, rows }).await;
+  let (mode, points) = (Mode::DeathMatch, TeamPoints::default());
+  let pixels = board_drawn(Board { heading, room, step: 280, mode, points, pause: 0, rows }).await;
   let at = |x: usize, y: usize| pixels[y * 700 + x];
   let veiled = at(20, 250);
   let near =
@@ -291,15 +292,15 @@ async fn the_webgl2_of_the_page_draws_the_board_of_the_scores_over_its_veil() {
 
 /// During the pause at the end of a round of a mode of teams, the title "Round ended" shows with
 /// the glyphs of the browser past the place where "Scores" ends, and the back of the row of a
-/// player of the blue team is blue between its texts.
+/// player of the blue team is blue between its texts, in the column of that team.
 #[wasm_bindgen_test]
 async fn the_webgl2_of_the_page_draws_the_board_of_a_pause_with_the_rows_of_the_teams() {
   let heading = "Team DeathMatch \u{b7} Grey map".to_owned();
-  let (room, teams) = ("Quiet Harbor".to_owned(), Some(TeamPoints { blue: 10, red: 0 }));
-  let rows = vec![hello(false, Some(Team::Blue))];
-  let pixels = board_drawn(Board { heading, room, step: 280, teams, pause: 20, rows }).await;
+  let (room, mode) = ("Quiet Harbor".to_owned(), Mode::TeamDeathMatch);
+  let (points, rows) = (TeamPoints { blue: 10, red: 0 }, vec![hello(false, Some(Team::Blue))]);
+  let pixels = board_drawn(Board { heading, room, step: 280, mode, points, pause: 20, rows }).await;
   let at = |x: usize, y: usize| pixels[y * 700 + x];
-  let blue = at(438, 118).map(u16::from);
+  let blue = at(195, 166).map(u16::from);
   assert!(blue[2] > 80 && blue[2] > 3 * blue[0], "{blue:?}");
   let ink = (47..67)
     .flat_map(|y| (170..230).map(move |x| (x, y)))

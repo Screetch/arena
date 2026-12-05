@@ -190,6 +190,8 @@ fn a_spectator_who_asks_no_role_stays_one_and_the_new_round_counts_his_kills_aga
     assert!(world.remove(WATCHER));
     let killer = world.state.fighters.get_mut(&Id(1)).expect("the fighter stands");
     (killer.kills, killer.intents.role) = (1, 0);
+    let (role, team) = (killer.role, killer.team);
+    assert_eq!(team.is_some(), mode.teams(), "{mode:?}");
     fall(&mut world, 1);
     for _ in 0..100 {
       world.frame();
@@ -197,12 +199,29 @@ fn a_spectator_who_asks_no_role_stays_one_and_the_new_round_counts_his_kills_aga
     let benched = &world.spectators()[&Id(1)];
     let seen = (benched.role(), benched.kills, benched.deaths, benched.points);
     assert_eq!(seen, (0, 1, 1, -50), "{mode:?}");
+    assert_eq!((benched.benched(), benched.team()), (Some(role), team), "{mode:?}");
     fall(&mut world, 2);
     to_the_next_round(&mut world);
     assert!(!world.fighters().contains_key(&Id(1)), "{mode:?}");
     let watcher = &world.spectators()[&Id(1)];
     assert_eq!((watcher.kills, watcher.deaths, watcher.points), (counted.0, counted.1, -50));
+    assert_eq!(watcher.benched(), None, "{mode:?}");
   }
+}
+
+/// A change of the mode takes away the role and the team of a fighter that a mode with no respawn
+/// benched: his row of the board shows him as a spectator from then on.
+#[test]
+fn a_change_of_the_mode_benches_nobody() {
+  let mut world = world(Mode::TeamDeathMatchNoRespawn, 3);
+  fall(&mut world, 1);
+  for _ in 0..100 {
+    world.frame();
+  }
+  assert!(world.spectators()[&Id(1)].benched().is_some());
+  world.change(Id(1), Change::Mode(Mode::TeamDeathMatchNoRespawn));
+  let watcher = &world.spectators()[&Id(1)];
+  assert_eq!((watcher.benched(), watcher.team()), (None, None));
 }
 
 /// A spectator who asks a role while the fighters of [`Mode::LastManStanding`] fight for the round
@@ -266,6 +285,7 @@ fn a_fighter_that_asks_the_spectator_becomes_one_in_place_of_its_next_rise() {
   assert!(!world.fighters().contains_key(&Id(1)));
   let benched = &world.spectators()[&Id(1)];
   assert_eq!((benched.role(), benched.kills, benched.deaths, benched.points), (0, 0, 1, -50));
+  assert_eq!(benched.benched(), None);
   for _ in 0..200 {
     world.frame();
   }

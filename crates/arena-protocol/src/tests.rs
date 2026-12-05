@@ -279,7 +279,7 @@ fn the_format_of_this_version_keeps_its_bytes() {
   let (clients, servers) = messages();
   bytes.extend(clients.iter().flat_map(Client::encode));
   bytes.extend(servers.iter().filter(|m| !matches!(m, Server::State(_))).flat_map(Server::encode));
-  assert_eq!((VERSION, digest(&bytes)), (23, 0x6e5d_0bdb_7e5c_3afe));
+  assert_eq!((VERSION, digest(&bytes)), (24, 0xd2b8_358a_a437_b62c));
 }
 
 #[test]

@@ -36,6 +36,8 @@ pub struct Spectator {
   /// split gave it. He plays in no team: only his next fighter does. A change of the mode takes
   /// it away, and his fighter then joins a team as a fighter that enters does.
   pub(super) team: Option<Team>,
+  /// The role of the fighter that a mode with no respawn benched, as [`Spectator::benched`] says.
+  pub(super) benched: Option<u8>,
   /// His rank of entry in his world, as for a fighter.
   pub(super) entry: u64,
 }
@@ -45,13 +47,27 @@ impl Spectator {
   /// rank of entry `entry`.
   pub(super) fn new(entry: u64) -> Self {
     let intents = Intents { keys: [false; 5], aim: [0.0; 2], button: false, slot: 1, role: 0 };
-    Self { kills: 0, deaths: 0, points: 0, intents, team: None, entry }
+    Self { kills: 0, deaths: 0, points: 0, intents, team: None, benched: None, entry }
   }
 
   /// The role of his next fighter, from 1 to 3, or 0 while he has none: his intents ask the role
   /// 0, the spectator, or a role over 3, which changes nothing, and he stays a spectator.
   pub fn role(&self) -> u8 {
     if ROLES.contains(&self.intents.role) { self.intents.role } else { 0 }
+  }
+
+  /// The team of the fighter that he was, which his next fighter takes again. He plays in no team
+  /// himself.
+  pub fn team(&self) -> Option<Team> {
+    self.team
+  }
+
+  /// The role of his fighter that a mode with no respawn benched once it was down for the steps of
+  /// a rise, until the next round, or until a change of the map or of the mode splits the fighters
+  /// again, and none for each other spectator. So the board of the scores shows him as that
+  /// fighter, down, though the world holds no fighter of his.
+  pub fn benched(&self) -> Option<u8> {
+    self.benched
   }
 
   /// His score: his [`Spectator::points`] truncated toward 0, as for a fighter.
@@ -64,10 +80,12 @@ impl Spectator {
     self.intents = intents;
   }
 
-  /// The spectator of `fighter`, with its counts, its intents and its team.
-  fn of(fighter: &Fighter) -> Self {
-    let Fighter { kills, deaths, points, intents, team, entry, .. } = *fighter;
-    Self { kills, deaths, points, intents, team, entry }
+  /// The spectator of `fighter`, with its counts, its intents and its team, and its role when a
+  /// mode with no respawn `benched` it.
+  fn of(fighter: &Fighter, benched: bool) -> Self {
+    let Fighter { kills, deaths, points, intents, team, entry, role, .. } = *fighter;
+    let benched = benched.then_some(role);
+    Self { kills, deaths, points, intents, team, benched, entry }
   }
 
   /// His fighter in the role that he asked, in `team`, with his counts and his intents, which
@@ -103,19 +121,19 @@ impl<C: Chance> World<C> {
   /// down for the steps of a rise, a spectator with its counts, and ends its shots in flight.
   pub(super) fn bench(&mut self) {
     let stays = self.state.mode.stays();
-    self.retire(|one| one.down_time >= DOWN && (stays || one.intents.role == 0));
+    self.retire(|one| one.down_time >= DOWN && (stays || one.intents.role == 0), stays);
   }
 
-  /// Makes each fighter for which `out` holds a spectator with its counts, and ends its shots in
-  /// flight.
-  pub(super) fn retire(&mut self, out: impl Fn(&Fighter) -> bool) {
+  /// Makes each fighter for which `out` holds a spectator with its counts, and with its role when
+  /// its mode `stays` it, and ends its shots in flight.
+  pub(super) fn retire(&mut self, out: impl Fn(&Fighter) -> bool, stays: bool) {
     let State { fighters, shots, spectators, .. } = &mut self.state;
     let (benched, kept): (BTreeMap<Id, Fighter>, _) =
       mem::take(fighters).into_iter().partition(|(_, one)| out(one));
     *fighters = kept;
     for (id, fighter) in benched {
       shots.retain(|shot| shot.by != id);
-      spectators.insert(id, Spectator::of(&fighter));
+      spectators.insert(id, Spectator::of(&fighter, stays));
     }
   }
 
