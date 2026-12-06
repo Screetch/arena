@@ -3,6 +3,18 @@
 Each release of arena is listed here, the newest first. release-please writes the entry of each release from the
 titles of the pull requests that it holds, as [the template of a pull request](.github/pull_request_template.md) says.
 
+## [0.8.0](https://github.com/Screetch/arena/compare/v0.7.0...v0.8.0) (2026-12-05)
+
+
+### ⚠ BREAKING CHANGES
+
+* **client:** Show the teams face to face on the board of the scores ([#129](https://github.com/Screetch/arena/issues/129))
+
+### Features
+
+* **client:** Show the teams face to face on the board of the scores ([#129](https://github.com/Screetch/arena/issues/129)) ([ec6a6c0](https://github.com/Screetch/arena/commit/ec6a6c0ea64a8744e47064028dca3fa06fb25326))
+* **client:** Show the time at the middle of the head of the scores ([#127](https://github.com/Screetch/arena/issues/127)) ([af16c26](https://github.com/Screetch/arena/commit/af16c26e37cdd238998abe082f13e6431ac103eb))
+
 ## [0.7.0](https://github.com/Screetch/arena/compare/v0.6.1...v0.7.0) (2026-12-04)
 
 
