@@ -150,9 +150,8 @@ impl<T: Transport> Stage<T> {
   /// Holds or lets go a key that the window gives at `place` on the keyboard as `key`, held with
   /// no modifier when `plain`. The play takes it by its place or by its key, and the other screens
   /// by its key, but for Escape, which opens the menu, and each key that the player presses while
-  /// it shows. On the sign-in screen, a key that ends a name that the server changed ends the
-  /// connection too. The play lets go each key that the player lets go, so that no key stays held
-  /// in it while the lobby or the menu shows.
+  /// it shows. The play lets go each key that the player lets go, so that no key stays held in it
+  /// while the lobby or the menu shows.
   pub fn key(&mut self, place: PhysicalKey, key: &Key, pressed: bool, plain: bool) {
     if self.signing {
       if pressed {
@@ -171,11 +170,7 @@ impl<T: Transport> Stage<T> {
   }
 
   fn sign(&mut self, key: &Key, plain: bool) {
-    let taken = taken(&self.login);
     let sent = self.login.key(key, plain);
-    if taken && !self::taken(&self.login) && sent != Some(Sent::Accept) {
-      self.play.leave();
-    }
     self.sent(sent);
   }
 
@@ -244,26 +239,17 @@ impl<T: Transport> Stage<T> {
   }
 
   /// Plays the frame at `now` seconds, and gives what the play shows at the quality of the graphics
-  /// that the player chose. A play that ends shows the sign-in screen with its reason, and a name
-  /// that the server changed shows there as a fault. A player who enters a room enters it as a
-  /// spectator, and the menu opens at once on the cards of the classes, as Escape opens it. The
-  /// figures of the lit cards of the menu move at each step that the frame plays. The menu hides
-  /// the scores of the room, the line of the score and the notes.
+  /// that the player chose. A play that ends shows the sign-in screen with its reason. A player who
+  /// enters a room enters it as a spectator, and the menu opens at once on the cards of the
+  /// classes, as Escape opens it. The figures of the lit cards of the menu move at each step that
+  /// the frame plays. The menu hides the scores of the room, the line of the score and the notes.
   pub fn frame(&mut self, now: f64) -> Shown {
     let mut shown = self.play.frame(now, self.options.quality);
     if let Some(why) = self.play.ended() {
       self.signing = true;
       self.login.show(Fault::Server(sentence(&why)));
-    } else if let Some(given) = self.play.name()
-      && self.signing
-      && !taken(&self.login)
-    {
-      if given == self.login.name() {
-        self.signing = false;
-      } else {
-        let (asked, given) = (self.login.name().to_owned(), given.to_owned());
-        self.login.show(Fault::Taken { asked, given });
-      }
+    } else if self.signing && self.play.connected() {
+      self.signing = false;
     }
     if self.play.lobby().is_none() {
       self.creation = None;
@@ -374,7 +360,6 @@ impl<T: Transport> Stage<T> {
   fn sent(&mut self, sent: Option<Sent>) {
     match sent {
       Some(Sent::Join(name)) => self.play.join(&name, mem::take(&mut self.quick)),
-      Some(Sent::Accept) => self.signing = false,
       None => {}
     }
   }
@@ -402,10 +387,6 @@ pub fn fit(window: [u32; 2]) -> (f64, [f64; 2]) {
 /// The unit under the pixel `at` of a window on which units of `scale` pixels start at `corner`.
 fn within((scale, corner): (f64, [f64; 2]), at: [f64; 2]) -> [f64; 2] {
   [(at[0] - corner[0]) / scale, (at[1] - corner[1]) / scale]
-}
-
-fn taken(login: &Login) -> bool {
-  matches!(login.fault(), Some(Fault::Taken { .. }))
 }
 
 /// `why` as a sentence: its first letter in capital, and a full stop at its end.

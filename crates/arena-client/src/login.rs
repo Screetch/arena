@@ -70,13 +70,6 @@ pub enum Fault {
   Character,
   /// The player typed a character past the [`NAME_MOST`] of a name.
   Long,
-  /// A fighter of the game holds the name `asked`, so the server gives the player `given`.
-  Taken {
-    /// The name that the player sent.
-    asked: String,
-    /// The name that the server gives.
-    given: String,
-  },
   /// The server refused the player, or the client lost it, for this reason.
   Server(String),
 }
@@ -86,8 +79,6 @@ pub enum Fault {
 pub enum Sent {
   /// He joins the game under this name.
   Join(String),
-  /// He plays under the name that the server gave in place of a name that a fighter holds.
-  Accept,
 }
 
 impl Fault {
@@ -95,9 +86,8 @@ impl Fault {
   pub fn message(&self) -> String {
     match self {
       Self::Empty => "Type a name first.".to_owned(),
-      Self::Character => "Only letters A to Z and digits.".to_owned(),
+      Self::Character => "A name has only letters A to Z.".to_owned(),
       Self::Long => format!("A name has {NAME_MOST} characters at most."),
-      Self::Taken { asked, given } => format!("{asked} is taken: you play as {given}."),
       Self::Server(why) => why.clone(),
     }
   }
@@ -130,7 +120,7 @@ impl Login {
     self.fault = Some(fault);
   }
 
-  /// Takes `key`, held with no modifier when `plain`: a letter or a digit goes into the field,
+  /// Takes `key`, held with no modifier when `plain`: a letter goes into the field,
   /// Backspace takes the last character out, and Enter sends the box. Each key restarts the
   /// blink of the caret. A key that changes the field clears the fault.
   pub fn key(&mut self, key: &Key, plain: bool) -> Option<Sent> {
@@ -244,14 +234,8 @@ impl Login {
   }
 
   fn send(&mut self) -> Option<Sent> {
-    match self.fault.take() {
-      Some(Fault::Taken { .. }) => Some(Sent::Accept),
-      _ if self.value.is_empty() => {
-        self.fault = Some(Fault::Empty);
-        None
-      }
-      _ => Some(Sent::Join(self.value.clone())),
-    }
+    self.fault = self.value.is_empty().then_some(Fault::Empty);
+    self.fault.is_none().then(|| Sent::Join(self.value.clone()))
   }
 }
 

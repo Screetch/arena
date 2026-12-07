@@ -56,11 +56,6 @@ impl Transport for Socket {
     });
   }
 
-  fn close(&mut self) {
-    // The connection ends when its letters drop, and no one reads its events then.
-    *self = Self::new(&self.url);
-  }
-
   fn send(&mut self, bytes: Vec<u8>) {
     // The send fails only when the connection ended, which its event Closed tells.
     self.letters.send(bytes).unwrap_or_default();
@@ -252,7 +247,7 @@ mod tests {
     let heard = until(socket, |heard| players(heard).is_some_and(|ids| done(&ids)));
     assert_eq!(heard[0], Heard::Opened);
     let welcome = &messages(&heard)[0];
-    let joined = Answer::Joined { player: me, name: "Player".to_owned() };
+    let joined = Answer::Joined { player: me };
     assert!(
       matches!(welcome, Server::Welcome(Welcome { answer: Answer::Joined { player, .. }, .. }) if *player == me),
       "{welcome:?} is not {joined:?}"
@@ -335,16 +330,15 @@ mod tests {
   }
 
   #[test]
-  fn two_players_of_one_name_play_under_it_and_under_it_with_1_and_each_sees_the_other() {
+  fn two_players_play_under_the_names_that_they_typed_and_each_sees_the_other() {
     let (_server, url) = server(Placing::Spots);
     let mut sessions = [Session::new(Socket::new(&url)), Session::new(Socket::new(&url))];
     sessions[0].join("Hello", true);
-    heeded(&mut sessions, |sessions| sessions[0].name().is_some());
-    sessions[1].join("hello", true);
+    heeded(&mut sessions, |sessions| sessions[0].connected());
+    sessions[1].join("Other", true);
     heeded(&mut sessions, |sessions| sessions.iter().all(|session| names(session).len() == 2));
-    let both = BTreeMap::from([(Id(1), "Hello".to_owned()), (Id(2), "Hello_1".to_owned())]);
+    let both = BTreeMap::from([(Id(1), "Hello".to_owned()), (Id(2), "Other".to_owned())]);
     assert_eq!((names(&sessions[0]), names(&sessions[1])), (both.clone(), both));
-    assert_eq!(sessions.each_ref().map(|session| session.name()), [Some("Hello"), Some("Hello_1")]);
   }
 
   /// Says whether the lobby that `session` shows holds the text `wanted`.
@@ -621,17 +615,6 @@ mod tests {
   }
 
   #[test]
-  fn a_socket_that_closes_ends_its_connection_and_its_fighter_leaves() {
-    let (_server, url) = server(Placing::Spots);
-    let mut socket = Socket::new(&url);
-    assert_eq!(join(&mut socket, Id(1), |ids| !ids.is_empty()), BTreeSet::from([Id(1)]));
-    socket.close();
-    assert_eq!(socket.heard(), []);
-    let mut other = Socket::new(&url);
-    assert_eq!(join(&mut other, Id(2), |ids| !ids.contains(&Id(1))), BTreeSet::from([Id(2)]));
-  }
-
-  #[test]
   fn a_socket_plays_on_the_server_and_a_new_connection_ends_the_one_before() {
     let (_server, url) = server(Placing::Spots);
     let mut socket = Socket::new(&url);
@@ -644,7 +627,7 @@ mod tests {
     let (_server, url) = server(Placing::Spots);
     let mut socket = Socket::new(&url);
     socket.open();
-    let name = "Player_1".to_owned();
+    let name = "Player1".to_owned();
     socket.send(Client::Hello(Hello { version: VERSION, name }).encode());
     let misnamed = Refusal::Name(arena_protocol::Misnamed::Character);
     let refused = Server::Welcome(Welcome { version: VERSION, answer: Answer::Refused(misnamed) });

@@ -141,9 +141,10 @@ fn messages() -> (Vec<Client>, Vec<Server>) {
   let lobby = Lobby { rooms: vec![room(1, 16), room(4, 1)], players: vec!["Other".to_owned()] };
   let said = |name: &str, line: &str| Said { name: name.to_owned(), line: line.to_owned() };
   let servers = vec![
-    welcome(Answer::Joined { player: Id(3), name: "Hello_1".to_owned() }),
+    welcome(Answer::Joined { player: Id(3) }),
     welcome(Answer::Refused(Refusal::Version)),
     welcome(Answer::Refused(Refusal::Name(Misnamed::Long))),
+    welcome(Answer::Refused(Refusal::Taken)),
     Server::State(Box::new(State { applied: 9, shared })),
     Server::Lobby(lobby),
     Server::Chat(vec![said("Hello", "Hi"), said("Other", &"é".repeat(200))]),
@@ -154,7 +155,7 @@ fn messages() -> (Vec<Client>, Vec<Server>) {
     Server::Declined(Declined::Absent),
     Server::Kicked(room(5, 2)),
     Server::Roster(vec![
-      Member { id: Id(3), name: "Hello_1".to_owned() },
+      Member { id: Id(3), name: "Hello".to_owned() },
       Member { id: Id(u32::MAX), name: "Other".to_owned() },
     ]),
   ];
@@ -279,7 +280,7 @@ fn the_format_of_this_version_keeps_its_bytes() {
   let (clients, servers) = messages();
   bytes.extend(clients.iter().flat_map(Client::encode));
   bytes.extend(servers.iter().filter(|m| !matches!(m, Server::State(_))).flat_map(Server::encode));
-  assert_eq!((VERSION, digest(&bytes)), (24, 0xd2b8_358a_a437_b62c));
+  assert_eq!((VERSION, digest(&bytes)), (25, 0x9b97_9f0f_c74c_f637));
 }
 
 #[test]
@@ -380,19 +381,24 @@ fn a_decoder_gives_an_error_and_never_panics_on_bytes_that_are_not_a_message() {
 }
 
 #[test]
-fn a_name_holds_1_to_12_characters_each_a_letter_from_a_to_z_or_a_digit() {
-  assert_eq!((named("Hello"), named("ABCDEFGHIJ12")), (Ok(()), Ok(())));
+fn a_name_holds_1_to_12_letters_from_a_to_z_and_no_other_character() {
   assert_eq!(
-    (named(""), named("Hé"), named("Hello_1")),
-    (Err(Misnamed::Empty), Err(Misnamed::Character), Err(Misnamed::Character))
+    ["A", "z", "Hello", "hELLO", "ABCDEFGHIJKL"].map(named),
+    [Ok(()), Ok(()), Ok(()), Ok(()), Ok(())]
   );
-  assert_eq!(named("ABCDEFGHIJ123"), Err(Misnamed::Long));
+  assert_eq!(named(""), Err(Misnamed::Empty));
+  assert_eq!(
+    ["Hello1", "1", "Hello_1", "Hello World", "Hé", "Hello!", "Hello\n", "ABCDEFGHIJ123"]
+      .map(named),
+    [Err(Misnamed::Character); 8]
+  );
+  assert_eq!(named("ABCDEFGHIJKLM"), Err(Misnamed::Long));
   let said = [Misnamed::Empty, Misnamed::Character, Misnamed::Long].map(|fault| fault.to_string());
   assert_eq!(
     said,
     [
       "the name is empty",
-      "the name holds a character that is not a letter from A to Z or a digit",
+      "the name holds a character that is not a letter from A to Z",
       "the name holds more than 12 characters",
     ]
   );

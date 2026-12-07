@@ -76,7 +76,7 @@ fn the_box_draws_the_marks_of_each_fault_at_their_places_sizes_and_colours() {
   typed(&mut login, "Hello");
   assert_eq!(marks(&login), shown("Hello", Some(54.85), UP, None));
   typed(&mut login, "_");
-  let character = Some("Only letters A to Z and digits.");
+  let character = Some("A name has only letters A to Z.");
   assert_eq!(marks(&login), shown("Hello", Some(54.85), UP, character));
   let mut login = Login::new("ABCDEFGHIJKL");
   assert_eq!(login.key(&Key::Named(NamedKey::Space), true), None);
@@ -119,17 +119,19 @@ fn the_caret_blinks_each_40_frames_and_a_key_or_a_press_shows_it_again() {
 }
 
 #[test]
-fn the_field_takes_letters_and_digits_and_backspace_clears_a_fault() {
+fn the_field_takes_letters_alone_and_backspace_clears_a_fault() {
   let mut login = Login::new("a-b c9");
-  assert_eq!((login.name(), login.fault()), ("abc9", None));
-  assert_eq!(login.key(&letter("é"), true), None);
-  assert_eq!(login.fault(), Some(&Fault::Character));
+  assert_eq!((login.name(), login.fault()), ("abc", None));
+  for refused in ["é", "9", "_"] {
+    assert_eq!(login.key(&letter(refused), true), None);
+    assert_eq!((login.name(), login.fault()), ("abc", Some(&Fault::Character)), "{refused}");
+  }
   assert_eq!(login.key(&letter("ab"), true), None);
   assert_eq!(login.key(&letter("x"), false), None);
-  assert_eq!((login.name(), login.fault()), ("abc9", Some(&Fault::Character)));
+  assert_eq!((login.name(), login.fault()), ("abc", Some(&Fault::Character)));
   assert_eq!(login.key(&Key::Named(NamedKey::Backspace), true), None);
-  assert_eq!((login.name(), login.fault()), ("abc", None));
-  assert_eq!(login.key(&Key::Named(NamedKey::Enter), true), Some(Sent::Join("abc".to_owned())));
+  assert_eq!((login.name(), login.fault()), ("ab", None));
+  assert_eq!(login.key(&Key::Named(NamedKey::Enter), true), Some(Sent::Join("ab".to_owned())));
 }
 
 #[test]
@@ -157,19 +159,14 @@ fn the_pointer_lights_the_button_inverts_it_while_pressed_and_sends_on_a_release
 }
 
 #[test]
-fn a_name_that_the_server_changed_shows_as_a_fault_until_enter_accepts_it_or_a_key_changes_it() {
+fn a_fault_of_the_server_shows_until_a_key_that_changes_the_field_clears_it() {
   let mut login = Login::new("Hello");
-  let taken = Fault::Taken { asked: "Hello".to_owned(), given: "Hello_1".to_owned() };
-  login.show(taken.clone());
-  let message = Some("Hello is taken: you play as Hello_1.");
-  assert_eq!(marks(&login), shown("Hello", Some(54.85), UP, message));
-  assert_eq!(login.key(&Key::Named(NamedKey::Enter), true), Some(Sent::Accept));
-  assert_eq!(login.fault(), None);
-  login.show(taken);
-  typed(&mut login, "2");
-  assert_eq!(login.key(&Key::Named(NamedKey::Enter), true), Some(Sent::Join("Hello2".to_owned())));
   login.show(Fault::Server("The server is gone.".to_owned()));
-  assert_eq!(marks(&login), shown("Hello2", Some(61.85), UP, Some("The server is gone.")));
+  assert_eq!(marks(&login), shown("Hello", Some(54.85), UP, Some("The server is gone.")));
+  typed(&mut login, "s");
+  assert_eq!(login.key(&Key::Named(NamedKey::Enter), true), Some(Sent::Join("Hellos".to_owned())));
+  login.show(Fault::Server("The server is gone.".to_owned()));
+  assert_eq!(marks(&login), shown("Hellos", Some(61.85), UP, Some("The server is gone.")));
 }
 
 fn red(text: &str, y: f64) -> Mark {

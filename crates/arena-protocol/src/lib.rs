@@ -32,7 +32,7 @@ use serde::{Deserialize, Serialize};
 /// a field, so each change of the format of a message, also of a type of `arena-sim` that a state
 /// holds, raises it: the test `the_format_of_this_version_keeps_its_bytes` pins it with a digest of
 /// the format, and fails when the format changes while it stays.
-pub const VERSION: u16 = 24;
+pub const VERSION: u16 = 25;
 
 /// The most characters of a name.
 pub const NAME_MOST: usize = 12;
@@ -169,15 +169,12 @@ pub struct Welcome {
 /// What the server answers to a hello.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Answer {
-  /// The player `player` enters the lobby under the name `name`.
+  /// The player `player` enters the lobby under the name of his hello, which the server never
+  /// changes.
   Joined {
     /// The player, who takes this id in each room that he enters, as a spectator, then as a
     /// fighter.
     player: Id,
-    /// The name of the hello, or, when a player of the server holds that name with no regard to
-    /// the case of its letters, the first of the name of that player with `_1`, `_2` and so on
-    /// at its end that no player holds.
-    name: String,
   },
   /// The server refuses the player.
   Refused(Refusal),
@@ -190,6 +187,8 @@ pub enum Refusal {
   Version,
   /// The name breaks a rule of the names.
   Name(Misnamed),
+  /// A player of the server holds the name, with no regard to the case of its letters.
+  Taken,
 }
 
 /// The rule of the names that a name breaks.
@@ -198,8 +197,8 @@ pub enum Misnamed {
   /// The name holds no character.
   #[error("the name is empty")]
   Empty,
-  /// The name holds a character that is not a letter from A to Z, small or capital, or a digit.
-  #[error("the name holds a character that is not a letter from A to Z or a digit")]
+  /// The name holds a character that is not a letter from A to Z, small or capital.
+  #[error("the name holds a character that is not a letter from A to Z")]
   Character,
   /// The name holds more than [`NAME_MOST`] characters.
   #[error("the name holds more than {NAME_MOST} characters")]
@@ -207,11 +206,11 @@ pub enum Misnamed {
 }
 
 /// Checks the rules of a name: 1 to [`NAME_MOST`] characters, each a letter from A to Z, small or
-/// capital, or a digit.
+/// capital.
 pub fn named(name: &str) -> Result<(), Misnamed> {
   if name.is_empty() {
     Err(Misnamed::Empty)
-  } else if !name.chars().all(|character| character.is_ascii_alphanumeric()) {
+  } else if !name.chars().all(|character| character.is_ascii_alphabetic()) {
     Err(Misnamed::Character)
   } else if name.len() > NAME_MOST {
     Err(Misnamed::Long)

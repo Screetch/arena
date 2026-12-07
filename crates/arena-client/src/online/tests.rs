@@ -39,7 +39,7 @@ fn welcome(version: u16, answer: Answer) -> Heard {
 }
 
 fn joined() -> Heard {
-  welcome(VERSION, Answer::Joined { player: Id(4), name: "Hello".to_owned() })
+  welcome(VERSION, Answer::Joined { player: Id(4) })
 }
 
 fn message(message: &Server) -> Heard {
@@ -183,7 +183,6 @@ fn a_session_opens_no_connection_before_the_player_joins_then_says_hello_with_hi
   hear(&mut session, joined());
   assert_eq!(session.transport.borrow().sent[1..], [Client::QuickJoin]);
   assert_eq!((session.connected(), session.title().as_str()), (true, "arena: lobby"));
-  assert_eq!(session.name(), Some("Hello"));
   session.step(idle());
   assert_eq!(session.transport.borrow().sent.len(), 2);
   hear(&mut session, message(&Server::Entered(room())));
@@ -209,7 +208,7 @@ fn a_session_that_loses_its_server_gives_why_once_and_opens_no_connection_again(
     (session.connected(), session.open(), session.title().as_str()),
     (false, false, "arena: sign in")
   );
-  assert!(session.me().is_none() && session.scene().is_none() && session.name().is_none());
+  assert!(session.me().is_none() && session.scene().is_none());
   assert_eq!(session.ended().as_deref(), Some("reset"));
   assert_eq!(session.ended(), None);
   hear(&mut session, Heard::Closed("late".to_owned()));
@@ -362,28 +361,17 @@ fn a_session_keeps_the_last_players_of_its_room_and_drops_them_in_the_lobby() {
 }
 
 #[test]
-fn a_session_that_leaves_ends_its_connection_and_hears_it_no_more() {
-  let mut session = welcomed(true);
-  session.leave();
-  assert_eq!(session.transport.borrow().closes, 1);
-  assert_eq!(
-    (session.open(), session.title().as_str(), session.ended()),
-    (false, "arena: sign in", None)
-  );
-  hear(&mut session, joined());
-  assert!(!session.connected());
-}
-
-#[test]
 fn a_refusal_gives_its_reason_and_the_session_opens_no_connection_again() {
   let refused = "the server refused the player: ";
   let version = format!("{refused}it speaks another version of the protocol");
   let long = format!("{refused}the name holds more than 12 characters");
-  let other = Answer::Joined { player: Id(1), name: "Hello".to_owned() };
+  let taken = format!("{refused}a player of the server holds the name Hello");
+  let other = Answer::Joined { player: Id(1) };
   for (answer, why) in [
     (welcome(VERSION, Answer::Refused(Refusal::Version)), version.clone()),
     (welcome(VERSION + 1, other), version),
     (welcome(VERSION, Answer::Refused(Refusal::Name(Misnamed::Long))), long),
+    (welcome(VERSION, Answer::Refused(Refusal::Taken)), taken),
   ] {
     let mut session = Session::new(Script::new());
     session.join("Hello", true);
@@ -666,16 +654,6 @@ fn a_take_of_a_flag_that_the_client_predicted_shows_once_and_ends_unless_the_ser
   forecast.step(2, &[taken(ME)], 1);
   assert_eq!(forecast.decide(2, Some(&[taken(Id(9))])), [taken(Id(9))]);
   assert_eq!(forecast.decide(3, Some(&[taken(ME)])), [taken(ME)]);
-}
-
-#[test]
-fn a_session_that_leaves_the_server_takes_its_fighter_out_of_the_world() {
-  let net = Net::new(Faults::default());
-  let mut session = seen(&net, 10);
-  session.leave();
-  assert!(net.borrow_mut().world().fighters().is_empty());
-  play(&mut session, &net, idle());
-  assert!(!session.open() && session.me().is_none());
 }
 
 fn doom(id: u32, by: Id) -> Start {

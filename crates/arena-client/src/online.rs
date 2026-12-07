@@ -69,9 +69,6 @@ pub trait Transport {
   /// more.
   fn open(&mut self);
 
-  /// Ends the open connection, whose events come no more.
-  fn close(&mut self);
-
   /// Sends the bytes of a message to the server. The bytes go nowhere when no connection is open.
   fn send(&mut self, bytes: Vec<u8>);
 
@@ -99,15 +96,16 @@ enum Fault {
   Message(#[from] Error),
   #[error("the server sent a message out of the order of the protocol")]
   Order,
-  #[error("the server refused the player: {}", refused(*.0))]
-  Refused(Refusal),
+  #[error("the server refused the player: {}", refused(*.0, .1))]
+  Refused(Refusal, String),
 }
 
-/// Why the server refused a player, in words.
-fn refused(refusal: Refusal) -> String {
+/// Why the server refused the player who asked `name`, in words.
+fn refused(refusal: Refusal, name: &str) -> String {
   match refusal {
     Refusal::Version => "it speaks another version of the protocol".to_owned(),
     Refusal::Name(misnamed) => misnamed.to_string(),
+    Refusal::Taken => format!("a player of the server holds the name {name}"),
   }
 }
 
@@ -130,8 +128,6 @@ enum Link {
 struct Joined {
   /// The player, whose fighter or spectator in a room takes this id.
   me: Id,
-  /// The name that the player plays under.
-  name: String,
   /// What the server said of the lobby.
   hall: Hall,
   place: Place,
@@ -284,18 +280,6 @@ impl<T: Transport> Session<T> {
     self.quick = quick;
     self.transport.open();
     self.link = Link::Connecting;
-  }
-
-  /// Ends the connection, and waits for the player to sign in again.
-  pub(crate) fn leave(&mut self) {
-    self.transport.close();
-    self.link = Link::Idle;
-  }
-
-  /// The name that the player plays under.
-  pub(crate) fn name(&self) -> Option<&str> {
-    let Link::Joined(joined) = &self.link else { return None };
-    Some(&joined.name)
   }
 
   /// Hears what the transport gave.
@@ -506,21 +490,21 @@ impl<T: Transport> Session<T> {
     match (&mut self.link, Server::decode(bytes)) {
       (Link::Greeting, Ok(Server::Welcome(Welcome { answer, .. }))) => {
         self.link = match answer {
-          Answer::Joined { player, name } => {
+          Answer::Joined { player } => {
             if self.quick {
               self.transport.send(Client::QuickJoin.encode());
             }
             let place = if self.quick { Place::Asking } else { Place::Lobby };
             let (hall, arrival) = (Hall::default(), Arrival::Lobby);
             let (refusal, entered) = (None, false);
-            let joined = Joined { me: player, name, hall, place, arrival, refusal, entered };
+            let joined = Joined { me: player, hall, place, arrival, refusal, entered };
             Link::Joined(Box::new(joined))
           }
-          Answer::Refused(refusal) => Link::Ended(Fault::Refused(refusal)),
+          Answer::Refused(refusal) => Link::Ended(Fault::Refused(refusal, self.name.clone())),
         };
       }
       (Link::Greeting, Err(Error::Version(_))) => {
-        self.link = Link::Ended(Fault::Refused(Refusal::Version));
+        self.link = Link::Ended(Fault::Refused(Refusal::Version, self.name.clone()));
       }
       (Link::Joined(joined), Ok(message)) => {
         if let Err(fault) = joined.read(message) {

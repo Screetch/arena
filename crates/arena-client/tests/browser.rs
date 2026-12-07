@@ -365,8 +365,6 @@ struct Unplugged;
 impl Transport for Unplugged {
   fn open(&mut self) {}
 
-  fn close(&mut self) {}
-
   fn send(&mut self, _: Vec<u8>) {}
 
   fn heard(&mut self) -> Vec<Heard> {
