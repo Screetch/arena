@@ -81,18 +81,18 @@ async fn received(socket: &mut Socket) -> Server {
   Server::decode(&bytes).expect("a message of the protocol")
 }
 
-/// The answer of the server to a hello of `version`, whose name is `Player`.
-async fn hello(socket: &mut Socket, version: u16) -> Answer {
-  send(socket, &Client::Hello(Hello { version, name: "Player".to_owned() })).await;
+/// The answer of the server to a hello of `version`, whose name is `name`.
+async fn hello(socket: &mut Socket, version: u16, name: &str) -> Answer {
+  send(socket, &Client::Hello(Hello { version, name: name.to_owned() })).await;
   match received(socket).await {
     Server::Welcome(Welcome { version: VERSION, answer }) => answer,
     other => panic!("{other:?}"),
   }
 }
 
-/// The id of a player that signs in and quick joins a room, where he is a spectator.
-async fn joined(socket: &mut Socket) -> Id {
-  let player = match hello(socket, VERSION).await {
+/// The id of a player that signs in as `name` and quick joins a room, where he is a spectator.
+async fn joined(socket: &mut Socket, name: &str) -> Id {
+  let player = match hello(socket, VERSION, name).await {
     Answer::Joined { player, .. } => player,
     Answer::Refused(refusal) => panic!("{refusal:?}"),
   };
@@ -147,6 +147,13 @@ async fn heard(socket: &mut Socket) -> Server {
     }
   };
   timeout(LIMIT, waited).await.expect("the message comes in time")
+}
+
+/// A name of letters alone: `prefix`, then each digit of `number` as a letter, `a` for 0.
+fn lettered(prefix: &str, number: u64) -> String {
+  let digits = number.to_string();
+  let letters = digits.bytes().map(|digit| char::from(b'a' + digit - b'0'));
+  format!("{prefix}{}", letters.collect::<String>())
 }
 
 /// A client whose player signs in as `name`, and his id.
@@ -314,8 +321,8 @@ fn steps(sequence: u32) -> Client {
 async fn two_clients_join_and_each_sees_the_fighter_of_the_other() {
   let address = started().await;
   let (mut one, mut two) = (connected(address).await, connected(address).await);
-  assert_eq!(joined(&mut one).await, Id(1));
-  assert_eq!(joined(&mut two).await, Id(2));
+  assert_eq!(joined(&mut one, "One").await, Id(1));
+  assert_eq!(joined(&mut two, "Two").await, Id(2));
   for socket in [&mut one, &mut two] {
     let both = until(socket, |state| ids(state).len() == 2).await;
     assert_eq!(spectators(&both), BTreeSet::from([Id(1), Id(2)]));
@@ -327,7 +334,7 @@ async fn two_clients_join_and_each_sees_the_fighter_of_the_other() {
     let roles: Vec<(Id, u8)> =
       fighters(&state.shared).iter().map(|(&id, fighter)| (id, fighter.role)).collect();
     assert_eq!(roles, [(Id(1), 1), (Id(2), 3)]);
-    let names = BTreeMap::from([(Id(1), "Player".to_owned()), (Id(2), "Player_1".to_owned())]);
+    let names = BTreeMap::from([(Id(1), "One".to_owned()), (Id(2), "Two".to_owned())]);
     assert_eq!(state.shared.names, names);
   }
 }
@@ -370,14 +377,14 @@ async fn a_quick_join_takes_a_free_place_else_creates_a_room_and_a_full_or_unkno
  {
   let address = started().await;
   for number in 1..=10 {
-    let (mut socket, _) = signed(address, &format!("Player{number}")).await;
+    let (mut socket, _) = signed(address, &lettered("Player", u64::from(number))).await;
     lobby(&mut socket).await;
-    let joined = room(1, "Misty Harbor", "Player1", number);
+    let joined = room(1, "Misty Harbor", "Playerb", number);
     assert_eq!(entered(&mut socket, &Client::QuickJoin).await, joined);
     kept(socket);
   }
   let (mut late, _) = signed(address, "Late").await;
-  let full = room(1, "Misty Harbor", "Player1", 10);
+  let full = room(1, "Misty Harbor", "Playerb", 10);
   assert_eq!(lobby(&mut late).await, listed(vec![full], &["Late"]));
   for (id, declined) in [(1, Declined::Full), (2, Declined::Unknown)] {
     send(&mut late, &Client::Join(RoomId(id))).await;
@@ -470,7 +477,7 @@ async fn a_room_of_4_declines_its_fifth_player_and_a_quick_join_skips_it() {
   entered(&mut one, &Client::Create(four)).await;
   kept(one);
   for number in 2..=4 {
-    let (mut socket, _) = signed(address, &format!("Player{number}")).await;
+    let (mut socket, _) = signed(address, &lettered("Player", u64::from(number))).await;
     lobby(&mut socket).await;
     assert_eq!(entered(&mut socket, &Client::Join(RoomId(1))).await.players, number);
     kept(socket);
@@ -613,8 +620,8 @@ async fn a_line_of_the_chat_goes_to_each_player_of_the_lobby_and_to_no_player_in
 async fn one_moves_and_the_other_sees_the_same_states() {
   let address = started().await;
   let (mut one, mut two) = (connected(address).await, connected(address).await);
-  let mover = joined(&mut one).await;
-  joined(&mut two).await;
+  let mover = joined(&mut one, "One").await;
+  joined(&mut two, "Two").await;
   for sequence in 1..=8 {
     send(&mut one, &steps(sequence)).await;
   }
@@ -647,8 +654,8 @@ async fn one_moves_and_the_other_sees_the_same_states() {
 async fn one_fires_at_the_other_and_both_see_the_same_hit() {
   let address = started().await;
   let (mut one, mut two) = (connected(address).await, connected(address).await);
-  let shooter = joined(&mut one).await;
-  let target = joined(&mut two).await;
+  let shooter = joined(&mut one, "One").await;
+  let target = joined(&mut two, "Two").await;
   let side = paired((&mut one, shooter), (&mut two, target), RoomId(1)).await;
   let aim = aimed(&side, shooter);
   let firing = Intents { keys: [false; 5], aim, button: true, slot: 2, role: 3 };
@@ -696,8 +703,8 @@ async fn mourned(socket: &mut Socket, intents: Intents, target: Id) -> BTreeMap<
 async fn one_kills_the_other_which_rises_100_steps_later_and_both_see_the_same_states() {
   let address = started().await;
   let (mut one, mut two) = (connected(address).await, connected(address).await);
-  let shooter = joined(&mut one).await;
-  let target = joined(&mut two).await;
+  let shooter = joined(&mut one, "One").await;
+  let target = joined(&mut two, "Two").await;
   let side = paired((&mut one, shooter), (&mut two, target), RoomId(1)).await;
   let aim = aimed(&side, shooter);
   let firing = Intents { keys: [false; 5], aim, button: true, slot: 2, role: 3 };
@@ -714,7 +721,7 @@ async fn one_kills_the_other_which_rises_100_steps_later_and_both_see_the_same_s
     .collect();
   let (first, last) = (&lying[0], &lying[lying.len() - 1]);
   assert_eq!((first.1.life, first.1.opacity(), first.1.last_hit), (0, 0.5, Some(shooter)));
-  assert_eq!(dead[&first.0].names[&shooter], "Player");
+  assert_eq!(dead[&first.0].names[&shooter], "One");
   let (&step, risen) = dead.last_key_value().expect("the state of the rise");
   let risen = fighters(risen)[&target].clone();
   assert_eq!(u64::from(last.1.down_time) + step - last.0, 101);
@@ -732,8 +739,8 @@ async fn one_kills_the_other_which_rises_100_steps_later_and_both_see_the_same_s
 async fn a_fighter_keeps_its_role_until_it_rises_in_the_role_that_its_player_asked() {
   let address = started().await;
   let (mut one, mut two) = (connected(address).await, connected(address).await);
-  let shooter = joined(&mut one).await;
-  let target = joined(&mut two).await;
+  let shooter = joined(&mut one, "One").await;
+  let target = joined(&mut two, "Two").await;
   let side = paired((&mut one, shooter), (&mut two, target), RoomId(1)).await;
   let aim = aimed(&side, shooter);
   let firing = Intents { keys: [false; 5], aim, button: true, slot: 2, role: 3 };
@@ -778,8 +785,8 @@ async fn benched(socket: &mut Socket, intents: Intents, target: Id) -> Vec<Share
 async fn a_fighter_whose_player_asks_the_spectator_becomes_one_in_place_of_its_rise() {
   let address = started().await;
   let (mut one, mut two) = (connected(address).await, connected(address).await);
-  let shooter = joined(&mut one).await;
-  let target = joined(&mut two).await;
+  let shooter = joined(&mut one, "One").await;
+  let target = joined(&mut two, "Two").await;
   let side = paired((&mut one, shooter), (&mut two, target), RoomId(1)).await;
   let aim = aimed(&side, shooter);
   let firing = Intents { keys: [false; 5], aim, button: true, slot: 2, role: 3 };
@@ -820,8 +827,8 @@ fn walking(sequence: u32) -> Intents {
 async fn one_walks_over_a_heal_and_both_see_the_same_take() {
   let address = started().await;
   let (mut one, mut two) = (connected(address).await, connected(address).await);
-  let walker = joined(&mut one).await;
-  joined(&mut two).await;
+  let walker = joined(&mut one, "One").await;
+  joined(&mut two, "Two").await;
   beside(&mut one, walker, RoomId(1), 1, SPAWNS[0][0]).await;
   let pack = Pack { id: 0, kind: PackKind::Heal, x: 700, y: 1615 };
   let took = move |state: &State| {
@@ -929,8 +936,8 @@ async fn a_fighter_that_reaches_the_limit_of_kills_of_the_room_wins_the_round() 
 async fn one_leaves_and_its_fighter_leaves_the_state_of_the_other() {
   let address = started().await;
   let (mut one, mut two) = (connected(address).await, connected(address).await);
-  joined(&mut one).await;
-  let stays = joined(&mut two).await;
+  joined(&mut one, "One").await;
+  let stays = joined(&mut two, "Two").await;
   until(&mut two, |state| ids(state).len() == 2).await;
   one.close(None).await.expect("the client closes");
   until(&mut two, |state| ids(state) == BTreeSet::from([stays])).await;
@@ -942,8 +949,8 @@ async fn a_client_whose_connection_answers_nothing_for_5_seconds_leaves() {
   let address = started().await;
   let (mut one, mut two) = (connected(address).await, connected(address).await);
   let start = Instant::now();
-  joined(&mut one).await;
-  let stays = joined(&mut two).await;
+  joined(&mut one, "One").await;
+  let stays = joined(&mut two, "Two").await;
   let mut sequence = 0;
   let waited = async {
     loop {
@@ -965,7 +972,7 @@ async fn a_client_that_sends_no_intents_but_answers_the_pings_stays_in_the_game(
   let address = started().await;
   let mut socket = connected(address).await;
   let start = Instant::now();
-  let fighter = joined(&mut socket).await;
+  let fighter = joined(&mut socket, "Player").await;
   until(&mut socket, |state| {
     assert_eq!(ids(state), BTreeSet::from([fighter]), "{:?}", start.elapsed());
     start.elapsed() >= SILENCE * 2
@@ -976,7 +983,7 @@ async fn a_client_that_sends_no_intents_but_answers_the_pings_stays_in_the_game(
 #[tokio::test]
 async fn a_client_of_another_version_gets_a_refusal_and_its_connection_ends() {
   let mut socket = connected(started().await).await;
-  assert_eq!(hello(&mut socket, VERSION + 1).await, Answer::Refused(Refusal::Version));
+  assert_eq!(hello(&mut socket, VERSION + 1, "Player").await, Answer::Refused(Refusal::Version));
   let rest: Vec<_> = timeout(LIMIT, socket.collect()).await.expect("the connection ends in time");
   assert!(matches!(rest.as_slice(), [Ok(Message::Close(None))]), "{rest:?}");
 }
@@ -1010,7 +1017,7 @@ async fn the_server_listens_on_the_address_of_its_command_line() {
       }
     };
     if let Some(mut socket) = timeout(LIMIT, listened).await.expect("the server listens in time") {
-      assert_eq!(joined(&mut socket).await, Id(1));
+      assert_eq!(joined(&mut socket, "Player").await, Id(1));
       return;
     }
   }
@@ -1025,7 +1032,7 @@ async fn a_connection_that_is_no_websocket_ends_and_plays_no_fighter() {
   let mut answer = Vec::new();
   timeout(LIMIT, raw.read_to_end(&mut answer)).await.expect("in time").expect("the server ends it");
   let mut socket = connected(address).await;
-  let fighter = joined(&mut socket).await;
+  let fighter = joined(&mut socket, "Player").await;
   assert_eq!(fighter, Id(2));
   until(&mut socket, |state| ids(state) == BTreeSet::from([fighter])).await;
 }
@@ -1208,11 +1215,11 @@ async fn a_room_plays_the_mode_of_its_settings_with_its_teams() {
     (Mode::LastManStanding, [None, None]),
   ];
   for ((mode, teams), id) in modes.into_iter().zip(1..) {
-    let (mut one, creator) = signed(address, &format!("One{id}")).await;
+    let (mut one, creator) = signed(address, &lettered("One", id)).await;
     lobby(&mut one).await;
     let settings = Settings { mode, ..Settings::new("Mine".to_owned()) };
     assert_eq!(entered(&mut one, &Client::Create(settings)).await.settings.mode, mode);
-    let (mut two, other) = signed(address, &format!("Two{id}")).await;
+    let (mut two, other) = signed(address, &lettered("Two", id)).await;
     lobby(&mut two).await;
     entered(&mut two, &Client::Join(RoomId(id))).await;
     fight(&mut one, creator, 1, 1).await;

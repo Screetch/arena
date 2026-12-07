@@ -26,22 +26,19 @@ fn still() -> Vec<u8> {
   Client::Intents(Steps { sequence: 1, intents: [intents; 3] }).encode()
 }
 
-/// The id and the name of a new player of `hall` who asks the name `asked`.
-fn named(hall: &mut Hall, asked: &str) -> (Id, String) {
-  let id = hall.open();
-  let done = hall.hear(id, &hello(VERSION, asked));
-  let Some(Do::Send(_, bytes)) = done.first() else { panic!("{done:?}") };
-  match Server::decode(bytes) {
-    Ok(Server::Welcome(Welcome { answer: Answer::Joined { name, .. }, .. })) => (id, name),
-    other => panic!("{other:?}"),
-  }
-}
-
 /// The id of a new player in the lobby of `hall`, whose name is `name`.
 fn signed(hall: &mut Hall, name: &str) -> Id {
-  let (id, given) = named(hall, name);
-  assert_eq!(given, name);
+  let id = hall.open();
+  let done = hall.hear(id, &hello(VERSION, name));
+  assert_eq!(done.first(), Some(&Do::Send(id, welcome(Answer::Joined { player: id }))));
   id
+}
+
+/// A name of letters alone: `prefix`, then each digit of `number` as a letter, `a` for 0.
+fn lettered(prefix: &str, number: usize) -> String {
+  let digits = number.to_string();
+  let letters = digits.bytes().map(|digit| char::from(b'a' + digit - b'0'));
+  format!("{prefix}{}", letters.collect::<String>())
 }
 
 /// The links to which `done` sends a message for which `kind` holds, in their order.
@@ -66,7 +63,7 @@ fn a_hello_gives_a_welcome_and_the_lobby() {
   assert_eq!(
     hall.hear(id, &hello(VERSION, "Hello")),
     [
-      Do::Send(id, welcome(Answer::Joined { player: id, name: "Hello".to_owned() })),
+      Do::Send(id, welcome(Answer::Joined { player: id })),
       Do::Say("player 1 Hello joins".to_owned()),
       Do::Send(id, Server::Lobby(lobby).encode()),
     ]
@@ -79,6 +76,7 @@ fn a_hello_of_another_version_or_a_wrong_name_gets_a_refusal_and_its_link_ends()
     (hello(VERSION + 1, "Hello"), Refusal::Version),
     (hello(VERSION, ""), Refusal::Name(Misnamed::Empty)),
     (hello(VERSION, "Hello_1"), Refusal::Name(Misnamed::Character)),
+    (hello(VERSION, "Hello1"), Refusal::Name(Misnamed::Character)),
     (hello(VERSION, "ABCDEFGHIJKLM"), Refusal::Name(Misnamed::Long)),
   ] {
     let mut hall = Hall::new(Placing::Spots);
@@ -108,11 +106,12 @@ fn a_message_out_of_its_turn_ends_its_link() {
     .chain(room.into_iter().map(|bytes| (bytes, true)))
     .enumerate()
   {
-    let id = signed(&mut hall, &format!("Player{count}"));
+    let name = lettered("Player", count);
+    let id = signed(&mut hall, &name);
     if enters {
       hall.hear(id, &create());
     }
-    let said = format!("player {} Player{count} leaves", id.0);
+    let said = format!("player {} {name} leaves", id.0);
     assert_eq!(hall.hear(id, &bytes), [Do::End(id), Do::Say(said)]);
     assert!(hall.players.is_empty() && hall.rooms.is_empty());
   }
@@ -151,17 +150,25 @@ fn a_late_timer_plays_at_most_5_steps_in_each_room_and_says_how_many_it_drops() 
 }
 
 #[test]
-fn a_name_that_a_player_holds_with_any_case_takes_the_first_free_number_until_he_leaves() {
+fn a_name_that_a_player_holds_with_any_case_gets_a_refusal_and_its_link_ends_until_he_leaves() {
   let mut hall = Hall::new(Placing::Spots);
-  let (first, name) = named(&mut hall, "Hello");
-  assert_eq!(name, "Hello");
-  assert_eq!(named(&mut hall, "hello").1, "Hello_1");
-  let (playing, _) = named(&mut hall, "Hello");
+  let first = signed(&mut hall, "Hello");
+  let playing = signed(&mut hall, "Other");
   hall.hear(playing, &create());
-  assert_eq!(named(&mut hall, "HELLO").1, "Hello_3");
+  for asked in ["Hello", "hello", "HELLO", "other", "OTHER"] {
+    let id = hall.open();
+    assert_eq!(
+      hall.hear(id, &hello(VERSION, asked)),
+      [Do::Send(id, welcome(Answer::Refused(Refusal::Taken))), Do::End(id)],
+      "{asked}"
+    );
+    assert!(!hall.players.contains_key(&id) && !hall.greeting.contains(&id), "{asked}");
+  }
+  assert_eq!(hall.players.len(), 2);
   assert_eq!(hall.close(first)[..2], [Do::End(first), Do::Say("player 1 Hello leaves".to_owned())]);
-  assert_eq!(named(&mut hall, "HELLO").1, "HELLO");
-  assert_eq!(named(&mut hall, "Other").1, "Other");
+  let again = signed(&mut hall, "HELLO");
+  assert_eq!(hall.players[&again].name, "HELLO");
+  signed(&mut hall, "Free");
 }
 
 /// The names of the first `count` rooms that quick joins create in a new hall, as players quick
@@ -173,7 +180,7 @@ fn christened(count: usize) -> Vec<String> {
     if names.len() == count {
       break;
     }
-    let id = signed(&mut hall, &format!("Player{number}"));
+    let id = signed(&mut hall, &lettered("Player", number));
     for one in hall.hear(id, &Client::QuickJoin.encode()) {
       if let Do::Say(line) = one
         && let Some((_, told)) = line.split_once(" creates the room ")
@@ -217,10 +224,10 @@ fn the_rooms_take_free_pairs_of_words_at_random_from_a_seeded_source_then_the_fi
 fn a_change_of_the_lobby_goes_once_to_each_player_in_the_lobby_and_to_no_other() {
   let mut hall = Hall::new(Placing::Spots);
   let waiting: Vec<Id> =
-    (0..5).map(|number| signed(&mut hall, &format!("Lobby{number}"))).collect();
+    (0..5).map(|number| signed(&mut hall, &lettered("Lobby", number))).collect();
   let mut playing = Vec::new();
   for number in 0..3 {
-    let id = signed(&mut hall, &format!("Room{number}"));
+    let id = signed(&mut hall, &lettered("Room", number));
     assert_eq!(sent(&hall.hear(id, &Client::QuickJoin.encode()), lobby), waiting);
     playing.push(id);
   }
@@ -238,7 +245,7 @@ fn a_change_of_the_lobby_goes_once_to_each_player_in_the_lobby_and_to_no_other()
     hall.hear(waiting[1], &Client::Chat(String::new()).encode()),
     [Do::Send(waiting[1], empty)]
   );
-  let line = Said { name: "Lobby1".to_owned(), line: "Hi".to_owned() };
+  let line = Said { name: "Lobbyb".to_owned(), line: "Hi".to_owned() };
   let chat = |message: &Server| matches!(message, Server::Chat(lines) if lines.len() == 1);
   let done = hall.hear(waiting[1], &Client::Chat("Hi".to_owned()).encode());
   assert_eq!((sent(&done, chat), done.len()), (waiting[1..].to_vec(), 4));

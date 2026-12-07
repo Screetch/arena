@@ -234,19 +234,9 @@ impl<T: Transport> Play<T> {
     seat.map(|((me, players), mode)| Roster { me, players, role, mode })
   }
 
-  /// Ends the connection to the server.
-  pub fn leave(&mut self) {
-    self.session.leave();
-  }
-
   /// Says whether a connection to the server is open: it connects, or the player plays.
   pub fn open(&self) -> bool {
     self.session.open()
-  }
-
-  /// The name that the player plays under, once the server gives it.
-  pub fn name(&self) -> Option<&str> {
-    self.session.name()
   }
 
   /// Why the connection ended, once.

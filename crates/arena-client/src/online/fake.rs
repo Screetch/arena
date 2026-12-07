@@ -154,8 +154,8 @@ impl Net {
       for bytes in due(&mut link.up, tick) {
         match Client::decode(&bytes) {
           Ok(Client::Hello(hello)) => {
-            self.names.insert(id, hello.name.clone());
-            let answer = Answer::Joined { player: id, name: hello.name };
+            self.names.insert(id, hello.name);
+            let answer = Answer::Joined { player: id };
             let welcome = Server::Welcome(Welcome { version: VERSION, answer }).encode();
             link.down.push((tick, Heard::Message(welcome)));
             if !self.lobby {
@@ -220,13 +220,6 @@ impl Transport for End {
     net.links.insert(self.link, Link { down: vec![(tick, Heard::Opened)], ..Link::default() });
   }
 
-  fn close(&mut self) {
-    let net = &mut *self.net.borrow_mut();
-    net.links.remove(&self.link);
-    net.names.remove(&self.link);
-    net.world.remove(self.link);
-  }
-
   fn send(&mut self, bytes: Vec<u8>) {
     let net = &mut *self.net.borrow_mut();
     let tick = net.world.state().step();
@@ -289,7 +282,6 @@ pub(crate) struct Script {
   pub(crate) heard: VecDeque<Vec<Heard>>,
   pub(crate) sent: Vec<Client>,
   pub(crate) opens: u32,
-  pub(crate) closes: u32,
 }
 
 impl Script {
@@ -301,10 +293,6 @@ impl Script {
 impl Transport for Rc<RefCell<Script>> {
   fn open(&mut self) {
     self.borrow_mut().opens += 1;
-  }
-
-  fn close(&mut self) {
-    self.borrow_mut().closes += 1;
   }
 
   fn send(&mut self, bytes: Vec<u8>) {

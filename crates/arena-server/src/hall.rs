@@ -184,37 +184,20 @@ impl Hall {
     done
   }
 
-  /// Lets the player of a hello enter the lobby under its name, or under the first free name after
-  /// it.
+  /// Lets the player of a hello enter the lobby under its name, unless it breaks the rules of a
+  /// name or a player holds it, with no regard to the case of its letters.
   fn sign(&mut self, id: Id, hello: &Hello, done: &mut Vec<Do>) {
     if let Err(misnamed) = named(&hello.name) {
-      self.refuse(id, Refusal::Name(misnamed), done);
-      return;
+      return self.refuse(id, Refusal::Name(misnamed), done);
     }
-    let name = self.free(&hello.name);
+    if self.players.values().any(|player| player.name.eq_ignore_ascii_case(&hello.name)) {
+      return self.refuse(id, Refusal::Taken, done);
+    }
     self.greeting.remove(&id);
-    done.push(Do::Send(id, welcome(Answer::Joined { player: id, name: name.clone() })));
-    done.push(Do::Say(format!("player {} {name} joins", id.0)));
-    self.players.insert(id, Player { name, place: Place::Lobby(0) });
+    done.push(Do::Send(id, welcome(Answer::Joined { player: id })));
+    done.push(Do::Say(format!("player {} {} joins", id.0, hello.name)));
+    self.players.insert(id, Player { name: hello.name.clone(), place: Place::Lobby(0) });
     self.arrive(id, done);
-  }
-
-  /// `name`, else, when a player holds it with no regard to the case of the letters, the first of
-  /// the name of that player with `_1`, `_2` and so on at its end that no player holds.
-  fn free(&self, name: &str) -> String {
-    let held = |candidate: &str| {
-      self
-        .players
-        .values()
-        .map(|player| &player.name)
-        .find(|one| one.eq_ignore_ascii_case(candidate))
-    };
-    let Some(base) = held(name) else { return name.to_owned() };
-    // The players hold fewer names than the numbers to try, so one of them is free.
-    (1..=self.players.len())
-      .map(|count| format!("{base}_{count}"))
-      .find(|one| held(one).is_none())
-      .expect("a free name")
   }
 
   fn refuse(&mut self, id: Id, refusal: Refusal, done: &mut Vec<Do>) {

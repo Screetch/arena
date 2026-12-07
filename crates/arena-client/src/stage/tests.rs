@@ -51,8 +51,8 @@ fn entered() -> Heard {
   Heard::Message(Server::Entered(room).encode())
 }
 
-fn joined(name: &str) -> Heard {
-  welcome(Answer::Joined { player: Id(1), name: name.to_owned() })
+fn joined() -> Heard {
+  welcome(Answer::Joined { player: Id(1) })
 }
 
 /// Says whether the window shows the sign-in screen.
@@ -99,7 +99,7 @@ fn a_name_sent_with_enter_joins_and_the_play_shows_with_its_pointer_once_the_ser
     shown = stage.frame(f64::from(step) / 40.0);
   }
   assert!(!signing(&stage));
-  assert_eq!((stage.play().title().as_str(), stage.play().name()), ("arena: lobby", Some("Hello")));
+  assert_eq!((stage.play().title().as_str(), stage.play().connected()), ("arena: lobby", true));
   stage.point([950.0, 79.0]);
   stage.button(true);
   stage.button(false);
@@ -128,28 +128,25 @@ fn a_name_sent_with_enter_joins_and_the_play_shows_with_its_pointer_once_the_ser
 }
 
 #[test]
-fn a_name_that_the_server_changed_waits_for_enter_and_a_key_that_changes_the_field_ends_the_link() {
+fn a_name_that_a_player_holds_shows_its_refusal_until_the_player_sends_another_name() {
   let script = Script::new();
   let mut stage = Stage::new([1600, 1000], Rc::clone(&script), Some("hello"));
   assert_eq!(script.borrow().opens, 1);
-  script.borrow_mut().heard.push_back(vec![Heard::Opened, joined("Hello_1")]);
+  let taken = welcome(Answer::Refused(Refusal::Taken));
+  script.borrow_mut().heard.push_back(vec![Heard::Opened, taken]);
   stage.frame(0.0);
-  let taken = |asked: &str, given: &str| {
-    Some(Fault::Taken { asked: asked.to_owned(), given: given.to_owned() })
-  };
-  assert_eq!(fault(&stage), taken("hello", "Hello_1"));
+  let held = "The server refused the player: a player of the server holds the name hello.";
+  assert_eq!(fault(&stage), Some(Fault::Server(held.to_owned())));
   stage.frame(0.025);
-  assert_eq!(fault(&stage), taken("hello", "Hello_1"));
-  give(&mut stage, &letter(KeyCode::Digit2, "2"), true);
-  assert_eq!((script.borrow().closes, stage.play().open(), fault(&stage)), (1, false, None));
+  assert_eq!(fault(&stage), Some(Fault::Server(held.to_owned())));
+  give(&mut stage, &letter(KeyCode::KeyA, "a"), true);
+  assert_eq!(fault(&stage), None);
   give(&mut stage, &enter(), true);
-  script.borrow_mut().heard.push_back(vec![Heard::Opened, joined("Hello_3")]);
+  script.borrow_mut().heard.push_back(vec![Heard::Opened, joined()]);
   stage.frame(0.05);
-  assert_eq!(fault(&stage), taken("hello2", "Hello_3"));
-  give(&mut stage, &enter(), true);
   assert!(!signing(&stage));
-  assert_eq!((script.borrow().opens, script.borrow().closes), (2, 1));
-  assert_eq!(hellos(&script.borrow()), ["hello", "hello2"]);
+  assert_eq!(script.borrow().opens, 2);
+  assert_eq!(hellos(&script.borrow()), ["hello", "helloa"]);
 }
 
 #[test]
@@ -164,7 +161,7 @@ fn a_refusal_or_a_lost_server_shows_the_sign_in_screen_again_with_its_reason_and
   let refused = "The server refused the player: it speaks another version of the protocol.";
   assert_eq!(fault(&stage), Some(Fault::Server(refused.to_owned())));
   give(&mut stage, &enter(), true);
-  script.borrow_mut().heard.push_back(vec![Heard::Opened, joined("Hello")]);
+  script.borrow_mut().heard.push_back(vec![Heard::Opened, joined()]);
   stage.frame(0.025);
   assert!(!signing(&stage));
   script.borrow_mut().heard.push_back(vec![Heard::Closed("reset by the peer".to_owned())]);
@@ -188,7 +185,7 @@ fn the_pointer_sends_the_box_with_its_button_and_moves_the_play_once_the_player_
   stage.button(false);
   assert_eq!(hellos(&script.borrow()), Vec::<String>::new());
   assert_eq!(script.borrow().opens, 1);
-  script.borrow_mut().heard.push_back(vec![Heard::Opened, joined("Hi")]);
+  script.borrow_mut().heard.push_back(vec![Heard::Opened, joined()]);
   stage.frame(0.0);
   assert!(matches!(stage.showing(), Showing::Lobby(..)));
   assert_eq!(stage.cursor(), Some(Cursor::Default));
@@ -274,7 +271,7 @@ fn intents(script: &Script) -> Option<(u32, Intents)> {
 #[test]
 fn a_window_that_goes_away_lets_go_each_key_and_the_button_and_sends_it_at_once() {
   let script = Script::new();
-  script.borrow_mut().heard.push_back(vec![Heard::Opened, joined("Hello"), entered()]);
+  script.borrow_mut().heard.push_back(vec![Heard::Opened, joined(), entered()]);
   let mut stage = Stage::new([1600, 1000], Rc::clone(&script), Some("Hello"));
   stage.frame(-0.5 / 40.0);
   assert!(!signing(&stage));
@@ -375,7 +372,7 @@ fn the_screen_that_creates_a_room_sends_only_its_create_and_the_room_starts_the_
   }
   let said = Said { name: "Bob".to_owned(), line: "hello".to_owned() };
   let chat = Heard::Message(Server::Chat(vec![said]).encode());
-  script.borrow_mut().heard.push_back(vec![Heard::Opened, joined("Hi"), chat]);
+  script.borrow_mut().heard.push_back(vec![Heard::Opened, joined(), chat]);
   stage.frame(0.0);
   let sent = |script: &Shared<Script>| script.borrow().sent.len();
   let creating = |stage: &Stage<Shared<Script>>| matches!(stage.showing(), Showing::Creation(..));
@@ -459,7 +456,7 @@ fn the_room_panel_of_the_menu_sends_the_kick_and_the_changes_of_the_creator_alon
   let roster = |members| Heard::Message(Server::Roster(members).encode());
   let declined = |why| Heard::Message(Server::Declined(why).encode());
   let host = roster(vec![member(1, "Hi"), member(2, "Bob")]);
-  script.borrow_mut().heard.push_back(vec![Heard::Opened, joined("Hi")]);
+  script.borrow_mut().heard.push_back(vec![Heard::Opened, joined()]);
   stage.frame(0.0);
   click(&mut stage, [428.95, 28.0]);
   script.borrow_mut().heard.push_back(vec![entered(), host]);
@@ -515,7 +512,7 @@ fn escape_opens_the_menu_which_keeps_the_keys_from_the_play_until_escape_continu
   let member = |id: u32, name: &str| Member { id: Id(id), name: name.to_owned() };
   let roster = |members| Heard::Message(Server::Roster(members).encode());
   let guest = roster(vec![member(2, "Bob"), member(1, "Hi")]);
-  script.borrow_mut().heard.push_back(vec![Heard::Opened, joined("Hi")]);
+  script.borrow_mut().heard.push_back(vec![Heard::Opened, joined()]);
   stage.frame(0.0);
   click(&mut stage, [428.95, 28.0]);
   script.borrow_mut().heard.push_back(vec![entered(), guest]);
@@ -579,7 +576,7 @@ fn a_wheel_under_the_menu_takes_no_weapon_and_changes_no_zoom() {
   for key in [letter(KeyCode::KeyH, "H"), letter(KeyCode::KeyI, "i"), enter()] {
     press(&mut stage, &key);
   }
-  script.borrow_mut().heard.push_back(vec![Heard::Opened, joined("Hi")]);
+  script.borrow_mut().heard.push_back(vec![Heard::Opened, joined()]);
   stage.frame(0.0);
   click(&mut stage, [428.95, 28.0]);
   script.borrow_mut().heard.push_back(vec![entered()]);
@@ -631,7 +628,7 @@ fn a_card_or_its_key_on_the_menu_sends_its_role_and_closes_the_menu_and_c_sends_
     press(&mut stage, &key);
   }
   let me = Member { id: Id(1), name: "Hi".to_owned() };
-  script.borrow_mut().heard.push_back(vec![Heard::Opened, joined("Hi")]);
+  script.borrow_mut().heard.push_back(vec![Heard::Opened, joined()]);
   stage.frame(0.0);
   click(&mut stage, [428.95, 28.0]);
   script

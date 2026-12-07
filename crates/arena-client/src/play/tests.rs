@@ -98,10 +98,6 @@ impl Transport for Tape {
     self.end.open();
   }
 
-  fn close(&mut self) {
-    self.end.close();
-  }
-
   fn send(&mut self, bytes: Vec<u8>) {
     self.end.send(bytes);
   }
@@ -129,7 +125,7 @@ fn a_play_shows_the_map_alone_until_the_server_gives_its_fighter() {
 #[test]
 fn the_time_of_the_window_plays_40_steps_a_second_and_at_most_5_in_a_frame() {
   let script = Script::new();
-  let answer = Answer::Joined { player: Id(1), name: "Player".to_owned() };
+  let answer = Answer::Joined { player: Id(1) };
   let welcome = Server::Welcome(Welcome { version: VERSION, answer }).encode();
   let settings = Settings::new("Quiet Harbor".to_owned());
   let room = Room { id: RoomId(1), settings, creator: String::new(), players: 1 };

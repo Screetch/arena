@@ -480,22 +480,22 @@ fix what your change broke, and report what was broken before.
 - To play locally with several players, a person starts the server as the line above says, with `--pickups air` or
   `--pickups doom` to see the packs in the air, then builds the client with `sh script/build-slot.sh cargo build -p
   arena-client` and starts `target/debug/arena-client` once for each player, each in a terminal of its own. Each client
-  opens a window on its sign-in screen: the player types his name, from 1 to 12 letters from A to Z or digits, and sends
-  it with Enter or the button LOGIN !. The client then plays on the server at `ws://127.0.0.1:7800`, or at the URL that
-  `--server <url>` gives, under that name, or under that name with `_1`, `_2` and so on when a player of the server
-  holds it, which the screen shows first, and shows the lobby. There, one player creates a room with "Create a new
-  room", then START, and the others enter it with a click on its row, or with Quick Join, which enters a room with a
-  free place, else a new one. Escape in a room opens the menu, whose "Exit to the lobby" takes a player back to the
-  lobby. `--name <name>` signs in at once under that name and quick joins a room, as the gate `the window` does. A
-  client on another machine needs a server that listens on its network, as `--listen 0.0.0.0:7800`. The title of each
-  window says whether the client signs in, connects, stands in the lobby, creates a room or plays. A client that the
-  server refuses, that finds no server, or that loses it, shows the sign-in screen again with the reason, and the player
-  sends his name again. A player in a browser runs `sh script/web.sh serve` beside the server and opens
-  `http://127.0.0.1:8000` in a tab for each player, beside the native clients or in their place: the page plays on the
-  server at `ws://<the host of the page>:7800`, or at the URL that its parameter `server` gives, as
-  `http://127.0.0.1:8000/?server=ws://10.0.0.2:7800`, and shows the same sign-in screen and lobby. Its parameter `name`
-  signs in at once and quick joins a room, as `?name=Hello`. The text at the top of the page says whether it signs in,
-  connects, stands in the lobby, creates a room or plays.
+  opens a window on its sign-in screen: the player types his name, from 1 to 12 letters from A to Z, small or capital,
+  and sends it with Enter or the button LOGIN !. The client then plays on the server at `ws://127.0.0.1:7800`, or at the
+  URL that `--server <url>` gives, under that name, and shows the lobby. The server refuses a name that a player of the
+  server holds, with no regard to the case of its letters, and the screen shows that refusal until the player types
+  another name. In the lobby, one player creates a room with "Create a new room", then START, and the others enter it
+  with a click on its row, or with Quick Join, which enters a room with a free place, else a new one. Escape in a room
+  opens the menu, whose "Exit to the lobby" takes a player back to the lobby. `--name <name>` signs in at once under
+  that name and quick joins a room, as the gate `the window` does. A client on another machine needs a server that
+  listens on its network, as `--listen 0.0.0.0:7800`. The title of each window says whether the client signs in,
+  connects, stands in the lobby, creates a room or plays. A client that the server refuses, that finds no server, or
+  that loses it, shows the sign-in screen again with the reason, and the player sends his name again. A player in a
+  browser runs `sh script/web.sh serve` beside the server and opens `http://127.0.0.1:8000` in a tab for each player,
+  beside the native clients or in their place: the page plays on the server at `ws://<the host of the page>:7800`, or at
+  the URL that its parameter `server` gives, as `http://127.0.0.1:8000/?server=ws://10.0.0.2:7800`, and shows the same
+  sign-in screen and lobby. Its parameter `name` signs in at once and quick joins a room, as `?name=Hello`. The text at
+  the top of the page says whether it signs in, connects, stands in the lobby, creates a room or plays.
 - `sh script/web.sh [serve | test]`: build the web client into `target/web`, with its page from
   `crates/arena-client/web/`, in a slot of `script/build-slot.sh`. With `serve`, the script then serves it on
   `http://127.0.0.1:8000`, or on the port that `PORT` gives, and opens no browser: the line above says how a person
