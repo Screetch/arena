@@ -43,7 +43,6 @@ web-sys = { version = "0.3", features = [
   "CloseEvent",
   "Document",
   "DomException",
-  "Element",
   "HtmlCanvasElement",
   "HtmlElement",
   "ImageData",

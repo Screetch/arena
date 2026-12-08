@@ -494,8 +494,9 @@ fix what your change broke, and report what was broken before.
   browser runs `sh script/web.sh serve` beside the server and opens `http://127.0.0.1:8000` in a tab for each player,
   beside the native clients or in their place: the page plays on the server at `ws://<the host of the page>:7800`, or at
   the URL that its parameter `server` gives, as `http://127.0.0.1:8000/?server=ws://10.0.0.2:7800`, and shows the same
-  sign-in screen and lobby. Its parameter `name` signs in at once and quick joins a room, as `?name=Hello`. The text at
-  the top of the page says whether it signs in, connects, stands in the lobby, creates a room or plays.
+  sign-in screen and lobby. Its parameter `name` signs in at once and quick joins a room, as `?name=Hello`. The title
+  of the tab of the page says whether it signs in, connects, stands in the lobby, creates a room or plays, and the page
+  shows no text over the canvas.
 - `sh script/web.sh [serve | test]`: build the web client into `target/web`, with its page from
   `crates/arena-client/web/`, in a slot of `script/build-slot.sh`. With `serve`, the script then serves it on
   `http://127.0.0.1:8000`, or on the port that `PORT` gives, and opens no browser: the line above says how a person
