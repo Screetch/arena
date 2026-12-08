@@ -9,8 +9,8 @@
 //! room at once, and ends after n frames played in a room, as the gate does under a virtual
 //! display. In a browser, the window is a canvas that the page sizes, wgpu draws with WebGPU, else
 //! with WebGL2, the client plays on the server that the page names, signs in at once under the
-//! parameter `name` of the page when it is given and enters a room at once, and the text of the
-//! page says the state of the connection. The pointer of the system shows over the sign-in screen,
+//! parameter `name` of the page when it is given and enters a room at once, and the title of the
+//! tab says the state of the connection. The pointer of the system shows over the sign-in screen,
 //! the lobby and the screen that creates a room, as a text cursor over a field and a hand over a
 //! button, a row or a list that opens.
 //!
@@ -451,16 +451,12 @@ fn say(window: &Window, state: &str) {
   window.set_title(state);
 }
 
-/// Says the state of the connection in the title and in the text of the page, since a browser
-/// shows the title of a canvas nowhere.
+/// Says the state of the connection in the title of the tab of the page, which is the only place
+/// of the page that says it: the page shows no text over the canvas.
 #[cfg(target_arch = "wasm32")]
 fn say(_: &Window, state: &str) {
-  let page = web_sys::window().and_then(|window| window.document());
-  if let Some(page) = page {
+  if let Some(page) = web_sys::window().and_then(|window| window.document()) {
     page.set_title(state);
-    if let Some(text) = page.get_element_by_id("state") {
-      text.set_text_content(Some(state));
-    }
   }
 }
 
