@@ -1050,6 +1050,9 @@ mod tests {
     me: u32,
     /// The role that the player asks for his fighter.
     role: u8,
+    /// The team of the next rise of his fighter, in a mode of teams.
+    team: Option<Team>,
+    mode: Mode,
     options: Options,
     size: [u32; 2],
   }
@@ -1062,8 +1065,8 @@ mod tests {
       me: Player(room.me),
       players: &room.players,
       role: room.role,
-      team: None,
-      mode: Mode::DeathMatch,
+      team: room.team,
+      mode: room.mode,
     }
   }
 
@@ -1171,7 +1174,8 @@ mod tests {
     let players =
       names.iter().zip(0..).map(|(name, id)| Member { id: Player(id), name: (*name).to_owned() });
     let (options, size) = (Options::default(), [2880, 1800]);
-    Seat { players: players.collect(), me: 0, role: 1, options, size }
+    let (team, mode) = (None, Mode::DeathMatch);
+    Seat { players: players.collect(), me: 0, role: 1, team, mode, options, size }
   }
 
   /// Each event of the menu, at the scale 3.42 of a window of 1440 by 900 points at a density of 2,
@@ -1240,6 +1244,50 @@ mod tests {
         115_142, 58_066, 57_861, 28_652, 28_652, 154_431, 778_048, 0
       ]
     );
+  }
+
+  /// The events of the button of the team, in their order.
+  fn teamed() -> [Felt; 7] {
+    [
+      |_, room| (room.mode, room.team) = (Mode::TeamDeathMatch, Some(Team::Blue)),
+      |menu, room| menu.point([270.0, 28.0], roster(room)),
+      |menu, room| menu.press([270.0, 28.0], roster(room)),
+      |menu, room| {
+        let mut options = room.options;
+        let picked = menu.release([270.0, 28.0], roster(room), &mut options);
+        assert_eq!(picked, Some(Picked::Team(Team::Red)));
+        room.team = Some(Team::Red);
+      },
+      |menu, room| menu.point([5.0, 5.0], roster(room)),
+      |_, room| (room.mode, room.team) = (Mode::LastManStanding, None),
+      |_, _| {},
+    ]
+  }
+
+  /// Each event of the button of the team draws again only the parts that it changes: the hint,
+  /// the button and the value of the list of the modes when the mode of the room becomes a mode of
+  /// teams; the button alone when the pointer comes over it, presses it, asks the other team with
+  /// a click and leaves it; the hint, its arrow and the value of the list of the modes when the
+  /// mode becomes a mode with no team; and none for a frame with no change.
+  #[test]
+  fn each_event_of_the_button_of_the_team_draws_again_only_its_parts() {
+    let gpu = Gpu::held();
+    let mut screen = Screen::new(gpu.painter(), Map { blocks: &[], ramps: &[], ..FIRST });
+    let (mut menu, mut room) = (Menu::default(), four());
+    let mut counts = Vec::new();
+    for event in [(|_, _| {}) as Felt].into_iter().chain(teamed()) {
+      event(&mut menu, &mut room);
+      let (size, shown) = (room.size, Shown::default());
+      let view = View::new(&FIRST, size);
+      counts.push(redrawn(&mut screen, |screen| {
+        gpu.painted(size, |target| {
+          screen.menu(&view, &shown, &menu, (roster(&room), room.options), target);
+        });
+      }));
+    }
+    let (parts, pixels): (Vec<usize>, Vec<u32>) = counts.into_iter().unzip();
+    assert_eq!(parts, [115, 3, 1, 1, 1, 1, 3, 0]);
+    assert_eq!(pixels, [756_215, 90_749, 33_896, 33_896, 33_896, 33_896, 61_803, 0]);
   }
 
   /// The events of the room panel of the menu of its creator, in their order.

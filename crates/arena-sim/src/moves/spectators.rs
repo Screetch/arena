@@ -151,13 +151,25 @@ impl<C: Chance> World<C> {
     asked.map(|(&id, _)| id).collect()
   }
 
-  /// Takes the spectator `id` out of the world, and gives his fighter, in the team that he asked
-  /// last, else in the team that it had, else in the team that a fighter that enters joins, for
-  /// the caller to put in the world.
+  /// Takes the spectator `id` out of the world, and gives his fighter, in the team of
+  /// [`World::rising`], for the caller to put in the world.
   #[expect(clippy::expect_used, reason = "the caller gives the id of a spectator")]
   pub(super) fn entering(&mut self, id: Id) -> Fighter {
+    let team = self.rising(id);
     let spectator = self.state.spectators.remove(&id).expect("a spectator of the world");
-    spectator.fighter(spectator.asked.or(spectator.team).or_else(|| self.joined()))
+    spectator.fighter(team)
+  }
+
+  /// The team in which the fighter of the player `id` rises next in a mode of teams: the team that
+  /// he asked last, else the team of his fighter, else, for a spectator, the team of the fighter
+  /// that he was, else the team that a fighter that enters joins, as [`World::intend`] says. It is
+  /// none in another mode, and for an id that the world does not hold.
+  pub fn rising(&self, id: Id) -> Option<Team> {
+    if let Some(fighter) = self.state.fighters.get(&id) {
+      return fighter.asked.or(fighter.team);
+    }
+    let spectator = self.state.spectators.get(&id)?;
+    spectator.asked.or(spectator.team).or_else(|| self.joined())
   }
 }
 

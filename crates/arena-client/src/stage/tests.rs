@@ -1,12 +1,14 @@
 use std::rc::Rc;
 
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 
 use arena_protocol::{
   Answer, Change, Client, Declined, Hello, Lobby, MapId, Member, Mode, Refusal, Room, RoomId, Said,
-  Server, Settings, VERSION, Welcome,
+  Server, Settings, Shared as Sent, VERSION, Welcome,
 };
-use arena_sim::moves::{Id, Intents, Key as Move};
+use arena_sim::map::FIRST;
+use arena_sim::moves::{Id, Intents, Key as Move, Seeded, Team, World};
 use winit::keyboard::{Key, KeyCode, NamedKey, PhysicalKey};
 
 use super::{Showing, Stage};
@@ -856,4 +858,94 @@ fn a_room_created_in_each_mode_plays_it_and_its_creator_changes_the_mode_from_th
     press(&mut stage, &named(KeyCode::Escape, NamedKey::Escape));
     assert!(menu_shows(&stage, "Last Man Standing"));
   }
+}
+
+/// Says whether the menu shows the button of the blue team and of the red team.
+fn team_shown<T: Transport>(stage: &Stage<T>) -> (bool, bool) {
+  (menu_shows(stage, "TEAM: BLUE"), menu_shows(stage, "TEAM: RED"))
+}
+
+/// The menu of a spectator in [`Mode::DeathMatch`] and in [`Mode::LastManStanding`] shows no button
+/// of the team. When the server changes the mode to [`Mode::TeamDeathMatch`], it shows the blue
+/// team, which his fighter would join. A click on it asks the red team: the button shows it at
+/// once, the menu stays open, and the next step sends the ask, which the server keeps. A second
+/// click asks the blue team back. His fighter then enters in the blue team, and he asks the red
+/// team again: the split of the change to [`Mode::CaptureTheFlag`] takes the ask away, and the
+/// button shows the blue team of his fighter.
+#[test]
+fn the_button_of_the_team_asks_the_other_team_and_follows_the_split() {
+  let net = Net::new(Faults::default());
+  let mut stage = Stage::new([700, 500], Net::end(&net), Some("Hi"));
+  let mut now = 0.0;
+  let mut steps = |stage: &mut Stage<End>, count: u32| {
+    for _ in 0..count {
+      now += 0.025;
+      stage.frame(now);
+      net.borrow_mut().step();
+    }
+  };
+  steps(&mut stage, 6);
+  assert!(matches!(stage.showing(), Showing::Menu(..)));
+  assert!(menu_shows(&stage, "Escape, or click CONTINUE !"));
+  assert_eq!(team_shown(&stage), (false, false));
+  let mode = |mode: Mode| net.borrow_mut().world().play(mode);
+  mode(Mode::LastManStanding);
+  steps(&mut stage, 10);
+  assert_eq!(team_shown(&stage), (false, false));
+  mode(Mode::TeamDeathMatch);
+  steps(&mut stage, 10);
+  assert_eq!(team_shown(&stage), (true, false));
+  assert!(menu_shows(&stage, "Escape, or CONTINUE !"));
+  let rising = || net.borrow_mut().world().rising(Id(1));
+  for (team, shown) in [(Team::Red, (false, true)), (Team::Blue, (true, false))] {
+    click(&mut stage, [270.0, 28.0]);
+    assert!(matches!(stage.showing(), Showing::Menu(..)), "{team:?}");
+    assert_eq!(team_shown(&stage), shown, "{team:?}");
+    steps(&mut stage, 4);
+    assert_eq!((team_shown(&stage), rising()), (shown, Some(team)));
+  }
+  click(&mut stage, [106.0, 112.0]);
+  steps(&mut stage, 4);
+  press(&mut stage, &named(KeyCode::Escape, NamedKey::Escape));
+  click(&mut stage, [270.0, 28.0]);
+  steps(&mut stage, 4);
+  let fought = net.borrow_mut().world().fighters()[&Id(1)].team;
+  assert_eq!(
+    (fought, rising(), team_shown(&stage)),
+    (Some(Team::Blue), Some(Team::Red), (false, true))
+  );
+  mode(Mode::CaptureTheFlag);
+  steps(&mut stage, 10);
+  assert_eq!((rising(), team_shown(&stage)), (Some(Team::Blue), (true, false)));
+}
+
+/// The state of a world in [`Mode::TeamDeathMatch`] where the player 1 is a spectator, as the
+/// server sends it after the step 1.
+fn teams_state() -> Heard {
+  let mut world = World::new(FIRST, Seeded::new(1));
+  world.play(Mode::TeamDeathMatch);
+  world.add(Id(1));
+  world.frame();
+  let names = BTreeMap::from([(Id(1), "Hello".to_owned())]);
+  let shared = Sent { world: world.state().clone(), starts: vec![Vec::new()], names };
+  Heard::Message(shared.encode().state(0))
+}
+
+/// In a mode of teams, a click on the button of the team of the menu keeps the menu open, and the
+/// intents of the next step alone carry the ask of the other team.
+#[test]
+fn a_click_on_the_button_of_the_team_sends_the_ask_in_the_intents_of_one_step() {
+  let script = Script::new();
+  script.borrow_mut().heard.push_back(vec![Heard::Opened, joined(), entered(), teams_state()]);
+  let mut stage = Stage::new([700, 500], Rc::clone(&script), Some("Hello"));
+  stage.frame(-0.5 / 40.0);
+  assert!(menu_shows(&stage, "TEAM: BLUE"));
+  click(&mut stage, [270.0, 28.0]);
+  assert!(matches!(stage.showing(), Showing::Menu(..)) && menu_shows(&stage, "TEAM: RED"));
+  let mut sent = Vec::new();
+  for now in [1.5, 2.5] {
+    stage.frame(now / 40.0);
+    sent.push(intents(&script.borrow()).map(|(sequence, intents)| (sequence, intents.team)));
+  }
+  assert_eq!(sent, [Some((2, Some(Team::Red))), Some((3, None))]);
 }

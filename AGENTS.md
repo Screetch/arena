@@ -67,8 +67,16 @@ respawn benched rises in it at the next round. The kills, the deaths and the poi
 points of each team stay with that team, and no rule balances the teams. Each split of the fighters in teams, at a
 start, at a change of the mode or at a change of the map, takes each ask away, since a team that the intents of each
 step held would ask again at once. In DeathMatch and Last Man Standing, an ask changes nothing. The client predicts the
-rise of the fighter of its player in the team that he asked, and keeps the team that he asked last, which no screen
-shows yet. A shot passes through each fighter of the team of its thrower, with no damage, no point and no "HIT!", and a
+rise of the fighter of its player in the team that he asked. In these three modes, the bar of the menu shows the button
+of the team at the left of CONTINUE, `TEAM: BLUE` or `TEAM: RED` with two arrows after it, in blue or in red, and the
+hint `Escape, or CONTINUE !` with no arrow. The button shows the team that the player asks at that step, else the team
+of the next rise of his fighter in the world that the client predicts: the team that he asked last, else the team of his
+fighter, else, for a spectator, the team in which his fighter would enter. A click on it, by the creator or by another
+player, asks the other team and keeps the menu open, and the split of a change of the mode or of the map shows on it. In
+DeathMatch and Last Man Standing, the bar shows no button of the team, and the hint `Escape, or click CONTINUE !` with
+its arrow. A change of the mode while the menu shows adds or takes off the button in the next frame. Strokes draw the
+two arrows in the native and in the web client, since the bold Arial of macOS and of Windows holds no glyph for them. A
+shot passes through each fighter of the team of its thrower, with no damage, no point and no "HIT!", and a
 fighter of a team rises at one of the four spawns of its team, at the left of the map for the blue team and at its right
 for the red team, which the chance of the world chooses. In DeathMatch and Last Man Standing, a fighter has no team and
 rises at one of the `SPAWNS` of `crates/arena-sim`. A kill counts for its killer, and a fall out of the world, a flight
