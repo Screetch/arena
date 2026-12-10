@@ -51,8 +51,14 @@ const fn player(name: &'static str, kills: u32, deaths: u32, points: i64) -> Pla
 fn world(players: &[Player]) -> World<Seeded> {
   let mut world = World::new(FIRST, Seeded::new(1));
   for (player, id) in players.iter().zip(1..) {
-    let asking =
-      Intents { keys: [false; 5], aim: [0.0; 2], button: false, slot: 1, role: player.role };
+    let asking = Intents {
+      keys: [false; 5],
+      aim: [0.0; 2],
+      button: false,
+      slot: 1,
+      role: player.role,
+      team: None,
+    };
     assert!(world.add(Id(id)) && world.intend(Id(id), asking));
   }
   world.frame();

@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use arena_protocol::{STATE_EVERY, Server, Settings, Shared, State, Steps};
 use arena_sim::map::FIRST;
-use arena_sim::moves::{Id, Intents, Placing, Seeded, World};
+use arena_sim::moves::{Id, Intents, Placing, Seeded, Team, World};
 
 use super::{Room, SEED};
 use crate::hall::Do;
@@ -17,7 +17,7 @@ fn steps(sequence: u32, intents: [Intents; 3]) -> Steps {
 
 /// The intents that aim at the x `x`, so that each one differs.
 fn aiming(x: f64) -> Intents {
-  Intents { keys: [false; 5], aim: [x, 1000.0], button: false, slot: 1, role: 1 }
+  Intents { keys: [false; 5], aim: [x, 1000.0], button: false, slot: 1, role: 1, team: None }
 }
 
 /// The sequence that the world applied for the player `id`, and the sequences that wait.
@@ -90,4 +90,28 @@ fn the_world_applies_one_step_of_intents_of_a_player_at_each_step_in_the_order_o
   ticked(&mut room, 4);
   room.take(id, &steps(9, [of(7), of(8), of(9)]));
   assert_eq!((queue(&room, id), intents(&room, id)), ((9, vec![]), of(9)));
+}
+
+/// The steps that the queue drops past its bound give the last team that they ask to the oldest
+/// step that waits, unless it asks one itself, so the world applies each ask of a team that it can.
+#[test]
+fn the_oldest_step_that_waits_takes_the_ask_of_a_team_of_the_steps_that_the_queue_drops() {
+  let asks = |team| Intents { team: Some(team), ..aiming(1.0) };
+  let cases = [
+    (
+      [asks(Team::Blue), asks(Team::Red), aiming(3.0)],
+      Intents { team: Some(Team::Red), ..aiming(3.0) },
+    ),
+    ([asks(Team::Red), aiming(2.0), asks(Team::Blue)], asks(Team::Blue)),
+  ];
+  for (first, applied) in cases {
+    let mut room = room();
+    let id = Id(1);
+    room.enter(id, "One");
+    room.take(id, &steps(3, first));
+    room.take(id, &steps(6, [4.0, 5.0, 6.0].map(aiming)));
+    assert_eq!(queue(&room, id), (0, vec![3, 4, 5, 6]));
+    ticked(&mut room, 1);
+    assert_eq!(intents(&room, id), applied);
+  }
 }

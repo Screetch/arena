@@ -363,7 +363,7 @@ fn each_fighter_shows_the_life_that_the_server_gives_it_and_the_player_his_own_b
   let (mut play, net) = joined([1600, 1000]);
   net.borrow_mut().rise_at(OTHER, 3, SPAWNS[0]);
   let aim = [SPAWNS[0][0] + 100.0, SPAWNS[0][1] - 109.0];
-  let firing = Intents { keys: [false; 5], aim, button: true, slot: 2, role: 3 };
+  let firing = Intents { keys: [false; 5], aim, button: true, slot: 2, role: 3, team: None };
   assert!(net.borrow_mut().world().intend(OTHER, firing));
   play_steps(&mut play, &net, 40);
   let shown = play.frame(play.last.unwrap_or(0.0) + 0.025, Quality::High);
@@ -444,7 +444,8 @@ fn two_clients_that_get_the_same_messages_show_the_same_cells() {
   for step in 0..300 {
     let mut keys = [false; 5];
     keys[Move::Special as usize] = step % 50 == 12;
-    let intents = Intents { keys, aim: [600.0, 1500.0], button: step % 20 < 3, slot: 1, role: 1 };
+    let intents =
+      Intents { keys, aim: [600.0, 1500.0], button: step % 20 < 3, slot: 1, role: 1, team: None };
     assert!(net.borrow_mut().world().intend(OTHER, intents));
     hold(&mut one, step);
     hold(&mut two, step);
@@ -473,7 +474,7 @@ fn killed(name: Option<&str>) -> (Play<End>, Shared<Net>, Intents) {
     net.borrow_mut().name(OTHER, name);
   }
   let aim = [SPAWNS[0][0] + 100.0, SPAWNS[0][1] - 109.0];
-  let firing = Intents { keys: [false; 5], aim, button: true, slot: 2, role: 3 };
+  let firing = Intents { keys: [false; 5], aim, button: true, slot: 2, role: 3, team: None };
   assert!(net.borrow_mut().world().intend(OTHER, firing));
   let mut steps = 0;
   while play.frame(play.last.unwrap_or(0.0), Quality::High).down.is_none() {
@@ -482,6 +483,18 @@ fn killed(name: Option<&str>) -> (Play<End>, Shared<Net>, Intents) {
     assert!(steps < 100, "the fighter of the player dies");
   }
   (play, net, firing)
+}
+
+/// The player asks the red team: the intents of the next step alone carry the ask, and the roster
+/// keeps it as the team that he asked last.
+#[test]
+fn an_ask_of_a_team_goes_in_one_step_and_the_roster_keeps_it() {
+  let (mut play, net) = joined([1600, 1000]);
+  play.choose_team(Team::Red);
+  assert_eq!(play.intents.team, Some(Team::Red));
+  play_steps(&mut play, &net, 1);
+  assert_eq!(play.intents.team, None);
+  assert_eq!(play.roster().map(|roster| roster.team), Some(Some(Team::Red)));
 }
 
 /// The fighter of the player, killed in the role 1 while its player asks the role 2 on the menu,
@@ -746,7 +759,9 @@ fn each_quality_measures_the_same_cells_of_a_busy_frame_at_fewer_points() {
       let aim = [SPAWNS[0][0] + 200.0 * f64::from(k) - 600.0, SPAWNS[0][1] - 100.0];
       let button = (step + k * 3) % 16 < 5;
       let slot = if role == 1 { 3 } else { 1 + u8::from(step % 40 >= 20) };
-      assert!(net.borrow_mut().world().intend(id, Intents { keys, aim, button, slot, role }));
+      assert!(
+        net.borrow_mut().world().intend(id, Intents { keys, aim, button, slot, role, team: None })
+      );
     }
     if step % 30 == 0 {
       let (spray, at) =
@@ -846,7 +861,7 @@ fn the_rows_of_the_board_follow_the_shown_state_of_the_server_and_not_the_predic
   ];
   net.borrow_mut().roster(&members);
   let aim = [SPAWNS[0][0] + 100.0, SPAWNS[0][1] - 109.0];
-  let firing = Intents { keys: [false; 5], aim, button: true, slot: 2, role: 3 };
+  let firing = Intents { keys: [false; 5], aim, button: true, slot: 2, role: 3, team: None };
   assert!(net.borrow_mut().world().intend(OTHER, firing));
   give(&mut play, &named(KeyCode::Tab, NamedKey::Tab), true);
   let (mut ahead, mut last): (bool, Vec<Counted>) = (false, Vec::new());
@@ -906,7 +921,7 @@ fn a_board_of_teams_follows_the_server_and_shows_during_the_pause_alone() {
     ];
     server.roster(&members);
     let aim = [SPAWNS[0][0] + 100.0, SPAWNS[0][1] - 60.0];
-    let firing = Intents { keys: [false; 5], aim, button: true, slot: 2, role: 3 };
+    let firing = Intents { keys: [false; 5], aim, button: true, slot: 2, role: 3, team: None };
     assert!(server.world().intend(OTHER, firing));
   }
   let (mut seconds, mut points) = (Vec::new(), Vec::new());
@@ -1028,7 +1043,7 @@ fn benching(mode: Mode) -> (Play<End>, Shared<Net>) {
     server.world().change(Id(1), arena_sim::moves::Change::Mode(mode));
     server.roster(&members);
     let aim = [SPAWNS[0][0] + 100.0, SPAWNS[0][1] - 60.0];
-    let firing = Intents { keys: [false; 5], aim, button: true, slot: 2, role: 3 };
+    let firing = Intents { keys: [false; 5], aim, button: true, slot: 2, role: 3, team: None };
     assert!(server.world().intend(Id(8), firing));
   }
   (play, net)
@@ -1059,7 +1074,7 @@ fn the_line_of_the_score_follows_the_server_and_the_win_of_a_team_shows_its_note
     server.world().change(Id(1), arena_sim::moves::Change::Mode(Mode::TeamDeathMatch));
     server.world().end_rounds_at(1);
     let aim = [SPAWNS[0][0] + 100.0, SPAWNS[0][1] - 60.0];
-    let firing = Intents { keys: [false; 5], aim, button: true, slot: 2, role: 3 };
+    let firing = Intents { keys: [false; 5], aim, button: true, slot: 2, role: 3, team: None };
     assert!(server.world().intend(OTHER, firing));
   }
   let (mut tallies, mut noted, mut over) = (Vec::new(), None, 0);
@@ -1380,7 +1395,7 @@ fn a_spectator_sees_no_veil_no_hit_no_death_and_no_kill_and_zooms_and_opens_the_
   net.borrow_mut().rise_at(OTHER, 3, SPAWNS[0]);
   net.borrow_mut().rise_at(target, 1, SPAWNS[0]);
   let aim = [SPAWNS[0][0] + 100.0, SPAWNS[0][1] - 109.0];
-  let firing = Intents { keys: [false; 5], aim, button: true, slot: 2, role: 3 };
+  let firing = Intents { keys: [false; 5], aim, button: true, slot: 2, role: 3, team: None };
   assert!(net.borrow_mut().world().intend(OTHER, firing));
   let mut steps = 0;
   loop {

@@ -27,6 +27,38 @@ fn teams(world: &World<Seeded>) -> Vec<(u32, Option<Team>)> {
   world.fighters().iter().map(|(id, fighter)| (id.0, fighter.team)).collect()
 }
 
+/// Asks `team` for the fighter `id` at the next step alone, as a client does.
+fn ask(world: &mut World<Seeded>, id: Id, team: Team) {
+  let intents = world.fighters()[&id].intents();
+  assert!(world.intend(id, Intents { team: Some(team), ..intents }));
+}
+
+/// A world in `mode` with the fighters 1 and 2 of the role 1: blue and red in a mode of teams.
+fn pair(mode: Mode) -> World<Seeded> {
+  let mut world = World::new(FIRST, Seeded::new(1));
+  world.play(mode);
+  fighting(&mut world, ME, 1);
+  fighting(&mut world, Id(2), 1);
+  world
+}
+
+/// Puts the fighter `id` out of the world through its bottom and plays steps until it rises:
+/// gives its team at the step before its rise, and its team and its feet at its rise.
+fn fall_and_rise(world: &mut World<Seeded>, id: Id) -> (Option<Team>, Option<Team>, [f64; 2]) {
+  world.state.fighters.get_mut(&id).expect("the fighter stands").y = 99_999.0;
+  let mut fell = false;
+  for _ in 0..2000 {
+    let before = world.fighters()[&id].team;
+    world.frame();
+    let fighter = &world.fighters()[&id];
+    if fell && fighter.life != 0 {
+      return (before, fighter.team, [fighter.x, fighter.y]);
+    }
+    fell |= fighter.life == 0;
+  }
+  panic!("the fighter {id:?} never rose");
+}
+
 /// In a mode of teams, a fighter that enters joins the team with fewer fighters, and the blue team
 /// on a tie, from the first fighter of a new world on.
 #[test]
@@ -80,7 +112,7 @@ fn a_change_to_a_mode_of_teams_splits_the_fighters_in_their_order_of_entry() {
 /// its kill.
 #[test]
 fn a_shot_strikes_a_foe_and_passes_through_a_fighter_of_its_team() {
-  let strike = |near: Id, far: Id| {
+  let strike = |near: Id, far: Id, asked: bool| {
     let mut world = World::new(FIRST, Seeded::new(1));
     world.play(Mode::TeamDeathMatch);
     fighting(&mut world, ME, 3);
@@ -90,6 +122,9 @@ fn a_shot_strikes_a_foe_and_passes_through_a_fighter_of_its_team() {
     me.intents = Intents { slot: 2, button: true, aim: [950.0, 1700.0], ..me.intents };
     placed(&mut world, near, [900.0, 1749.0]);
     placed(&mut world, far, [4450.0, 1569.0]);
+    if asked {
+      ask(&mut world, ME, Team::Red);
+    }
     assert_eq!(teams(&world), [(1, BLUE), (2, RED), (3, BLUE)]);
     let (mut changes, mut hits) = (Vec::new(), 0);
     for step in 1..=60 {
@@ -106,9 +141,83 @@ fn a_shot_strikes_a_foe_and_passes_through_a_fighter_of_its_team() {
     let points: Vec<i64> = world.fighters().values().map(|fighter| fighter.points).collect();
     (changes, hits, points)
   };
-  assert_eq!(strike(Id(3), Id(2)), (Vec::new(), 0, vec![0, 0, 0]));
   let struck = [5, 9, 13, 17, 21, 25, 29, 33, 37, 41].map(|step| (step, 2, (41 - step) / 4 * 10));
-  assert_eq!(strike(Id(2), Id(3)), (struck.to_vec(), 10, vec![100, -50, 0]));
+  for asked in [false, true] {
+    assert_eq!(strike(Id(3), Id(2), asked), (Vec::new(), 0, vec![0, 0, 0]), "{asked}");
+    assert_eq!(strike(Id(2), Id(3), asked), (struck.to_vec(), 10, vec![100, -50, 0]), "{asked}");
+  }
+}
+
+/// In [`Mode::TeamDeathMatch`], the blue fighter 1 asks the red team: it stays blue while it plays
+/// and while it is down, and rises in the red team at a spawn of that team, with its death and its
+/// points, while the points of each team stay with that team. Its player then asks the blue team,
+/// then the red team, its own: that ask ends the ask before it, and its next rise keeps it red.
+#[test]
+fn an_asked_team_takes_the_fighter_at_its_next_rise_and_an_ask_of_its_own_team_ends_it() {
+  let mut world = pair(Mode::TeamDeathMatch);
+  world.state.team_points = TeamPoints { blue: 30, red: 10 };
+  ask(&mut world, ME, Team::Red);
+  for _ in 0..10 {
+    world.frame();
+  }
+  assert_eq!(world.fighters()[&ME].team, BLUE);
+  assert_eq!(fall_and_rise(&mut world, ME), (BLUE, RED, [3400.0, 1799.0]));
+  let me = &world.fighters()[&ME];
+  assert_eq!((me.deaths, me.points), (1, -50));
+  assert_eq!(world.state().team_points(), TeamPoints { blue: 30, red: 10 });
+  ask(&mut world, ME, Team::Blue);
+  ask(&mut world, ME, Team::Red);
+  assert_eq!(fall_and_rise(&mut world, ME), (RED, RED, [3250.0, 949.0]));
+}
+
+/// During the pause that a change of the map starts, which splits the fighter 1 in the red team,
+/// its player asks the blue team: the fighter stays red through the pause, and comes back blue at
+/// a spawn of the blue team at the step that starts the next round.
+#[test]
+fn an_ask_during_the_pause_takes_the_fighter_to_its_team_at_the_next_round() {
+  let mut world = pair(Mode::TeamDeathMatch);
+  world.change(Id(2), Change::Map(FIRST));
+  ask(&mut world, ME, Team::Blue);
+  let mut steps = 0;
+  loop {
+    steps += 1;
+    let before = world.fighters()[&ME].team;
+    if world.frame().contains(&Start::Round) {
+      break;
+    }
+    assert_eq!(before, RED, "step {steps}");
+  }
+  let me = &world.fighters()[&ME];
+  assert_eq!((steps, me.team, [me.x, me.y]), (20 * FPS, BLUE, [1140.0, 949.0]));
+}
+
+/// The split at a change of the mode and at a change of the map takes away each ask: the blue
+/// fighter 3 asks the red team, the split keeps it blue, and its next rise, at the end of the
+/// pause of the change of the map too, keeps it blue.
+#[test]
+fn the_split_of_the_fighters_takes_away_each_ask() {
+  for (named, change) in [("mode", Change::Mode(Mode::CaptureTheFlag)), ("map", Change::Map(FIRST))]
+  {
+    let mut world = pair(Mode::TeamDeathMatch);
+    fighting(&mut world, Id(3), 1);
+    ask(&mut world, Id(3), Team::Red);
+    world.frame();
+    world.change(ME, change);
+    assert_eq!(teams(&world), [(1, RED), (2, BLUE), (3, BLUE)]);
+    assert_eq!(fall_and_rise(&mut world, Id(3)), (BLUE, BLUE, [1140.0, 949.0]), "{named}");
+  }
+}
+
+/// In [`Mode::DeathMatch`] and in [`Mode::LastManStanding`], an ask of a team changes nothing: the
+/// fighter 1 rises with no team, after its fall in the first, and at the next round that its fall
+/// ends in the second.
+#[test]
+fn an_ask_of_a_team_changes_nothing_in_a_mode_with_no_team() {
+  for mode in [Mode::DeathMatch, Mode::LastManStanding] {
+    let mut world = pair(mode);
+    ask(&mut world, ME, Team::Red);
+    assert_eq!(fall_and_rise(&mut world, ME).1, None, "{mode:?}");
+  }
 }
 
 /// A blue and a red fighter leave the world through its bottom at the steps 1, 121 and 241: each

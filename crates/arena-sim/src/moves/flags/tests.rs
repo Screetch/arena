@@ -60,10 +60,10 @@ fn home() -> Vec<Flag> {
 /// A red fighter runs to the blue flag and takes it at the step 18, while a blue fighter stands on
 /// its own flag and a red fighter with no life lies on it, and neither takes it, nor does a
 /// spectator. The carrier captures it in the red base at the step 60, which gives 1 point to the
-/// red team. The blue fighter takes the red flag at the step 70, keeps it when it asks another
-/// role, and its fall returns it at the step 80. The red fighter takes the blue flag again at the
-/// step 90, and its leave returns it at the step 100. A world from a copy of the state at the step
-/// 50 gives the same steps and the same state.
+/// red team. The blue fighter takes the red flag at the step 70, keeps it and its team when its
+/// player asks another role and the red team, and its fall returns it at the step 80. The red
+/// fighter takes the blue flag again at the step 90, and its leave returns it at the step 100. A
+/// world from a copy of the state at the step 50 gives the same steps and the same state.
 #[test]
 fn a_foe_takes_carries_and_captures_the_flag_and_its_death_or_its_leave_returns_it() {
   let fighters =
@@ -83,9 +83,10 @@ fn a_foe_takes_carries_and_captures_the_flag_and_its_death_or_its_leave_returns_
       }
       70 => placed(world, Id(2), [4600.0, 1619.0]),
       75 => {
-        let asked = Intents { role: 3, ..world.fighters()[&Id(2)].intents() };
+        let asked = Intents { role: 3, team: Some(RED), ..world.fighters()[&Id(2)].intents() };
         assert!(world.intend(Id(2), asked));
       }
+      79 => assert_eq!(world.fighters()[&Id(2)].team, Some(BLUE)),
       80 => world.state.fighters.get_mut(&Id(2)).expect("it stands").y = 99_999.0,
       90 => placed(world, Id(1), [330.0, 1799.0]),
       100 => assert!(world.remove(Id(1))),

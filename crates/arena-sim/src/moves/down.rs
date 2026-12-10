@@ -68,12 +68,16 @@ impl<C: Chance> Turn<'_, C> {
 }
 
 impl Fighter {
-  /// Puts the fighter at a spawn of its team, else at one of the [`SPAWNS`], which `chance`
-  /// chooses, in the role that its intents ask, from 1 to 3, else in its own, with its full life,
-  /// the energy of a rise, the first weapon of its role, no last hitter and its protection.
+  /// Puts the fighter in the team that its player asked last, else in its own, at a spawn of that
+  /// team, else at one of the [`SPAWNS`], which `chance` chooses, in the role that its intents ask,
+  /// from 1 to 3, else in its own, with its full life, the energy of a rise, the first weapon of
+  /// its role, no last hitter and its protection.
   pub(super) fn rise(&mut self, chance: &mut impl Chance) {
     if ROLES.contains(&self.intents.role) {
       self.role = self.intents.role;
+    }
+    if let Some(team) = self.asked.take() {
+      self.team = Some(team);
     }
     let spawns = self.team.map_or(&SPAWNS[..], Team::spawns);
     let [x, y] = spawns[spawn(chance.chance(), spawns.len())];

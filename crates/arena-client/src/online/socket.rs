@@ -407,7 +407,7 @@ mod tests {
   fn picked(menu: &mut Menu, session: &Session<Socket>, at: [f64; 2]) -> Option<Picked> {
     let (me, players) = session.roster().expect("the player is in a room");
     let mode = session.mode().expect("the player is in a room");
-    let roster = Roster { me, players, role: 1, mode };
+    let roster = Roster { me, players, role: 1, team: None, mode };
     menu.press(at, roster);
     menu.release(at, roster, &mut Options::default())
   }
@@ -500,7 +500,7 @@ mod tests {
     for &key in keys {
       held[key as usize] = true;
     }
-    Intents { keys: held, aim, button, slot, role }
+    Intents { keys: held, aim, button, slot, role, team: None }
   }
 
   /// Two players join under the names of `players`, as spectators, and `seat` puts their fighters
@@ -734,7 +734,7 @@ mod tests {
     sessions[1].join("Target", true);
     heeded(&mut sessions, |sessions| sessions.iter().all(|session| names(session).len() == 2));
     let aim = side_by_side(&mut sessions);
-    let firing = Intents { keys: [false; 5], aim, button: true, slot: 2, role: 3 };
+    let firing = Intents { keys: [false; 5], aim, button: true, slot: 2, role: 3, team: None };
     let still = Intents { button: false, slot: 1, role: 1, ..firing };
     let end = Instant::now() + LIMIT;
     let (mut first, mut after, mut plays) = (None, 0, 0);

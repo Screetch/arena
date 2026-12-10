@@ -85,6 +85,7 @@ fn idle() -> Intents {
     button: false,
     slot: 1,
     role: 1,
+    team: None,
   }
 }
 
@@ -115,7 +116,7 @@ fn brawl(step: u32, role: u8) -> Intents {
   keys[Key::Up as usize] = step % 40 == 10;
   keys[Key::Special as usize] = step % 50 == 12;
   let slot = u8::try_from(step / 70 % 3 + 1).expect("a slot is under 4");
-  Intents { keys, aim: [600.0, 1500.0], button: step % 20 < 3, slot, role }
+  Intents { keys, aim: [600.0, 1500.0], button: step % 20 < 3, slot, role, team: None }
 }
 
 /// Plays one step of the client with `intents`, then one step of the server.
@@ -519,7 +520,7 @@ fn the_end_of_a_round_logs_the_win_and_shows_each_fighter_at_once_where_it_rose(
   }
   let mut session = seen(&net, 10);
   let aim = [SPAWNS[0][0] + 100.0, SPAWNS[0][1] - 109.0];
-  let firing = Intents { keys: [false; 5], aim, button: true, slot: 2, role: 3 };
+  let firing = Intents { keys: [false; 5], aim, button: true, slot: 2, role: 3, team: None };
   let mut won = false;
   for _ in 0..1400 {
     play(&mut session, &net, firing);
@@ -562,7 +563,7 @@ fn the_predicted_fighter_of_the_player_shows_at_the_point_where_the_server_raise
   }
   let mut session = seen(&net, 10);
   let aim = [SPAWNS[0][0] + 100.0, SPAWNS[0][1] - 109.0];
-  let firing = Intents { keys: [false; 5], aim, button: true, slot: 2, role: 3 };
+  let firing = Intents { keys: [false; 5], aim, button: true, slot: 2, role: 3, team: None };
   let mut wounded = false;
   for step in 0..1400 {
     play(&mut session, &net, firing);
@@ -577,6 +578,36 @@ fn the_predicted_fighter_of_the_player_shows_at_the_point_where_the_server_raise
     wounded = other.life < other.most();
   }
   panic!("the round ends");
+}
+
+/// In [`Mode::TeamDeathMatch`], the player of the blue fighter asks the red team during the pause
+/// that a change of the map starts, on a link with a delay. The client shows his fighter red at
+/// the end of the pause from its own prediction, before the server, which raises it red later at
+/// the same point, as the client predicted.
+#[test]
+fn the_client_predicts_the_rise_of_its_fighter_in_the_team_that_its_player_asked() {
+  let net = Net::new(Faults { delay: 6, spread: 0, loss: 0.0 });
+  net.borrow_mut().world().play(Mode::TeamDeathMatch);
+  let mut session = seen(&net, 20);
+  assert_eq!(server(&net, ME).team, Some(Team::Blue));
+  net.borrow_mut().world().change(ME, Change::Map(FIRST));
+  play(&mut session, &net, Intents { team: Some(Team::Red), ..idle() });
+  let mut predicted = None;
+  for step in 1..1000 {
+    play(&mut session, &net, idle());
+    let mine = session.me().expect("the fighter of the client");
+    if mine.team == Some(Team::Red) && predicted.is_none() {
+      predicted = Some((step, [mine.x, mine.y], server(&net, ME).team));
+    }
+    let theirs = server(&net, ME);
+    if theirs.team == Some(Team::Red) {
+      let decided = (step, Some((794, [theirs.x, theirs.y], Some(Team::Blue))));
+      assert_eq!((step, predicted), decided);
+      assert_eq!(step, 799);
+      return;
+    }
+  }
+  panic!("the server raises the fighter in the red team");
 }
 
 /// The server changes the mode of the room for the player, with no kill: the log shows the line of
@@ -904,7 +935,7 @@ fn bomber(far: f64, at: [f64; 2], step: u32, thrown: &mut Option<u32>) -> Intent
     thrown.get_or_insert(step);
   }
   let button = thrown.is_some_and(|first| step < first + 3);
-  Intents { keys, aim: [at[0], at[1] - 150.0], button, slot: 3, role: 1 }
+  Intents { keys, aim: [at[0], at[1] - 150.0], button, slot: 3, role: 1, team: None }
 }
 
 /// A fighter that a bomb stuns while its player holds a key of a run, then the other, and moves
@@ -1303,7 +1334,7 @@ fn strike(
     }
     session.hear();
     let before = lives(session);
-    session.step(Intents { keys: [false; 5], aim, button, slot: 2, role: 3 });
+    session.step(Intents { keys: [false; 5], aim, button, slot: 2, role: 3, team: None });
     let fell = lives(session).iter().zip(&before).any(|(after, before)| after < before);
     let at = fell.then(|| predicted(session).state().step());
     net.borrow_mut().step();

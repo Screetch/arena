@@ -116,7 +116,7 @@ impl Net {
   /// of a head. A test that needs two fighters at one place puts them there this way.
   pub(crate) fn rise_at(&mut self, id: Id, role: u8, spawn: [f64; 2]) {
     let aim = [spawn[0] + 100.0, spawn[1] - 109.0];
-    let asking = Intents { keys: [false; 5], aim, button: false, slot: 1, role };
+    let asking = Intents { keys: [false; 5], aim, button: false, slot: 1, role, team: None };
     for tries in 0.. {
       assert!(tries < 200, "the fighter {id:?} rises at {spawn:?}");
       if self.world.fighters().get(&id).is_some_and(|one| (one.x - spawn[0]).abs() < 0.5) {

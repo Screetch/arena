@@ -8,7 +8,7 @@ use crate::map::FIRST;
 const WATCHER: Id = Id(9);
 
 fn asking(role: u8) -> Intents {
-  Intents { keys: [false; 5], aim: [0.0; 2], button: false, slot: 1, role }
+  Intents { keys: [false; 5], aim: [0.0; 2], button: false, slot: 1, role, team: None }
 }
 
 /// A world in `mode` with the fighters `fighters`, each of the role 1, then the spectator
@@ -207,6 +207,47 @@ fn a_spectator_who_asks_no_role_stays_one_and_the_new_round_counts_his_kills_aga
     assert_eq!((watcher.kills, watcher.deaths, watcher.points), (counted.0, counted.1, -50));
     assert_eq!(watcher.benched(), None, "{mode:?}");
   }
+}
+
+/// In [`Mode::TeamDeathMatch`], a spectator asks the blue team and stays a spectator, then asks
+/// the role 2: his fighter enters in the blue team, though the red team has fewer fighters. In
+/// [`Mode::DeathMatch`], the same asks give a fighter with no team.
+#[test]
+fn a_spectator_who_asks_a_team_and_a_role_enters_in_that_team() {
+  for (mode, team, x) in
+    [(Mode::TeamDeathMatch, Some(Team::Blue), 1140.0), (Mode::DeathMatch, None, 3250.0)]
+  {
+    let mut world = world(mode, 3);
+    assert!(world.intend(WATCHER, Intents { team: Some(Team::Blue), ..asking(0) }));
+    world.frame();
+    assert!(world.spectators().contains_key(&WATCHER), "{mode:?}");
+    assert!(world.intend(WATCHER, asking(2)));
+    world.frame();
+    let fighter = &world.fighters()[&WATCHER];
+    assert_eq!((fighter.role, fighter.team, fighter.x), (2, team, x), "{mode:?}");
+  }
+}
+
+/// In [`Mode::TeamDeathMatchNoRespawn`], the player of the blue fighter 1 asks the red team, and
+/// his fighter falls: it stays benched in the blue team until the next round, which the fall of
+/// the fighter 3, the last of the blue team, starts. At that round, his fighter rises in the red
+/// team.
+#[test]
+fn a_benched_player_rises_at_the_next_round_in_the_team_that_he_asked() {
+  let mut world = world(Mode::TeamDeathMatchNoRespawn, 3);
+  assert!(world.remove(WATCHER));
+  let intents = world.fighters()[&Id(1)].intents();
+  assert!(world.intend(Id(1), Intents { team: Some(Team::Red), ..intents }));
+  fall(&mut world, 1);
+  for _ in 0..100 {
+    world.frame();
+  }
+  let benched = &world.spectators()[&Id(1)];
+  assert_eq!((benched.benched(), benched.team()), (Some(1), Some(Team::Blue)));
+  fall(&mut world, 3);
+  to_the_next_round(&mut world);
+  let fighter = &world.fighters()[&Id(1)];
+  assert_eq!((fighter.team, fighter.x), (Some(Team::Red), 3400.0));
 }
 
 /// A change of the mode takes away the role and the team of a fighter that a mode with no respawn

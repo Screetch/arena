@@ -216,7 +216,9 @@ impl Room {
 
 impl Queue {
   /// Takes each step of `steps` after the last that waits or that the world applied, and drops the
-  /// oldest steps past [`WAITING`].
+  /// oldest steps past [`WAITING`]. The oldest step that waits then takes the last team that the
+  /// dropped steps asked, unless it asks one itself, since an ask of a team comes at one step
+  /// alone.
   fn take(&mut self, steps: &Steps) {
     let last = self.waiting.back().map_or(self.applied, |&(sequence, _)| sequence);
     let fresh: Vec<(u32, Intents)> = (0..=steps.sequence)
@@ -226,7 +228,10 @@ impl Queue {
       .collect();
     self.waiting.extend(fresh.into_iter().rev());
     let over = self.waiting.len().saturating_sub(WAITING);
-    self.waiting.drain(..over);
+    let dropped = self.waiting.drain(..over).rev().find_map(|(_, intents)| intents.team);
+    if let Some((_, oldest)) = self.waiting.front_mut() {
+      oldest.team = oldest.team.or(dropped);
+    }
   }
 }
 
