@@ -249,13 +249,14 @@ impl<C> State<C> {
 }
 
 impl Fighter {
-  /// Comes back as a new fighter of its role and of its team that rises, with its points, and with
+  /// Comes back as a new fighter of its role and of its team that rises, in the team that its
+  /// player asked last as [`Fighter::rise`] says, with its points, and with
   /// its kills and its deaths unless `tallies` sets them to 0. It keeps its intents and the keys
   /// and the button that the pause let go, so a key that it holds plays nothing again, and it takes
   /// the weapon that it asks only once it asks another, as after a death.
   fn renew(&mut self, tallies: bool, chance: &mut impl Chance) {
     let (intents, held, numb) = (self.intents, self.held, self.numb);
-    let (team, entry, points) = (self.team, self.entry, self.points);
+    let (team, asked, entry, points) = (self.team, self.asked, self.entry, self.points);
     let (kills, deaths) = if tallies { (0, 0) } else { (self.kills, self.deaths) };
     let dropped = Some(intents.slot);
     *self = Self {
@@ -267,6 +268,7 @@ impl Fighter {
       held,
       numb,
       dropped,
+      asked,
       entry,
       ..Self::new(self.role)
     };

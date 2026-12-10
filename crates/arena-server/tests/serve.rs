@@ -244,6 +244,7 @@ fn still(role: u8) -> Intents {
     button: false,
     slot: 1,
     role,
+    team: None,
   }
 }
 
@@ -309,6 +310,7 @@ fn running() -> Intents {
     button: false,
     slot: 1,
     role: 1,
+    team: None,
   }
 }
 
@@ -658,7 +660,7 @@ async fn one_fires_at_the_other_and_both_see_the_same_hit() {
   let target = joined(&mut two, "Two").await;
   let side = paired((&mut one, shooter), (&mut two, target), RoomId(1)).await;
   let aim = aimed(&side, shooter);
-  let firing = Intents { keys: [false; 5], aim, button: true, slot: 2, role: 3 };
+  let firing = Intents { keys: [false; 5], aim, button: true, slot: 2, role: 3, team: None };
   send(&mut one, &Client::Intents(Steps { sequence: 2, intents: [firing; REPEATS] })).await;
   let hurt = |state: &State| fighters(&state.shared).get(&target).is_some_and(|it| it.life < 100);
   let (first, second) = tokio::join!(until(&mut one, hurt), until(&mut two, hurt));
@@ -707,7 +709,7 @@ async fn one_kills_the_other_which_rises_100_steps_later_and_both_see_the_same_s
   let target = joined(&mut two, "Two").await;
   let side = paired((&mut one, shooter), (&mut two, target), RoomId(1)).await;
   let aim = aimed(&side, shooter);
-  let firing = Intents { keys: [false; 5], aim, button: true, slot: 2, role: 3 };
+  let firing = Intents { keys: [false; 5], aim, button: true, slot: 2, role: 3, team: None };
   let still = Intents { button: false, slot: 1, role: 1, ..firing };
   let (shot, dead) =
     tokio::join!(mourned(&mut one, firing, target), mourned(&mut two, still, target));
@@ -743,7 +745,7 @@ async fn a_fighter_keeps_its_role_until_it_rises_in_the_role_that_its_player_ask
   let target = joined(&mut two, "Two").await;
   let side = paired((&mut one, shooter), (&mut two, target), RoomId(1)).await;
   let aim = aimed(&side, shooter);
-  let firing = Intents { keys: [false; 5], aim, button: true, slot: 2, role: 3 };
+  let firing = Intents { keys: [false; 5], aim, button: true, slot: 2, role: 3, team: None };
   let asking = Intents { button: false, slot: 1, role: 2, ..firing };
   let (shot, dead) =
     tokio::join!(mourned(&mut one, firing, target), mourned(&mut two, asking, target));
@@ -789,7 +791,7 @@ async fn a_fighter_whose_player_asks_the_spectator_becomes_one_in_place_of_its_r
   let target = joined(&mut two, "Two").await;
   let side = paired((&mut one, shooter), (&mut two, target), RoomId(1)).await;
   let aim = aimed(&side, shooter);
-  let firing = Intents { keys: [false; 5], aim, button: true, slot: 2, role: 3 };
+  let firing = Intents { keys: [false; 5], aim, button: true, slot: 2, role: 3, team: None };
   let watching = Intents { button: false, slot: 1, role: 0, ..firing };
   let (_, seen) =
     tokio::join!(benched(&mut one, firing, target), benched(&mut two, watching, target));
@@ -817,6 +819,7 @@ fn walking(sequence: u32) -> Intents {
     button: false,
     slot: 1,
     role: 1,
+    team: None,
   }
 }
 
@@ -898,7 +901,7 @@ async fn a_fighter_that_reaches_the_limit_of_kills_of_the_room_wins_the_round() 
   entered(&mut two, &Client::Join(RoomId(1))).await;
   let side = paired((&mut one, shooter), (&mut two, target), RoomId(1)).await;
   let (aim, x) = (aimed(&side, shooter), fighters(&side.shared)[&shooter].x);
-  let firing = Intents { keys: [false; 5], aim, button: true, slot: 2, role: 3 };
+  let firing = Intents { keys: [false; 5], aim, button: true, slot: 2, role: 3, team: None };
   send(&mut one, &Client::Intents(Steps { sequence: 2, intents: [firing; REPEATS] })).await;
   let mut seen = BTreeMap::new();
   let dying = async {
@@ -1176,7 +1179,7 @@ async fn a_change_of_the_mode_or_of_the_map_by_the_creator_keeps_the_kills_and_s
   entered(&mut two, &Client::Join(RoomId(1))).await;
   let side = paired((&mut one, creator), (&mut two, other), RoomId(1)).await;
   let aim = aimed(&side, creator);
-  let firing = Intents { keys: [false; 5], aim, button: true, slot: 2, role: 3 };
+  let firing = Intents { keys: [false; 5], aim, button: true, slot: 2, role: 3, team: None };
   send(&mut one, &Client::Intents(Steps { sequence: 2, intents: [firing; REPEATS] })).await;
   until(&mut one, |state| fighters(&state.shared)[&creator].kills == 1).await;
   let changes = [
@@ -1332,7 +1335,7 @@ async fn a_spectator_waits(mode: Mode, pause: u64, teams: bool) {
   let (three, bench) = watcher(address, "Three", 2).await;
   kept(three);
   until(&mut one, |state| spectators(state).contains(&bench)).await;
-  let firing = Intents { keys: [false; 5], aim, button: true, slot: 2, role: 3 };
+  let firing = Intents { keys: [false; 5], aim, button: true, slot: 2, role: 3, team: None };
   let (dead, _) = felled(&mut one, firing, other, &[bench]).await;
   assert!((1..=pause).contains(&u64::from(dead.shared.world.seconds_left())));
   let risen = until(&mut one, |state| {
@@ -1417,7 +1420,7 @@ async fn a_fighter_of_last_man_standing_watches_after_its_death_and_rises_in_its
   kept(three);
   send(&mut one, &Client::Change(Change::Mode(Mode::LastManStanding))).await;
   until(&mut one, |state| lines(state).contains(&Line::ChangedMode(creator))).await;
-  let firing = Intents { keys: [false; 5], aim, button: true, slot: 2, role: 3 };
+  let firing = Intents { keys: [false; 5], aim, button: true, slot: 2, role: 3, team: None };
   let (_, sent) = felled(&mut one, firing, other, &[]).await;
   send(&mut one, &Client::Intents(Steps { sequence: sent + 1, intents: [still(2); REPEATS] }))
     .await;
@@ -1461,7 +1464,7 @@ async fn the_card_of_the_spectator_keeps_a_spectator_and_benches_a_fighter_at_th
   let (three, idle) = watcher(address, "Three", 0).await;
   kept(three);
   until(&mut one, |state| spectators(state).contains(&idle)).await;
-  let firing = Intents { keys: [false; 5], aim, button: true, slot: 2, role: 3 };
+  let firing = Intents { keys: [false; 5], aim, button: true, slot: 2, role: 3, team: None };
   let (_, sent) = felled(&mut one, firing, other, &[idle]).await;
   send(&mut one, &Client::Intents(Steps { sequence: sent + 1, intents: [still(0); REPEATS] }))
     .await;

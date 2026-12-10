@@ -40,7 +40,7 @@ fn players(count: usize) -> Vec<Member> {
 }
 
 fn roster(players: &[Member], me: u32) -> Roster<'_> {
-  Roster { me: Id(me), players, role: 1, mode: Mode::DeathMatch }
+  Roster { me: Id(me), players, role: 1, team: None, mode: Mode::DeathMatch }
 }
 
 fn parts(menu: &Menu, roster: Roster<'_>, options: Options) -> Vec<Part> {

@@ -22,7 +22,8 @@ fn create() -> Vec<u8> {
 }
 
 fn still() -> Vec<u8> {
-  let intents = Intents { keys: [false; 5], aim: [0.0, 0.0], button: false, slot: 1, role: 1 };
+  let intents =
+    Intents { keys: [false; 5], aim: [0.0, 0.0], button: false, slot: 1, role: 1, team: None };
   Client::Intents(Steps { sequence: 1, intents: [intents; 3] }).encode()
 }
 

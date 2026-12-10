@@ -70,7 +70,7 @@ fn me(world: &World<Seeded>) -> &Fighter {
 /// at [`START`] and with no rise, so that a test places it where it wants.
 pub(super) fn fighting(world: &mut World<Seeded>, id: Id, role: u8) {
   let aim = [START[0] + 100.0, START[1] - 60.0];
-  let asking = Intents { keys: [false; 5], aim, button: false, slot: 1, role };
+  let asking = Intents { keys: [false; 5], aim, button: false, slot: 1, role, team: None };
   assert!(world.add(id) && world.intend(id, asking), "the player {id:?} enters once");
   let fighter = world.entering(id);
   world.state.fighters.insert(id, fighter);
@@ -908,6 +908,7 @@ fn brawl(id: u32, step: u32) -> Intents {
     button: step % 20 < 3 + id,
     slot: u8::try_from(slot).expect("a slot is under 4"),
     role: u8::try_from(role).expect("a role is under 4"),
+    team: None,
   }
 }
 
@@ -961,8 +962,14 @@ fn two_worlds_that_get_the_same_intents_stay_equal() {
 fn the_order_of_the_ids_rules_each_step_and_not_the_order_of_adding() {
   let duel = |ids: [Id; 2]| {
     let mut world = World::new(FIRST, Seeded::new(3));
-    let intents =
-      Intents { keys: [false; 5], aim: [900.0, 1700.0], button: true, slot: 2, role: 3 };
+    let intents = Intents {
+      keys: [false; 5],
+      aim: [900.0, 1700.0],
+      button: true,
+      slot: 2,
+      role: 3,
+      team: None,
+    };
     for id in ids {
       fighting(&mut world, id, 3);
       assert!(world.intend(id, intents));

@@ -39,6 +39,7 @@ fn intents(id: u32, step: u32) -> Intents {
     button: (step + id) % 16 < 8,
     slot: u8::try_from((step / 60 + id) % 3 + 1).expect("a key of a weapon is under 4"),
     role: role(id),
+    team: None,
   }
 }
 
@@ -228,6 +229,20 @@ fn the_shared_part_that_the_server_encodes_once_gives_the_state_of_each_client()
   }
 }
 
+/// The intents of each step carry the team that the player asks at that step, after his role:
+/// 0 for none, else 1 and the team, 0 for blue and 1 for red.
+#[test]
+fn the_intents_carry_the_team_that_a_step_asks() {
+  for (team, asked) in [(None, &[0][..]), (Some(Team::Blue), &[1, 0]), (Some(Team::Red), &[1, 1])] {
+    let step = Intents { keys: [false; 5], aim: [0.0; 2], button: false, slot: 1, role: 2, team };
+    let message = Client::Intents(Steps { sequence: 1, intents: [step; 3] });
+    let one = [&[0; 22][..], &[1, 2], asked].concat();
+    let bytes = message.encode();
+    assert_eq!(bytes, [&[1, 1][..], &one, &one, &one].concat(), "{team:?}");
+    assert_eq!(Client::decode(&bytes), Ok(message), "{team:?}");
+  }
+}
+
 #[test]
 fn a_hello_or_a_welcome_of_another_version_gives_that_version_and_no_more() {
   let other = VERSION + 1;
@@ -280,7 +295,7 @@ fn the_format_of_this_version_keeps_its_bytes() {
   let (clients, servers) = messages();
   bytes.extend(clients.iter().flat_map(Client::encode));
   bytes.extend(servers.iter().filter(|m| !matches!(m, Server::State(_))).flat_map(Server::encode));
-  assert_eq!((VERSION, digest(&bytes)), (25, 0x9b97_9f0f_c74c_f637));
+  assert_eq!((VERSION, digest(&bytes)), (26, 0x304e_b840_a1ff_9e40));
 }
 
 #[test]

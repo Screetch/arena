@@ -1058,7 +1058,13 @@ mod tests {
   type Felt = fn(&mut Menu, &mut Seat);
 
   fn roster(room: &Seat) -> Roster<'_> {
-    Roster { me: Player(room.me), players: &room.players, role: room.role, mode: Mode::DeathMatch }
+    Roster {
+      me: Player(room.me),
+      players: &room.players,
+      role: room.role,
+      team: None,
+      mode: Mode::DeathMatch,
+    }
   }
 
   /// The events that the test of the parts that the menu draws again plays first, in their order.

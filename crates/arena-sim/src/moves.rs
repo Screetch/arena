@@ -127,6 +127,11 @@ pub struct Intents {
   /// which it takes then with the first weapon of the role, or 0, the spectator, which its player
   /// becomes in place of that rise, as [`Spectator`] says. A value over 3 changes nothing.
   pub role: u8,
+  /// The team that its player asks at this step alone, which [`World::intend`] takes in a mode of
+  /// teams: the fighter rises in that team at its next rise, as for its role. It is an event of
+  /// one step and not a state of each step, since the split of the fighters in teams takes each
+  /// ask away, as [`World::play`] says, and an ask that each step held would come back at once.
+  pub team: Option<Team>,
 }
 
 /// The animation that the moves ask of the body of a fighter.
@@ -263,8 +268,9 @@ pub struct Fighter {
   /// [`Fighter::score`] gives its whole points.
   pub points: i64,
   /// Its team in a mode of teams, and none in another mode. It keeps its team until the world
-  /// splits its fighters again, as [`World::play`] says. No shot of the fighter strikes a fighter
-  /// of its team.
+  /// splits its fighters again, as [`World::play`] says, or until its next rise after its player
+  /// asked the other team, as [`World::intend`] says. No shot of the fighter strikes a fighter of
+  /// its team.
   pub team: Option<Team>,
   /// The steps until it can jump in the air again.
   pub air_jump_wait: u32,
@@ -314,6 +320,9 @@ pub struct Fighter {
   /// The key of a weapon that it asked while it was down, which it does not take until it asks
   /// another.
   dropped: Option<u8>,
+  /// The team that its player asked last, which it takes at its next rise, unless the world
+  /// splits its fighters again before it.
+  asked: Option<Team>,
   /// Its rank of entry in its world: a fighter that enters takes a rank over each that stands.
   entry: u64,
 }
@@ -463,9 +472,8 @@ const WEAPONS: [Weapon; 10] = [
 impl Fighter {
   /// A fighter of `role` at [`START`], with the first weapon of its role.
   fn new(role: u8) -> Self {
-    let [x, y] = START;
-    let intents =
-      Intents { keys: [false; 5], aim: [x + 100.0, y - 60.0], button: false, slot: 1, role };
+    let ([x, y], aim) = (START, [START[0] + 100.0, START[1] - 60.0]);
+    let intents = Intents { keys: [false; 5], aim, button: false, slot: 1, role, team: None };
     let mut fighter = Self {
       x,
       y,
@@ -511,14 +519,15 @@ impl Fighter {
       reload: 0,
       tilt: 0.0,
       tilt_target: 0.0,
-      aim_x: intents.aim[0],
-      aim_y: intents.aim[1],
+      aim_x: aim[0],
+      aim_y: aim[1],
       figure: Clip::figure(),
       intents,
       held: [false; 5],
       numb: ([false; 5], false),
       thrust: false,
       dropped: None,
+      asked: None,
       entry: 0,
     };
     fighter.choose(role);
@@ -845,13 +854,24 @@ impl<C: Chance> World<C> {
 
   /// Gives the fighter or the spectator `id` the intents of the next steps. Says whether he
   /// stands.
+  ///
+  /// In a mode of teams, the team that the intents ask is the team of the next rise of the
+  /// fighter, after its death or at the start of the next round, and the team in which the
+  /// fighter of the spectator enters. Until then, the fighter keeps its team, its spawns and the
+  /// flag that it carries. An ask of the team that the fighter holds ends the ask before it. The
+  /// split of the fighters, as [`World::play`] says, takes each ask away. In another mode, an ask
+  /// changes nothing.
   pub fn intend(&mut self, id: Id, intents: Intents) -> bool {
+    let asked = intents.team.filter(|_| self.state.mode.teams());
     if let Some(spectator) = self.state.spectators.get_mut(&id) {
-      spectator.intend(intents);
+      spectator.intend(intents, asked);
       return true;
     }
     let Some(fighter) = self.state.fighters.get_mut(&id) else { return false };
     fighter.intents = intents;
+    if let Some(team) = asked {
+      fighter.asked = (fighter.team != Some(team)).then_some(team);
+    }
     true
   }
 

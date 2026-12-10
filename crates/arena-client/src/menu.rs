@@ -9,7 +9,7 @@ use std::f64::consts::TAU;
 
 use arena_protocol::{Change, Declined, Member, Mode};
 use arena_sim::clip::Clip;
-use arena_sim::moves::Id;
+use arena_sim::moves::{Id, Team};
 use winit::keyboard::{Key, KeyCode, NamedKey, PhysicalKey};
 
 use crate::creation::{
@@ -212,6 +212,9 @@ pub struct Roster<'a> {
   /// The role that the player asked last, from 1 to 3, which his fighter takes at its next rise,
   /// or 0, the spectator, while he asked none or asked the spectator.
   pub role: u8,
+  /// The team that the player asked last in the room, which his fighter takes at its next rise in
+  /// a mode of teams, or none while he asked none.
+  pub team: Option<Team>,
   /// The mode of the room.
   pub mode: Mode,
 }

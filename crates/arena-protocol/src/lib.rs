@@ -32,7 +32,7 @@ use serde::{Deserialize, Serialize};
 /// a field, so each change of the format of a message, also of a type of `arena-sim` that a state
 /// holds, raises it: the test `the_format_of_this_version_keeps_its_bytes` pins it with a digest of
 /// the format, and fails when the format changes while it stays.
-pub const VERSION: u16 = 25;
+pub const VERSION: u16 = 26;
 
 /// The most characters of a name.
 pub const NAME_MOST: usize = 12;
@@ -70,8 +70,9 @@ pub enum Client {
   /// The first message of a client.
   Hello(Hello),
   /// The intents of its player, in a room: of his fighter, or, while he is a spectator, the role
-  /// that he asks, as [`moves::World::intend`] says. The intents of a player in the lobby, as one
-  /// whom the creator of his room kicked while his client still played, change nothing.
+  /// that he asks, and at one step the team that he asks, as [`moves::World::intend`] says. The
+  /// intents of a player in the lobby, as one whom the creator of his room kicked while his client
+  /// still played, change nothing.
   Intents(Steps),
   /// The player in the lobby creates a room with the settings, which [`settled`] checks, and
   /// enters it at once, as a spectator, as each player enters a room.

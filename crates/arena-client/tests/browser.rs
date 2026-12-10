@@ -235,7 +235,7 @@ async fn the_webgl2_of_the_page_draws_the_menu_over_the_world_with_its_texts_on_
   let map = Map { blocks: &[], ramps: &[], ..FIRST };
   let mut screen = Screen::new(Painter::new(device.clone(), queue.clone(), FORMAT, font), map);
   let players = [Member { id: Id(1), name: "Hello".to_owned() }];
-  let roster = Roster { me: Id(1), players: &players, role: 1, mode: Mode::DeathMatch };
+  let roster = Roster { me: Id(1), players: &players, role: 1, team: None, mode: Mode::DeathMatch };
   let (menu, view, shown) = (Menu::default(), View::new(&FIRST, [700, 500]), Shown::default());
   let pixels = painted(&device, &queue, [700, 500], |target| {
     screen.menu(&view, &shown, &menu, (roster, Options::default()), target);
@@ -721,7 +721,7 @@ async fn the_webgl2_of_the_page_draws_the_open_list_of_the_modes_of_the_menu() {
   let map = Map { blocks: &[], ramps: &[], ..FIRST };
   let mut screen = Screen::new(Painter::new(device.clone(), queue.clone(), FORMAT, font), map);
   let players = [Member { id: Id(1), name: "Hello".to_owned() }];
-  let roster = Roster { me: Id(1), players: &players, role: 1, mode: Mode::DeathMatch };
+  let roster = Roster { me: Id(1), players: &players, role: 1, team: None, mode: Mode::DeathMatch };
   let mut menu = Menu::default();
   let at = [400.0, 241.0];
   menu.press(at, roster);

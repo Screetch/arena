@@ -6,7 +6,7 @@
 use arena_protocol::{Change, Declined};
 use arena_sim::clip::{Clip, FPS};
 use arena_sim::map::FIRST;
-use arena_sim::moves::{Id, Intents, Key as Move};
+use arena_sim::moves::{Id, Intents, Key as Move, Team};
 use winit::keyboard::{Key, KeyCode, NamedKey, PhysicalKey};
 
 use crate::feed::Feed;
@@ -120,6 +120,8 @@ enum Was {
 pub struct Play<T> {
   session: Session<T>,
   intents: Intents,
+  /// The team that the player asked last in his room, which the intents of one step carry.
+  team: Option<Team>,
   view: View,
   /// The last pixel of the window under its pointer.
   pixel: [f64; 2],
@@ -141,10 +143,12 @@ impl<T: Transport> Play<T> {
   /// A player who asks no role, on a window of `size` pixels, which connects to the server through
   /// `transport` when he joins.
   pub fn new(size: [u32; 2], transport: T) -> Self {
-    let intents = Intents { keys: [false; 5], aim: [0.0; 2], button: false, slot: 1, role: 0 };
+    let intents =
+      Intents { keys: [false; 5], aim: [0.0; 2], button: false, slot: 1, role: 0, team: None };
     Self {
       session: Session::new(transport),
       intents,
+      team: None,
       view: View::new(&FIRST, size),
       pixel: [0.0; 2],
       over: false,
@@ -212,11 +216,12 @@ impl<T: Transport> Play<T> {
   }
 
   /// Says once whether the player entered a room since the last call. He enters it as a
-  /// spectator, and asks no role, so the view starts at the top left corner of the world.
+  /// spectator, and asks no role and no team, so the view starts at the top left corner of the
+  /// world.
   pub fn entered(&mut self) -> bool {
     let entered = self.session.entered();
     if entered {
-      self.intents.role = 0;
+      (self.intents.role, self.intents.team, self.team) = (0, None, None);
     }
     entered
   }
@@ -226,12 +231,12 @@ impl<T: Transport> Play<T> {
     self.session.back();
   }
 
-  /// The players of the room of the player, its creator first, with the player, the role that he
-  /// asked last and the mode of the room, while he is in a room.
+  /// The players of the room of the player, its creator first, with the player, the role and the
+  /// team that he asked last and the mode of the room, while he is in a room.
   pub fn roster(&self) -> Option<Roster<'_>> {
-    let role = self.intents.role;
+    let (role, team) = (self.intents.role, self.team);
     let seat = self.session.roster().zip(self.session.mode());
-    seat.map(|((me, players), mode)| Roster { me, players, role, mode })
+    seat.map(|((me, players), mode)| Roster { me, players, role, team, mode })
   }
 
   /// Says whether a connection to the server is open: it connects, or the player plays.
@@ -324,6 +329,14 @@ impl<T: Transport> Play<T> {
   /// [`arena_sim::moves::Spectator`] says, and one who asks 0 stays a spectator.
   pub fn choose(&mut self, role: u8) {
     self.intents.role = role;
+  }
+
+  /// Asks `team` for the next rise of the fighter of the player, after its death or at the start
+  /// of the next round, in a mode of teams, as [`arena_sim::moves::World::intend`] says. The
+  /// intents of the next step alone carry the ask, since the split of the fighters in teams takes
+  /// each ask away, and the player keeps it as the team that he asked last.
+  pub fn choose_team(&mut self, team: Team) {
+    (self.intents.team, self.team) = (Some(team), Some(team));
   }
 
   /// Moves the pointer to the pixel `at` of the window: at each step, the fighter aims at the point
@@ -448,6 +461,7 @@ impl<T: Transport> Play<T> {
     };
     let energy = self.session.me().map(|fighter| fighter.energy);
     self.session.step(self.intents);
+    self.intents.team = None;
     if self.session.watching() {
       if self.was != Was::Watching {
         self.camera = [0.0; 2];

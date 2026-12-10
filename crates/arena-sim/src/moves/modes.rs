@@ -122,6 +122,8 @@ impl<C: Chance> World<C> {
   /// their spots with no carrier, as [`Flag`] says. Each fighter stays where it stands,
   /// and rises at a spawn of its new team at its next rise. A spectator takes no team, and his
   /// fighter joins one when it enters, as a fighter that enters does. No spectator stays benched.
+  /// The split takes away each team that a player asked, as [`World::intend`] says, so each
+  /// fighter keeps the team of the split until its player asks again.
   ///
   /// [`Flag`]: super::Flag
   pub fn play(&mut self, mode: Mode) {
@@ -132,9 +134,10 @@ impl<C: Chance> World<C> {
     let half = order.len() / 2;
     for (at, fighter) in order.into_iter().enumerate() {
       fighter.team = mode.teams().then_some(if at < half { Team::Red } else { Team::Blue });
+      fighter.asked = None;
     }
     for spectator in self.state.spectators.values_mut() {
-      (spectator.team, spectator.benched) = (None, None);
+      (spectator.team, spectator.asked, spectator.benched) = (None, None, None);
     }
     self.plant();
   }

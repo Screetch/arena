@@ -4,7 +4,8 @@
 //! these. So each mode counts only the fighters, and a spectator is never alive for the end of a
 //! round.
 //!
-//! A spectator who asks a role enters the world as a fighter at the next step, as
+//! A spectator who asks a role enters the world as a fighter at the next step, in the team that he
+//! asked last in a mode of teams, as
 //! [`World::frame`] says, unless a round of a mode with no respawn plays or the pause at the end of
 //! a round plays: then he enters at the start of the next round. In a mode with no respawn, a
 //! fighter that was down for the steps of a rise becomes a spectator until the next round. In each
@@ -36,6 +37,10 @@ pub struct Spectator {
   /// split gave it. He plays in no team: only his next fighter does. A change of the mode takes
   /// it away, and his fighter then joins a team as a fighter that enters does.
   pub(super) team: Option<Team>,
+  /// The team that he asked last in a mode of teams, as [`World::intend`] says, in which his
+  /// fighter enters in place of [`Spectator::team`] and of the team that a fighter that enters
+  /// joins. A change of the mode or of the map takes it away.
+  pub(super) asked: Option<Team>,
   /// The role of the fighter that a mode with no respawn benched, as [`Spectator::benched`] says.
   pub(super) benched: Option<u8>,
   /// His rank of entry in his world, as for a fighter.
@@ -46,8 +51,9 @@ impl Spectator {
   /// A spectator whose intents ask the role 0, so that he stays one, who counts nothing, with the
   /// rank of entry `entry`.
   pub(super) fn new(entry: u64) -> Self {
-    let intents = Intents { keys: [false; 5], aim: [0.0; 2], button: false, slot: 1, role: 0 };
-    Self { kills: 0, deaths: 0, points: 0, intents, team: None, benched: None, entry }
+    let intents =
+      Intents { keys: [false; 5], aim: [0.0; 2], button: false, slot: 1, role: 0, team: None };
+    Self { kills: 0, deaths: 0, points: 0, intents, team: None, asked: None, benched: None, entry }
   }
 
   /// The role of his next fighter, from 1 to 3, or 0 while he has none: his intents ask the role
@@ -75,17 +81,19 @@ impl Spectator {
     self.points / 10
   }
 
-  /// Takes `intents`, whose role is the role of his next fighter.
-  pub(super) fn intend(&mut self, intents: Intents) {
+  /// Takes `intents`, whose role is the role of his next fighter, and `asked`, the team that they
+  /// ask in a mode of teams, as the team of his next fighter.
+  pub(super) fn intend(&mut self, intents: Intents, asked: Option<Team>) {
     self.intents = intents;
+    self.asked = asked.or(self.asked);
   }
 
-  /// The spectator of `fighter`, with its counts, its intents and its team, and its role when a
-  /// mode with no respawn `benched` it.
+  /// The spectator of `fighter`, with its counts, its intents, its team and the team that its
+  /// player asked, and its role when a mode with no respawn `benched` it.
   fn of(fighter: &Fighter, benched: bool) -> Self {
-    let Fighter { kills, deaths, points, intents, team, entry, role, .. } = *fighter;
+    let Fighter { kills, deaths, points, intents, team, asked, entry, role, .. } = *fighter;
     let benched = benched.then_some(role);
-    Self { kills, deaths, points, intents, team, benched, entry }
+    Self { kills, deaths, points, intents, team, asked, benched, entry }
   }
 
   /// His fighter in the role that he asked, in `team`, with his counts and his intents, which
@@ -143,12 +151,13 @@ impl<C: Chance> World<C> {
     asked.map(|(&id, _)| id).collect()
   }
 
-  /// Takes the spectator `id` out of the world, and gives his fighter, in the team that it had,
-  /// else in the team that a fighter that enters joins, for the caller to put in the world.
+  /// Takes the spectator `id` out of the world, and gives his fighter, in the team that he asked
+  /// last, else in the team that it had, else in the team that a fighter that enters joins, for
+  /// the caller to put in the world.
   #[expect(clippy::expect_used, reason = "the caller gives the id of a spectator")]
   pub(super) fn entering(&mut self, id: Id) -> Fighter {
     let spectator = self.state.spectators.remove(&id).expect("a spectator of the world");
-    spectator.fighter(spectator.team.or_else(|| self.joined()))
+    spectator.fighter(spectator.asked.or(spectator.team).or_else(|| self.joined()))
   }
 }
 

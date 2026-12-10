@@ -58,21 +58,31 @@ prediction of the client. In Team DeathMatch, Team DeathMatch w/ no respawn and 
 blue team or in the red team, which the state of its fighter carries to each client. A world that starts in one of these
 modes, or that changes to one, splits its fighters in the order in which they entered it: the first half, rounded down,
 is red, and the rest is blue. A fighter that enters later joins the team with fewer fighters, the blue team on a tie,
-and a leave moves nobody. A shot passes through each fighter of the team of its thrower, with no damage, no point and no
-"HIT!", and a fighter of a team rises at one of the four spawns of its team, at the left of the map for the blue team
-and at its right for the red team, which the chance of the world chooses. In DeathMatch and Last Man Standing, a fighter
-has no team and rises at one of the `SPAWNS` of `crates/arena-sim`. A kill counts for its killer, and a fall out of the
-world, a flight out of its top and a take of a pack of death count for nobody. Each fighter counts a death, and 5 points
-less, at each step where its life falls to 0, by any of these causes, and a tenth of a point for each point of damage of
-each hit of its shots on another fighter, a parried hit too, though a shield takes the damage of most shots. Its points
-can fall under 0, and its score, the one value that a client reads, is its points truncated toward 0. The step that ends
-a round logs `<name> won the round` in DeathMatch and in Last Man Standing, with the name that the fighter had then, and
-`Blue team won the round` or `Red team won the round` in the two modes of Team DeathMatch, while `The round ended` is
-the line of a round that ends with no winner. That step starts a pause of 20 seconds, or 10 in Last Man Standing, whose
-seconds left the state of the world gives to each client. During it, each fighter takes only its aim: its keys and its
-button count as let go, and it takes no weapon until the first step after the pause. A key or the button that its player
-holds through the pause acts again only once he lets it go and presses it again. A fighter that is down stays down, and
-a death counts for its fighter but for no mode: it ends no round and gives no point to a team. At the last step of the
+and a leave moves nobody. In these three modes, a player also asks a team, blue or red, which the intents of one step
+carry to the server: his fighter keeps its team, its spawns, the flag that it carries and its shots that pass through
+the fighters of its team until its next rise, after its death or at the start of the next round, also after a pause, and
+then rises in the team that he asked last, at a spawn of that team, in the role that he asked last. An ask of the team
+that the fighter has ends the ask before it. A spectator who asks a team enters in it, and a player that a mode with no
+respawn benched rises in it at the next round. The kills, the deaths and the points of the fighter go with it, the
+points of each team stay with that team, and no rule balances the teams. Each split of the fighters in teams, at a
+start, at a change of the mode or at a change of the map, takes each ask away, since a team that the intents of each
+step held would ask again at once. In DeathMatch and Last Man Standing, an ask changes nothing. The client predicts the
+rise of the fighter of its player in the team that he asked, and keeps the team that he asked last, which no screen
+shows yet. A shot passes through each fighter of the team of its thrower, with no damage, no point and no "HIT!", and a
+fighter of a team rises at one of the four spawns of its team, at the left of the map for the blue team and at its right
+for the red team, which the chance of the world chooses. In DeathMatch and Last Man Standing, a fighter has no team and
+rises at one of the `SPAWNS` of `crates/arena-sim`. A kill counts for its killer, and a fall out of the world, a flight
+out of its top and a take of a pack of death count for nobody. Each fighter counts a death, and 5 points less, at each
+step where its life falls to 0, by any of these causes, and a tenth of a point for each point of damage of each hit of
+its shots on another fighter, a parried hit too, though a shield takes the damage of most shots. Its points can fall
+under 0, and its score, the one value that a client reads, is its points truncated toward 0. The step that ends a round
+logs `<name> won the round` in DeathMatch and in Last Man Standing, with the name that the fighter had then, and `Blue
+team won the round` or `Red team won the round` in the two modes of Team DeathMatch, while `The round ended` is the line
+of a round that ends with no winner. That step starts a pause of 20 seconds, or 10 in Last Man Standing, whose seconds
+left the state of the world gives to each client. During it, each fighter takes only its aim: its keys and its button
+count as let go, and it takes no weapon until the first step after the pause. A key or the button that its player holds
+through the pause acts again only once he lets it go and presses it again. A fighter that is down stays down, and a
+death counts for its fighter but for no mode: it ends no round and gives no point to a team. At the last step of the
 pause, each fighter, in the role that its player asked last, unless he asked the spectator and becomes one, and the
 fighter of each spectator who asked a role, comes back at a point of the map with its full life and with no death
 counted, the shots, the effects and the drops in flight end, and the packs place again. The new round sets to 0 the
