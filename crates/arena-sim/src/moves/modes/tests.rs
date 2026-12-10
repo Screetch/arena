@@ -160,13 +160,15 @@ fn an_asked_team_takes_the_fighter_at_its_next_rise_and_an_ask_of_its_own_team_e
   for _ in 0..10 {
     world.frame();
   }
-  assert_eq!(world.fighters()[&ME].team, BLUE);
+  assert_eq!((world.fighters()[&ME].team, world.rising(ME)), (BLUE, RED));
   assert_eq!(fall_and_rise(&mut world, ME), (BLUE, RED, [3400.0, 1799.0]));
   let me = &world.fighters()[&ME];
   assert_eq!((me.deaths, me.points), (1, -50));
   assert_eq!(world.state().team_points(), TeamPoints { blue: 30, red: 10 });
   ask(&mut world, ME, Team::Blue);
+  assert_eq!(world.rising(ME), BLUE);
   ask(&mut world, ME, Team::Red);
+  assert_eq!(world.rising(ME), RED);
   assert_eq!(fall_and_rise(&mut world, ME), (RED, RED, [3250.0, 949.0]));
 }
 
@@ -202,8 +204,10 @@ fn the_split_of_the_fighters_takes_away_each_ask() {
     fighting(&mut world, Id(3), 1);
     ask(&mut world, Id(3), Team::Red);
     world.frame();
+    assert_eq!(world.rising(Id(3)), RED);
     world.change(ME, change);
     assert_eq!(teams(&world), [(1, RED), (2, BLUE), (3, BLUE)]);
+    assert_eq!(world.rising(Id(3)), BLUE, "{named}");
     assert_eq!(fall_and_rise(&mut world, Id(3)), (BLUE, BLUE, [1140.0, 949.0]), "{named}");
   }
 }
@@ -216,6 +220,7 @@ fn an_ask_of_a_team_changes_nothing_in_a_mode_with_no_team() {
   for mode in [Mode::DeathMatch, Mode::LastManStanding] {
     let mut world = pair(mode);
     ask(&mut world, ME, Team::Red);
+    assert_eq!(world.rising(ME), None, "{mode:?}");
     assert_eq!(fall_and_rise(&mut world, ME).1, None, "{mode:?}");
   }
 }

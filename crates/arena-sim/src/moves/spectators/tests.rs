@@ -209,16 +209,20 @@ fn a_spectator_who_asks_no_role_stays_one_and_the_new_round_counts_his_kills_aga
   }
 }
 
-/// In [`Mode::TeamDeathMatch`], a spectator asks the blue team and stays a spectator, then asks
-/// the role 2: his fighter enters in the blue team, though the red team has fewer fighters. In
-/// [`Mode::DeathMatch`], the same asks give a fighter with no team.
+/// In [`Mode::TeamDeathMatch`], a spectator would rise in the red team, which has fewer fighters.
+/// He asks the blue team and stays a spectator, then asks the role 2: his fighter enters in the
+/// blue team. In [`Mode::DeathMatch`], the same asks give a fighter with no team. An id that the
+/// world does not hold rises in no team.
 #[test]
 fn a_spectator_who_asks_a_team_and_a_role_enters_in_that_team() {
   for (mode, team, x) in
     [(Mode::TeamDeathMatch, Some(Team::Blue), 1140.0), (Mode::DeathMatch, None, 3250.0)]
   {
     let mut world = world(mode, 3);
+    let joined = mode.teams().then_some(Team::Red);
+    assert_eq!((world.rising(WATCHER), world.rising(Id(99))), (joined, None), "{mode:?}");
     assert!(world.intend(WATCHER, Intents { team: Some(Team::Blue), ..asking(0) }));
+    assert_eq!(world.rising(WATCHER), team, "{mode:?}");
     world.frame();
     assert!(world.spectators().contains_key(&WATCHER), "{mode:?}");
     assert!(world.intend(WATCHER, asking(2)));

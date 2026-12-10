@@ -1,5 +1,5 @@
 use arena_protocol::{Change, Declined, MapId, Member, Mode};
-use arena_sim::moves::Id;
+use arena_sim::moves::{Id, Team};
 use winit::keyboard::{Key, KeyCode, NamedKey, PhysicalKey};
 
 use super::{Menu, Options, Picked, Quality, Roster};
@@ -1017,4 +1017,132 @@ fn a_guest_opens_no_list_of_the_modes_and_sees_the_note() {
   let mut menu = Menu::default();
   assert_eq!(click(&mut menu, MODE_LIST, guest, &mut Options::default()), None);
   assert_eq!((menu.open, menu.note), (None, Some((Declined::NotCreator, 120))));
+}
+
+const TEAM: [f64; 2] = [270.0, 28.0];
+
+/// The roster of the player `me` of `players`, whose fighter rises next in `team` in `mode`.
+fn teamed(players: &[Member], team: Team, mode: Mode) -> Roster<'_> {
+  Roster { team: Some(team), mode, ..roster(players, 0) }
+}
+
+/// The button of the team, whose rect, gradient, font, size and middle of its label are those of
+/// the drawing of the reference, with `words` from the unit `left` and the two arrows from `from`
+/// to `to`, their heads back to `heads`, which strokes draw.
+fn team_button(
+  words: &str,
+  [left, from, to]: [f64; 3],
+  heads: [f64; 2],
+  looks: [[u8; 3]; 2],
+) -> Part {
+  let rect = [204.35, 17.07, 130.0, 21.87];
+  let [top, bottom] = looks;
+  let font = Font { family: Family::Arial, bold: true };
+  let at = [left, 28.505_000_000_000_003];
+  let line =
+    Line { text: words.to_owned(), at, font, size: 13.0, colour: WHITE, anchor: Anchor::Middle };
+  let [right, back] = heads;
+  let [high, low] = [25.905, 31.105_000_000_000_004];
+  let segments = vec![
+    [[from, high], [to, high]],
+    [[right, 24.189], [to, high]],
+    [[to, high], [right, 27.621_000_000_000_002]],
+    [[to, low], [from, low]],
+    [[back, 29.389_000_000_000_003], [from, low]],
+    [[from, low], [back, 32.821_000_000_000_005]],
+  ];
+  let marks = vec![
+    Mark::Gradient { rect, radius: 0.0, top, bottom },
+    Mark::Text(line),
+    Mark::Stroke { segments, width: 1.3, colour: WHITE },
+  ];
+  Part { rect, marks }
+}
+
+/// In each mode of teams, the bar shows the hint "Escape, or CONTINUE !" with no arrow, and the
+/// button of the team after Exit, blue or red as the team of the next rise of the fighter of the
+/// player, in its looks up, over and down, as the drawing of the reference gives them.
+#[test]
+fn the_bar_of_a_mode_of_teams_shows_the_button_of_the_team_in_its_looks() {
+  let four = players(4);
+  let blue = [
+    [[0x5a, 0x7f, 0xe0], [0x33, 0x52, 0xa8]],
+    [[0x73, 0x94, 0xee], [0x33, 0x52, 0xa8]],
+    [[0x33, 0x52, 0xa8], [0x6f, 0x8f, 0xe6]],
+  ];
+  let red = [
+    [[0xd0, 0x50, 0x50], [0x96, 0x2c, 0x2c]],
+    [[0xe0, 0x6a, 0x6a], [0x96, 0x2c, 0x2c]],
+    [[0x96, 0x2c, 0x2c], [0xd7, 0x64, 0x64]],
+  ];
+  let shapes = [
+    (
+      Team::Blue,
+      "TEAM: BLUE",
+      [222.15, 306.15, 316.549_999_999_999_95],
+      [313.689_999_999_999_94, 309.01],
+      blue,
+    ),
+    (
+      Team::Red,
+      "TEAM: RED",
+      [225.65, 302.65, 313.049_999_999_999_95],
+      [310.189_999_999_999_94, 305.51],
+      red,
+    ),
+  ];
+  let modes = [Mode::TeamDeathMatch, Mode::TeamDeathMatchNoRespawn, Mode::CaptureTheFlag];
+  for ((team, words, at, heads, [up, over, down]), mode) in shapes.into_iter().zip(modes) {
+    let roster = teamed(&four, team, mode);
+    let mut menu = Menu::default();
+    let mut shown = Vec::new();
+    let events: [fn(&mut Menu, [f64; 2], Roster<'_>); 3] = [|_, _, _| {}, Menu::point, Menu::press];
+    for event in events {
+      event(&mut menu, TEAM, roster);
+      let parts = parts(&menu, roster, Options::default());
+      assert_eq!(parts.len(), 115, "{mode:?}");
+      let hint = text("Escape, or CONTINUE !", [26.0, 32.4], 15.5, WHITE, Anchor::Baseline);
+      assert_eq!((&parts[4].marks, parts[5].rect), (&vec![hint], [250.0, 61.5, 1.0, 221.0]));
+      shown.push(parts[GROUND + 1].clone());
+    }
+    let looks = [up, over, down].map(|look| team_button(words, at, heads, look));
+    assert_eq!(shown, looks, "{mode:?}");
+  }
+}
+
+/// A click on the button of the team asks the other team, also on the menu of a guest, and the
+/// menu stays open with no note, under the hand of the pointer. In [`Mode::DeathMatch`] and in
+/// [`Mode::LastManStanding`], the bar shows no button of the team and the hint with its arrow, and
+/// a click at its place picks nothing.
+#[test]
+fn a_click_on_the_button_of_the_team_asks_the_other_team_in_a_mode_of_teams_alone() {
+  let four = players(4);
+  let mut options = Options::default();
+  for (team, other) in [(Team::Blue, Team::Red), (Team::Red, Team::Blue)] {
+    for me in [0, 1] {
+      let roster = Roster { me: Id(me), ..teamed(&four, team, Mode::TeamDeathMatch) };
+      let mut menu = Menu::default();
+      menu.point(TEAM, roster);
+      assert_eq!(menu.cursor(), Cursor::Hand);
+      assert_eq!(click(&mut menu, TEAM, roster, &mut options), Some(Picked::Team(other)));
+      assert_eq!(menu.note, None);
+    }
+  }
+  for mode in [Mode::DeathMatch, Mode::LastManStanding] {
+    let roster = Roster { mode, ..roster(&four, 0) };
+    let mut menu = Menu::default();
+    let parts = parts(&menu, roster, Options::default());
+    assert_eq!(parts.len(), 115, "{mode:?}");
+    let arrow = [312.0, 21.5, 32.0, 13.0];
+    assert_eq!((holds_hint(&parts[4]), parts[5].rect), (true, arrow), "{mode:?}");
+    menu.point(TEAM, roster);
+    assert_eq!(menu.cursor(), Cursor::Default);
+    assert_eq!(click(&mut menu, TEAM, roster, &mut options), None);
+  }
+  assert_eq!(options, Options::default());
+}
+
+/// Says whether `part` holds the hint of the bar of a mode with no team.
+fn holds_hint(part: &Part) -> bool {
+  part.marks == [text("Escape, or click CONTINUE !", [26.0, 32.4], 15.5, WHITE, Anchor::Baseline)]
 }

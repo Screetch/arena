@@ -485,16 +485,32 @@ fn killed(name: Option<&str>) -> (Play<End>, Shared<Net>, Intents) {
   (play, net, firing)
 }
 
-/// The player asks the red team: the intents of the next step alone carry the ask, and the roster
-/// keeps it as the team that he asked last.
+/// In [`Mode::TeamDeathMatch`], the roster gives the team of the next rise of the fighter of the
+/// player, blue, the team of his fighter. He asks the red team: the roster gives it at once, the
+/// intents of the next step alone carry the ask, and the world that the client predicts keeps it
+/// after that step. The split of a change of the mode takes the ask away, so the roster gives the
+/// blue team of the split, and in [`Mode::DeathMatch`] it gives no team.
 #[test]
-fn an_ask_of_a_team_goes_in_one_step_and_the_roster_keeps_it() {
+fn an_ask_of_a_team_goes_in_one_step_and_the_roster_gives_the_team_of_the_next_rise() {
   let (mut play, net) = joined([1600, 1000]);
+  let team = |play: &Play<End>| play.roster().and_then(|roster| roster.team);
+  assert_eq!(team(&play), None);
+  net.borrow_mut().world().play(Mode::TeamDeathMatch);
+  play_steps(&mut play, &net, 10);
+  assert_eq!(team(&play), Some(Team::Blue));
   play.choose_team(Team::Red);
-  assert_eq!(play.intents.team, Some(Team::Red));
+  assert_eq!((play.intents.team, team(&play)), (Some(Team::Red), Some(Team::Red)));
   play_steps(&mut play, &net, 1);
-  assert_eq!(play.intents.team, None);
-  assert_eq!(play.roster().map(|roster| roster.team), Some(Some(Team::Red)));
+  assert_eq!((play.intents.team, team(&play)), (None, Some(Team::Red)));
+  play_steps(&mut play, &net, 10);
+  let fought = net.borrow_mut().world().fighters()[&Id(1)].team;
+  assert_eq!((fought, team(&play)), (Some(Team::Blue), Some(Team::Red)));
+  net.borrow_mut().world().play(Mode::CaptureTheFlag);
+  play_steps(&mut play, &net, 10);
+  assert_eq!(team(&play), Some(Team::Blue));
+  net.borrow_mut().world().play(Mode::DeathMatch);
+  play_steps(&mut play, &net, 10);
+  assert_eq!(team(&play), None);
 }
 
 /// The fighter of the player, killed in the role 1 while its player asks the role 2 on the menu,

@@ -378,6 +378,15 @@ pub(crate) fn bars(hint: &str) -> Vec<Part> {
     [[right - 7.0, y - 5.5], [right, y]],
     [[right, y], [right - 7.0, y + 5.5]],
   ];
+  let mut parts = hinted(hint);
+  let stroke = Mark::Stroke { segments: arrow, width: 2.0, colour: WHITE };
+  parts.push(Part { rect: [left - 1.0, y - 6.5, right - left + 2.0, 13.0], marks: vec![stroke] });
+  parts
+}
+
+/// The parts of the bar with `hint` and no arrow after it, and of the two panels, as [`bars`]
+/// gives them.
+pub(crate) fn hinted(hint: &str) -> Vec<Part> {
   let bar = Mark::Round { rect: BAR, radius: RADIUS, colour: BAR_BACK };
   let mut parts = vec![Part { rect: BAR, marks: vec![bar] }];
   parts.extend(PANELS.map(|rect| {
@@ -385,8 +394,6 @@ pub(crate) fn bars(hint: &str) -> Vec<Part> {
     Part { rect, marks: vec![Mark::Faded { opacity: PANEL_OPACITY, marks: vec![panel] }] }
   }));
   parts.push(Part { rect: BAR, marks: vec![text(hint, HINT, 15.5, WHITE, Anchor::Baseline)] });
-  let stroke = Mark::Stroke { segments: arrow, width: 2.0, colour: WHITE };
-  parts.push(Part { rect: [left - 1.0, y - 6.5, right - left + 2.0, 13.0], marks: vec![stroke] });
   parts
 }
 

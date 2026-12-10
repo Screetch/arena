@@ -42,7 +42,7 @@ use arena_protocol::{
 use arena_sim::clip::Clip;
 use arena_sim::map::{FIRST, Map};
 use arena_sim::moves::{
-  Drops, Fighter, Flag, Id, Intents, Pack, Seeded, Shot, Spawn, Start, Taking, World,
+  Drops, Fighter, Flag, Id, Intents, Pack, Seeded, Shot, Spawn, Start, Taking, Team, World,
 };
 
 use forecast::Forecast;
@@ -425,6 +425,13 @@ impl<T: Transport> Session<T> {
   pub(crate) fn me(&self) -> Option<&Fighter> {
     let (me, playing) = self.room()?;
     playing.seen.as_ref()?.predicted.fighters().get(&me)
+  }
+
+  /// The team in which the fighter of the player rises next in the world that the client predicts,
+  /// as [`World::rising`] says, from the first state that the client got in his room.
+  pub(crate) fn rising(&self) -> Option<Team> {
+    let (me, playing) = self.room()?;
+    playing.seen.as_ref()?.predicted.rising(me)
   }
 
   /// Says whether the player is in a room, from the first state that the client got there, with no

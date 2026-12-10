@@ -3,7 +3,8 @@
 //! the players of the room with the settings that its creator rules, and the help of the keys. The
 //! menu holds no font and no device: it gives the parts that draw it on the stage, from its top
 //! left corner, in its units, as the lobby does. Under "Class:", the cards of the classes, which
-//! change the role of the fighter of the player, stand over the box of the powers of a class.
+//! change the role of the fighter of the player, stand over the box of the powers of a class. In a
+//! mode of teams, the button of the team on the bar asks the other team.
 
 use std::f64::consts::TAU;
 
@@ -17,7 +18,7 @@ use crate::creation::{
   values,
 };
 use crate::font::{Family, Font};
-use crate::lobby::{Cursor, GREEN, bars, dim, glowing, label, text};
+use crate::lobby::{Cursor, GREEN, bars, dim, glowing, hinted, label, text};
 use crate::login::{GREY, Looks, look};
 use crate::picture::{Anchor, Line, Mark, curve, outline};
 use crate::stage::{Part, STAGE, sentence};
@@ -75,6 +76,14 @@ const SPELLS: [(&str, &[&str]); 4] = [
 ];
 
 const HINT: &str = "Escape, or click CONTINUE !";
+/// The hint of the bar in a mode of teams, where the button of the team stands left of CONTINUE.
+const TEAM_HINT: &str = "Escape, or CONTINUE !";
+const TEAM: [f64; 4] = [204.35, 17.07, 130.0, 21.87];
+const TEAM_SIZE: f64 = 13.0;
+/// The two arrows after the label of the button of the team, for each unit of the size of the
+/// label: their width, the height from one to the other, the length of each head and the width of
+/// their lines.
+const SWAP: [f64; 4] = [0.8, 0.4, 0.22, 0.1];
 /// The opacity of the black veil of the stage over the view of the world.
 const SHADE: f64 = 0.8118;
 /// The x and the two ends in y of the line that splits the top panel.
@@ -142,6 +151,16 @@ const CARD_EDGE: [u8; 3] = [0x03, 0x03, 0x03];
 const CARD_NAME: [u8; 3] = [0xbb, 0xbb, 0xbb];
 const EYE: [u8; 3] = [0x9a, 0x9a, 0x9a];
 const BOX: [u8; 3] = [0x1f, 0x1f, 0x1f];
+const BLUE: Looks = [
+  [[0x5a, 0x7f, 0xe0], [0x33, 0x52, 0xa8]],
+  [[0x73, 0x94, 0xee], [0x33, 0x52, 0xa8]],
+  [[0x33, 0x52, 0xa8], [0x6f, 0x8f, 0xe6]],
+];
+const RED: Looks = [
+  [[0xd0, 0x50, 0x50], [0x96, 0x2c, 0x2c]],
+  [[0xe0, 0x6a, 0x6a], [0x96, 0x2c, 0x2c]],
+  [[0x96, 0x2c, 0x2c], [0xd7, 0x64, 0x64]],
+];
 const DARK_RED: Looks = [
   [[0x87, 0x34, 0x34], [0x77, 0x23, 0x23]],
   [[0x94, 0x40, 0x40], [0x77, 0x23, 0x23]],
@@ -212,8 +231,10 @@ pub struct Roster<'a> {
   /// The role that the player asked last, from 1 to 3, which his fighter takes at its next rise,
   /// or 0, the spectator, while he asked none or asked the spectator.
   pub role: u8,
-  /// The team that the player asked last in the room, which his fighter takes at its next rise in
-  /// a mode of teams, or none while he asked none.
+  /// The team in which the fighter of the player rises next in a mode of teams, which the button
+  /// of the team shows: the team that he asked last, else the team of his fighter, else the team
+  /// in which the fighter of a spectator enters. It is none in a mode with no team, where the bar
+  /// shows no button of the team.
   pub team: Option<Team>,
   /// The mode of the room.
   pub mode: Mode,
@@ -241,6 +262,9 @@ pub enum Picked {
   /// The player asks the role for the next rise of his fighter: from 1 to 3, with its first weapon,
   /// or 0, the spectator. The menu closes.
   Role(u8),
+  /// The player asks the team for the next rise of his fighter, in a mode of teams, and the menu
+  /// stays open.
+  Team(Team),
 }
 
 /// The figure of the card of a class, as the menu shows it.
@@ -314,6 +338,7 @@ impl Default for Menu {
 enum Target {
   Continue,
   Exit,
+  Team,
   /// The card of the class of the role, from 0, the spectator, to 3.
   Card(u8),
   Mute,
@@ -392,7 +417,8 @@ impl Menu {
   /// Lets go the button of the pointer at `at`: a drag sets the value under the pointer in
   /// `options`, and a press and a release on the same part do what it does. A part that only the
   /// creator rules shows the note to a player who is not the creator, and sends nothing. Kick picks
-  /// the player of the chosen row, and Change map and Change mode the value that their list holds.
+  /// the player of the chosen row, Change map and Change mode the value that their list holds, and
+  /// the button of the team the other team, and the menu stays open.
   /// The list of the modes opens at a press on it, and each other press, or a release out of each
   /// part, closes it.
   pub fn release(
@@ -422,6 +448,7 @@ impl Menu {
     match hit {
       Target::Continue => return Some(Picked::Continue),
       Target::Exit => return Some(Picked::Exit),
+      Target::Team => return roster.team.map(|team| Picked::Team(other(team))),
       Target::Kick => return roster.players.get(self.row(roster)).map(|row| Picked::Kick(row.id)),
       Target::ChangeMap => return Some(Picked::Change(Change::Map(maps()[0].0))),
       Target::ChangeMode => return Some(Picked::Change(Change::Mode(self.mode(roster)))),
@@ -500,11 +527,12 @@ impl Menu {
   }
 
   /// The parts that draw the menu for `roster` and `options`, in their order: the ground, the
-  /// buttons of the bar, the button of the sound with its speaker, the thumbs of the sliders, the
-  /// cards of the classes, the box of the powers, the title of the room and the heads of its
-  /// lists, the rows of the players, the button Kick, the lists of the map and of the mode with
-  /// their buttons, the open list of the modes, and the note while it shows. `scale` gives the
-  /// pixels of a unit, and `width` the advance in units of a text in a font and a size in units.
+  /// buttons of the bar, with the button of the team in a mode of teams, the button of the sound
+  /// with its speaker, the thumbs of the sliders, the cards of the classes, the box of the powers,
+  /// the title of the room and the heads of its lists, the rows of the players, the button Kick,
+  /// the lists of the map and of the mode with their buttons, the open list of the modes, and the
+  /// note while it shows. `scale` gives the pixels of a unit, and `width` the advance in units of a
+  /// text in a font and a size in units.
   pub fn parts(
     &self,
     roster: Roster<'_>,
@@ -513,9 +541,12 @@ impl Menu {
     width: impl Fn(&str, Font, f64) -> f64,
   ) -> Vec<Part> {
     let host = roster.host();
-    let mut parts = ground(&width);
+    let mut parts = ground(roster.team.is_some(), &width);
     parts.push(glowing("CONTINUE", self.look(Target::Continue, GREEN), scale));
     parts.push(dim("Exit to the lobby", 15.0, self.look(Target::Exit, GREY)));
+    if let Some(team) = roster.team {
+      parts.push(self.team(team, &width));
+    }
     parts.push(self.mute(options.volume));
     parts.extend([Slider::Volume, Slider::Quality].map(|slider| self.thumb(slider, options)));
     for role in 0..4 {
@@ -571,7 +602,12 @@ impl Menu {
   /// bar for a player who is not its creator, and Kick on the row of the player himself.
   fn dead(&self, target: Target, roster: Roster<'_>) -> bool {
     match target {
-      Target::Continue | Target::Exit | Target::Card(_) | Target::Mute | Target::Slider(_) => false,
+      Target::Continue
+      | Target::Exit
+      | Target::Team
+      | Target::Card(_)
+      | Target::Mute
+      | Target::Slider(_) => false,
       Target::Kick => {
         let row = roster.players.get(self.row(roster));
         !roster.host() || row.is_none_or(|player| player.id == roster.me)
@@ -583,6 +619,41 @@ impl Menu {
       | Target::ModeValue(_)
       | Target::ChangeMode => !roster.host(),
     }
+  }
+
+  /// The button of `team` in its look in the colours of that team, with its label in bold and the
+  /// two arrows after it, centred together. Strokes draw the arrows, since the bold Arial of macOS
+  /// and of Windows holds no glyph for them, and the native client draws a text in one font.
+  fn team(&self, team: Team, width: impl Fn(&str, Font, f64) -> f64) -> Part {
+    let looks = match team {
+      Team::Blue => BLUE,
+      Team::Red => RED,
+    };
+    let [top, bottom] = self.look(Target::Team, looks);
+    let words = format!("TEAM: {}", team.name().to_uppercase());
+    let font = Font { family: Family::Arial, bold: true };
+    let ahead = width(&format!("{words}  "), font, TEAM_SIZE);
+    let [wide, apart, head, stroke] = SWAP.map(|one| one * TEAM_SIZE);
+    let [x, y, w, h] = TEAM;
+    let (left, middle) = (x + (w - ahead - wide) / 2.0, y + h / 2.0 + 0.5);
+    let (from, to) = (left + ahead, left + ahead + wide);
+    let (high, low, barb) = (middle - apart / 2.0, middle + apart / 2.0, head * 0.6);
+    let segments = vec![
+      [[from, high], [to, high]],
+      [[to - head, high - barb], [to, high]],
+      [[to, high], [to - head, high + barb]],
+      [[to, low], [from, low]],
+      [[from + head, low - barb], [from, low]],
+      [[from, low], [from + head, low + barb]],
+    ];
+    let (colour, anchor) = (WHITE, Anchor::Middle);
+    let line = Line { text: words, at: [left, middle], font, size: TEAM_SIZE, colour, anchor };
+    let marks = vec![
+      Mark::Gradient { rect: TEAM, radius: 0.0, top, bottom },
+      Mark::Text(line),
+      Mark::Stroke { segments, width: stroke, colour },
+    ];
+    Part { rect: TEAM, marks }
   }
 
   /// The button of the sound in its look, at 40 percent, with its speaker over it, crossed while
@@ -822,7 +893,8 @@ impl Slider {
   }
 }
 
-/// The part of the menu under `at` for `roster`: the buttons of the bar, the button of the sound,
+/// The part of the menu under `at` for `roster`: the buttons of the bar, with the button of the
+/// team in a mode of teams, the button of the sound,
 /// the sliders, the rows of the players, Kick, and the lists with their buttons. Each holds its
 /// edges.
 fn target(at: [f64; 2], roster: Roster<'_>) -> Option<Target> {
@@ -837,6 +909,7 @@ fn target(at: [f64; 2], roster: Roster<'_>) -> Option<Target> {
     .map(|role| (Target::Card(role), [left + step * f64::from(role), top_card, card_w, card_h]));
   let bar =
     [(Target::Continue, crate::lobby::BUTTONS[0]), (Target::Exit, crate::lobby::BUTTONS[1])];
+  let team = roster.team.map(|_| (Target::Team, TEAM));
   let fixed = [
     (Target::Mute, MUTE),
     (Target::Slider(Slider::Volume), Slider::Volume.rect()),
@@ -849,8 +922,16 @@ fn target(at: [f64; 2], roster: Roster<'_>) -> Option<Target> {
     (Target::ModeList, MODE),
     (Target::ChangeMode, CHANGE_MODE),
   ];
-  let mut all = bar.into_iter().chain(cards).chain(fixed).chain(row).chain(room);
+  let mut all = bar.into_iter().chain(team).chain(cards).chain(fixed).chain(row).chain(room);
   all.find(|&(_, rect)| inside(rect)).map(|(target, _)| target)
+}
+
+/// The team that the button of the team asks when it shows `team`.
+fn other(team: Team) -> Team {
+  match team {
+    Team::Blue => Team::Red,
+    Team::Red => Team::Blue,
+  }
 }
 
 /// The index of `mode` in [`MODES`].
@@ -867,17 +948,18 @@ fn guest(part: Part, host: bool) -> Part {
   Part { rect: part.rect, marks: vec![Mark::Faded { opacity: GUEST, marks: part.marks }] }
 }
 
-/// The parts that no state changes: the veil of the stage, its bar with the hint, its panels, the
-/// line that splits the top panel, the head of the classes, the names of the sliders and of the
+/// The parts that no state but the teams of the mode changes: the veil of the stage, its bar with
+/// the hint, and its arrow unless the mode has `teams`, its panels, the line that splits the top
+/// panel, the head of the classes, the names of the sliders and of the
 /// ends of the quality, the rails of the sliders, and the help of the keys. The veil, the bar and
 /// each panel are a plain rectangle alone, which a screen draws in slices, and each other part
 /// holds its marks closely, so that the processor draws few pixels that no mark touches.
-fn ground(width: impl Fn(&str, Font, f64) -> f64) -> Vec<Part> {
+fn ground(teams: bool, width: impl Fn(&str, Font, f64) -> f64) -> Vec<Part> {
   let stage = [0.0, 0.0, STAGE[0], STAGE[1]];
   let veil = Mark::Fill { rect: stage, colour: BLACK };
   let mut parts =
     vec![Part { rect: stage, marks: vec![Mark::Faded { opacity: SHADE, marks: vec![veil] }] }];
-  parts.extend(bars(HINT));
+  parts.extend(if teams { hinted(TEAM_HINT) } else { bars(HINT) });
   let [[x, top], [_, bottom]] = SPLIT;
   let split = Mark::Stroke { segments: vec![SPLIT], width: 1.0, colour: SPLIT_INK };
   parts.push(Part { rect: [x - 0.5, top - 0.5, 1.0, bottom - top + 1.0], marks: vec![split] });

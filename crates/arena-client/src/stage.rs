@@ -324,9 +324,9 @@ impl<T: Transport> Stage<T> {
     }
   }
 
-  /// Does what the player picked on the menu: a kick goes to the server, and the menu stays, else
-  /// the menu closes, with the role of the fighter, the change of the room or the leave for the
-  /// lobby sent. The play takes the pointer where it stands.
+  /// Does what the player picked on the menu: a kick or the ask of a team goes to the server, and
+  /// the menu stays, else the menu closes, with the role of the fighter, the change of the room or
+  /// the leave for the lobby sent. The play takes the pointer where it stands.
   fn picked(&mut self, picked: Option<Picked>) {
     match picked {
       Some(Picked::Role(role)) => self.play.choose(role),
@@ -334,6 +334,7 @@ impl<T: Transport> Stage<T> {
       Some(Picked::Exit) => self.play.back(),
       Some(Picked::Change(change)) => self.play.change(change),
       Some(Picked::Kick(kicked)) => return self.play.kick(kicked),
+      Some(Picked::Team(team)) => return self.play.choose_team(team),
       None => return,
     }
     self.menu = None;
