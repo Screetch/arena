@@ -387,6 +387,12 @@ impl<T: Transport> Session<T> {
     Some(shown.unwrap_or(playing.settings.mode))
   }
 
+  /// The limits of the room of the player, while he is in it, as [`Playing::limits`] gives them.
+  pub(crate) fn limits(&self) -> Option<Limits> {
+    let (_, playing) = self.room()?;
+    Some(playing.limits())
+  }
+
   /// Says whether the player is in a room.
   pub(crate) fn playing(&self) -> bool {
     self.room().is_some()

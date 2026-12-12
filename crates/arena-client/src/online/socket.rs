@@ -407,7 +407,8 @@ mod tests {
   fn picked(menu: &mut Menu, session: &Session<Socket>, at: [f64; 2]) -> Option<Picked> {
     let (me, players) = session.roster().expect("the player is in a room");
     let mode = session.mode().expect("the player is in a room");
-    let roster = Roster { me, players, role: 1, team: None, mode };
+    let limits = session.limits().expect("the player is in a room");
+    let roster = Roster { me, players, role: 1, team: None, mode, limits };
     menu.press(at, roster);
     menu.release(at, roster, &mut Options::default())
   }

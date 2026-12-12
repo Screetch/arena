@@ -445,8 +445,9 @@ fn ruled(script: &Shared<Script>, from: usize) -> Vec<Client> {
 
 /// The creator kicks the player of the chosen row from the menu, which stays open, and its rows
 /// follow the roster that the server sends next. A refusal shows its reason in the note, and one
-/// that comes while the menu is closed shows nowhere. Change map and Change mode each send their
-/// change and close the menu. A guest sends nothing from the room panel.
+/// that comes while the menu is closed shows nowhere. Change map, Change mode and Change limit each
+/// send their change: Change mode keeps the menu open, and the two others close it. A guest sends
+/// nothing from the room panel.
 #[test]
 fn the_room_panel_of_the_menu_sends_the_kick_and_the_changes_of_the_creator_alone() {
   let script = Script::new();
@@ -485,14 +486,18 @@ fn the_room_panel_of_the_menu_sends_the_kick_and_the_changes_of_the_creator_alon
   press(&mut stage, &escape);
   assert!(!menu_shows(&stage, "The game holds no such map."));
   click(&mut stage, [600.0, 240.0]);
+  assert!(matches!(stage.showing(), Showing::Menu(..)));
+  click(&mut stage, [400.0, 275.0]);
+  click(&mut stage, [400.0, 336.0]);
+  click(&mut stage, [600.0, 275.0]);
   assert!(matches!(stage.showing(), Showing::Play));
-  let changes = [Change::Map(MapId(0)), Change::Mode(Mode::DeathMatch)].map(Client::Change);
-  assert_eq!(ruled(&script, from), changes);
+  let changes = [Change::Map(MapId(0)), Change::Mode(Mode::DeathMatch), Change::Kills(40)];
+  assert_eq!(ruled(&script, from), changes.map(Client::Change));
   script.borrow_mut().heard.push_back(vec![roster(vec![member(2, "Bob"), member(1, "Hi")])]);
   stage.frame(0.1);
   press(&mut stage, &escape);
   let from = script.borrow().sent.len();
-  for at in [[300.0, 120.0], [600.0, 95.0], [600.0, 205.0], [600.0, 240.0]] {
+  for at in [[300.0, 120.0], [600.0, 95.0], [600.0, 205.0], [600.0, 240.0], [600.0, 275.0]] {
     click(&mut stage, at);
   }
   assert_eq!(ruled(&script, from), []);
@@ -801,10 +806,10 @@ fn a_player_enters_a_room_as_a_spectator_on_the_menu() {
   assert!(net.borrow_mut().world().spectators().contains_key(&Id(1)));
 }
 
-/// A room that the player creates in each mode plays that mode: the menu that opens at the entry
-/// shows its name. Its creator then chooses Last Man Standing in the list of the modes of the menu,
-/// and Change mode sends it: the world of the server plays it, and the menu shows it once it
-/// opens again.
+/// A room that the player creates in each mode, with 40 kills and 400 points, plays that mode: the
+/// menu that opens at the entry shows its name and its limit, which START sent. Its creator then
+/// chooses Last Man Standing in the list of the modes of the menu, and Change mode sends it and
+/// keeps the menu open: the world of the server plays it, and the menu shows it, with no limit.
 #[test]
 fn a_room_created_in_each_mode_plays_it_and_its_creator_changes_the_mode_from_the_menu() {
   use arena_protocol::{Member, Mode};
@@ -833,8 +838,11 @@ fn a_room_created_in_each_mode_plays_it_and_its_creator_changes_the_mode_from_th
       stage.play().lobby().is_some()
     }));
     click(&mut stage, [601.95, 28.0]);
-    click(&mut stage, [575.0, 115.0]);
-    click(&mut stage, [575.0, 136.0 + 20.0 * f64::from(row)]);
+    let (limits, third, modes) = ([200.0, 150.0], [200.0, 205.0], [575.0, 115.0]);
+    let chosen = [575.0, 136.0 + 20.0 * f64::from(row)];
+    for at in [limits, third, modes, [575.0, 156.0], limits, third, modes, chosen] {
+      click(&mut stage, at);
+    }
     click(&mut stage, [428.95, 28.0]);
     assert!((1..20).any(|_| {
       step(&mut stage);
@@ -846,17 +854,22 @@ fn a_room_created_in_each_mode_plays_it_and_its_creator_changes_the_mode_from_th
     }
     let Showing::Menu(_, roster, _) = stage.showing() else { panic!("the menu shows") };
     assert_eq!(roster.mode, mode);
-    assert!(menu_shows(&stage, mode.name()), "{mode:?}");
+    let limit = match mode {
+      Mode::DeathMatch => "40 kills",
+      Mode::TeamDeathMatch => "400 points",
+      Mode::TeamDeathMatchNoRespawn | Mode::CaptureTheFlag | Mode::LastManStanding => "None",
+    };
+    assert!(menu_shows(&stage, mode.name()) && menu_shows(&stage, limit), "{mode:?}");
     click(&mut stage, [400.0, 241.0]);
     click(&mut stage, [400.0, 342.0]);
     click(&mut stage, [600.0, 241.0]);
-    assert!(matches!(stage.showing(), Showing::Play));
+    assert!(matches!(stage.showing(), Showing::Menu(..)));
     for _ in 0..16 {
       step(&mut stage);
     }
     assert_eq!(net.borrow_mut().world().state().mode(), Mode::LastManStanding);
-    press(&mut stage, &named(KeyCode::Escape, NamedKey::Escape));
-    assert!(menu_shows(&stage, "Last Man Standing"));
+    assert!(menu_shows(&stage, "Last Man Standing") && menu_shows(&stage, "None"));
+    assert!(!menu_shows(&stage, " kills") && !menu_shows(&stage, " points"));
   }
 }
 

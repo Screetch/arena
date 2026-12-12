@@ -1,9 +1,9 @@
 use arena_protocol::{Change, Declined, MapId, Member, Mode};
-use arena_sim::moves::{Id, Team};
+use arena_sim::moves::{Id, Limits, Team};
 use winit::keyboard::{Key, KeyCode, NamedKey, PhysicalKey};
 
-use super::{Menu, Options, Picked, Quality, Roster};
-use crate::creation::{Shade, combo, values};
+use super::{Drop, Menu, Options, Picked, Quality, Roster};
+use crate::creation::{Limit, Shade, combo, values};
 use crate::font::{Family, Font};
 use crate::lobby::Cursor;
 use crate::picture::{Anchor, Line, Mark, curve, outline};
@@ -39,8 +39,11 @@ fn players(count: usize) -> Vec<Member> {
   made.take(count).collect()
 }
 
+/// The roster of the player `me` of `players` in a room of [`Mode::DeathMatch`] with the limits of
+/// the settings that a player gets when he changes none: 20 kills and 200 points.
 fn roster(players: &[Member], me: u32) -> Roster<'_> {
-  Roster { me: Id(me), players, role: 1, team: None, mode: Mode::DeathMatch }
+  let limits = Limits { kills: 20, score: 200 };
+  Roster { me: Id(me), players, role: 1, team: None, mode: Mode::DeathMatch, limits }
 }
 
 fn parts(menu: &Menu, roster: Roster<'_>, options: Options) -> Vec<Part> {
@@ -193,26 +196,37 @@ const UP: Edge = (1.0, [0x55; 3]);
 const OVER: Edge = (1.5, [0x80, 0x55, 0x55]);
 const DOWN: Edge = (1.5, [0x76, 0x34, 0x34]);
 
-/// The lists of the map and of the mode with their buttons, in the looks of `looks`, at the
-/// opacity of a guest unless `host`, the list of the modes with the name of a mode and an edge.
-fn lists(looks: [[[u8; 3]; 2]; 2], host: bool, (mode, look): (&str, Edge)) -> Vec<Part> {
+/// The lists of the map, of the mode and of the limit with their buttons, in the looks of `looks`,
+/// the list of the modes with the name of a mode and an edge, and the list of the limit with its
+/// value and an edge. The lists of the map and of the mode show at the opacity of a guest unless
+/// `host`, and the list of the limit unless `host` and the mode has a limit, which "None" says it
+/// has not.
+fn lists(
+  looks: [[[u8; 3]; 2]; 3],
+  host: bool,
+  (mode, look): (&str, Edge),
+  (limit, edge): (&str, Edge),
+) -> Vec<Part> {
+  let limited = host && limit != "None";
   let mut parts = Vec::new();
-  for ((rect, value, (fixed, edge), change, words), looks) in [
+  for ((rect, value, (fixed, edge), live, change, words), looks) in [
     (
       [310.0, 196.0, 242.0, 22.0],
       "Grey map",
       (true, UP),
+      host,
       [562.0, 196.0, 110.0, 22.0],
       "Change map",
     ),
-    ([310.0, 230.0, 242.0, 22.0], mode, (!host, look), [562.0, 230.0, 110.0, 22.0], "Change mode"),
+    (MODE_BOX, mode, (!host, look), host, [562.0, 230.0, 110.0, 22.0], "Change mode"),
+    (LIMIT_BOX, limit, (!limited, edge), limited, [562.0, 264.0, 110.0, 22.0], "Change limit"),
   ]
   .into_iter()
   .zip(looks)
   {
     let list = combo(rect, value, Shade { faded: true, fixed, edge });
-    parts.extend(list.map(|part| if host { part } else { faded(part, 0.45) }));
-    parts.push(button(change, words, looks, !host));
+    parts.extend(list.map(|part| if live { part } else { faded(part, 0.45) }));
+    parts.push(button(change, words, looks, !live));
   }
   parts
 }
@@ -229,8 +243,9 @@ struct Shape {
   muted: bool,
   thumbs: [(f64, bool); 2],
   kick: Option<[[u8; 3]; 2]>,
-  changes: [[[u8; 3]; 2]; 2],
+  changes: [[[u8; 3]; 2]; 3],
   mode: (&'static str, Edge),
+  limit: (&'static str, Edge),
 }
 
 impl Default for Shape {
@@ -246,8 +261,9 @@ impl Default for Shape {
       muted: false,
       thumbs: [(64.0, false), (0.0, false)],
       kick: None,
-      changes: [GREY_UP; 2],
+      changes: [GREY_UP; 3],
       mode: ("DeathMatch", UP),
+      limit: ("20 kills", UP),
     }
   }
 }
@@ -271,12 +287,13 @@ impl Shape {
       alone(title, [262.0, 72.0], 16.0, HEAD),
       alone("Map:", [262.0, 211.0], 13.5, head),
       alone("Mode:", [262.0, 245.0], 13.5, head),
+      alone("Limit:", [262.0, 279.0], 13.5, if self.limit.0 == "None" { [0x77; 3] } else { head }),
     ]);
     parts.extend(rows(&self.names, self.chosen, self.over, self.host));
     let kick = self.kick.map_or_else(|| (RED_UP, true), |look| (look, false));
     parts.push(button([562.0, 88.0, 110.0, 23.0], "Kick", kick.0, kick.1));
-    let changes = if self.host { self.changes } else { [GREY_UP; 2] };
-    parts.extend(lists(changes, self.host, self.mode));
+    let changes = if self.host { self.changes } else { [GREY_UP; 3] };
+    parts.extend(lists(changes, self.host, self.mode, self.limit));
     parts
   }
 }
@@ -494,15 +511,16 @@ fn each_button_shows_its_look_up_over_and_down() {
   assert_eq!(shown(&menu, options), shape.parts());
   menu = Menu::default();
   menu.point(CHANGE_MAP, roster(&four, 0));
-  let mut shape = Shape { changes: [GREY_OVER, GREY_UP], ..Shape::default() };
+  let mut shape = Shape { changes: [GREY_OVER, GREY_UP, GREY_UP], ..Shape::default() };
   assert_eq!(shown(&menu, options), shape.parts());
   menu.press(CHANGE_MODE, roster(&four, 0));
-  shape.changes = [GREY_UP, GREY_DOWN];
+  shape.changes = [GREY_UP, GREY_DOWN, GREY_UP];
   assert_eq!(shown(&menu, options), shape.parts());
 }
 
 /// A click chooses a row, Kick shows its looks on the row of another player and picks his kick,
-/// and Change map and Change mode pick the map and the mode that their lists hold.
+/// and Change map, Change mode and Change limit pick the map, the mode and the limit that their
+/// lists hold.
 #[test]
 fn a_click_chooses_a_row_whose_kick_kick_picks_and_each_change_picks_the_value_of_its_list() {
   let four = players(4);
@@ -527,6 +545,8 @@ fn a_click_chooses_a_row_whose_kick_kick_picks_and_each_change_picks_the_value_o
     (CHANGE_MAP, Some(Picked::Change(Change::Map(MapId(0))))),
     ([400.0, 240.0], None),
     (CHANGE_MODE, Some(Picked::Change(Change::Mode(Mode::DeathMatch)))),
+    (LIMIT_LIST, None),
+    (CHANGE_LIMIT, Some(Picked::Change(Change::Kills(20)))),
   ];
   for (at, picked) in picks {
     assert_eq!(click(&mut menu, at, roster(&four, 0), &mut options), picked);
@@ -605,7 +625,7 @@ fn a_guest_who_clicks_a_part_of_the_room_sees_the_note_which_fades_in_its_last_2
   for _ in 0..10 {
     menu.tick();
   }
-  assert_eq!(parts(&menu, roster(&four, 1), options).len(), GROUND + 49);
+  assert_eq!(parts(&menu, roster(&four, 1), options).len(), GROUND + 54);
   menu.tick();
   assert_eq!(menu.note, None);
 }
@@ -632,7 +652,7 @@ fn a_refusal_of_the_server_shows_its_reason_in_the_note_for_120_frames() {
   (0..120).for_each(|_| menu.tick());
   assert_eq!(
     (menu.note, shown(&menu).map(|part| part.rect)),
-    (None, Some([562.0, 230.0, 110.0, 22.0]))
+    (None, Some([562.0, 264.0, 110.0, 22.0]))
   );
 }
 
@@ -854,7 +874,7 @@ fn the_cards_and_the_box_show_the_chosen_class_and_the_class_under_the_pointer()
       menu.point(at, seat);
       let drawn = parts(&menu, seat, Options::default());
       let want = classes(role, over);
-      assert_eq!(drawn.len(), GROUND + 19 + want.len(), "role {role}, over {over:?}");
+      assert_eq!(drawn.len(), GROUND + 24 + want.len(), "role {role}, over {over:?}");
       for (index, (got, want)) in drawn[GROUND + 5..].iter().zip(want).enumerate() {
         assert_eq!(got, &want, "role {role}, over {over:?}, part {index}");
       }
@@ -954,16 +974,30 @@ fn open(chosen: usize, lit: usize) -> Vec<Part> {
   values(MODE_BOX, &MODES.map(|(_, name)| name.to_owned()), chosen, lit)
 }
 
+/// The value of the list of the limit of `mode` at a limit of 40 kills and of 600 points.
+fn limit_of(mode: Mode) -> &'static str {
+  match mode {
+    Mode::DeathMatch => "40 kills",
+    Mode::TeamDeathMatch => "600 points",
+    Mode::TeamDeathMatchNoRespawn | Mode::CaptureTheFlag | Mode::LastManStanding => "None",
+  }
+}
+
+/// The list of the modes shows the mode of the room, and the row of the limit its limit, which
+/// follows the mode: its head, its list and its button show dead in a mode with no limit. A guest
+/// sees each list grey.
 #[test]
-fn the_list_of_the_modes_shows_the_mode_of_the_room_and_a_guest_sees_it_grey() {
+fn the_lists_of_the_mode_and_of_the_limit_show_the_room_and_a_guest_sees_them_grey() {
   let four = players(4);
+  let limits = Limits { kills: 40, score: 600 };
   for (mode, name) in MODES {
-    let host = Roster { mode, ..roster(&four, 0) };
-    let shape = Shape { mode: (name, UP), ..Shape::default() };
+    let limit = (limit_of(mode), UP);
+    let host = Roster { mode, limits, ..roster(&four, 0) };
+    let shape = Shape { mode: (name, UP), limit, ..Shape::default() };
     assert_eq!(drawn(&Menu::default(), host, Options::default()), shape.parts());
-    let guest = Roster { mode, ..roster(&four, 1) };
+    let guest = Roster { mode, limits, ..roster(&four, 1) };
     let names = vec!["Name", "Cible 1  (you)", "Cible 2", "Cible 3"];
-    let shape = Shape { host: false, names, mode: (name, UP), ..Shape::default() };
+    let shape = Shape { host: false, names, mode: (name, UP), limit, ..Shape::default() };
     assert_eq!(drawn(&Menu::default(), guest, Options::default()), shape.parts());
   }
 }
@@ -976,15 +1010,17 @@ fn the_creator_opens_the_list_of_the_modes_lights_and_chooses_a_mode_and_change_
   let mut menu = Menu::default();
   menu.point(MODE_LIST, room);
   assert_eq!(menu.cursor(), Cursor::Hand);
-  let over = Shape { mode: ("Capture The Flag", OVER), ..Shape::default() };
+  let none = ("None", UP);
+  let over = Shape { mode: ("Capture The Flag", OVER), limit: none, ..Shape::default() };
   assert_eq!(drawn(&menu, room, options), over.parts());
   assert_eq!(click(&mut menu, MODE_LIST, room, &mut options), None);
   menu.point([400.0, 285.0], room);
-  let mut shown = Shape { mode: ("Capture The Flag", DOWN), ..Shape::default() }.parts();
+  let mut shown =
+    Shape { mode: ("Capture The Flag", DOWN), limit: none, ..Shape::default() }.parts();
   shown.extend(open(3, 1));
   assert_eq!(drawn(&menu, room, options), shown);
   assert_eq!(click(&mut menu, [400.0, 285.0], room, &mut options), None);
-  let chosen = Shape { mode: ("Team DeathMatch", UP), ..Shape::default() };
+  let chosen = Shape { mode: ("Team DeathMatch", UP), limit: none, ..Shape::default() };
   assert_eq!(drawn(&menu, room, options), chosen.parts());
   let sent = Some(Picked::Change(Change::Mode(Mode::TeamDeathMatch)));
   assert_eq!(click(&mut menu, CHANGE_MODE, room, &mut options), sent);
@@ -992,7 +1028,7 @@ fn the_creator_opens_the_list_of_the_modes_lights_and_chooses_a_mode_and_change_
   let escape = PhysicalKey::Code(KeyCode::Escape);
   for (step, lit) in [(NamedKey::ArrowDown, 2), (NamedKey::ArrowDown, 3), (NamedKey::ArrowUp, 2)] {
     assert_eq!(menu.key(PhysicalKey::Code(KeyCode::KeyA), &Key::Named(step)), None);
-    assert_eq!(menu.open, Some(lit));
+    assert_eq!(menu.open, Some((Drop::Mode, lit)));
   }
   assert_eq!(menu.key(escape, &Key::Named(NamedKey::Tab)), None);
   assert_eq!(menu.key(escape, &Key::Named(NamedKey::Enter)), None);
@@ -1008,6 +1044,108 @@ fn the_creator_opens_the_list_of_the_modes_lights_and_chooses_a_mode_and_change_
   assert_eq!(menu.release([20.0, 480.0], room, &mut options), None);
   assert_eq!(menu.open, None);
   assert_eq!(menu.key(escape, &Key::Named(NamedKey::Escape)), Some(Picked::Continue));
+}
+
+const LIMIT_LIST: [f64; 2] = [400.0, 275.0];
+const CHANGE_LIMIT: [f64; 2] = [600.0, 275.0];
+const LIMIT_BOX: [f64; 4] = [310.0, 264.0, 242.0, 22.0];
+const KILLS_SHOWN: [&str; 6] =
+  ["10 kills", "20 kills", "40 kills", "60 kills", "80 kills", "100 kills"];
+const SCORES_SHOWN: [&str; 6] =
+  ["100 points", "200 points", "400 points", "600 points", "800 points", "1000 points"];
+
+/// The creator opens the list of the limit of the mode that plays, on the limit of the room, which
+/// opens under its row: the pointer lights a value, a click chooses it, and Change limit sends it.
+/// The arrows and Enter choose a value as in the list of the modes.
+#[test]
+fn the_creator_opens_the_list_of_the_limit_chooses_a_limit_and_change_limit_sends_it() {
+  let four = players(4);
+  let mut options = Options::default();
+  for (mode, name, limit, shown, [chosen, keyed]) in [
+    (
+      Mode::DeathMatch,
+      "DeathMatch",
+      Limit::Kills,
+      KILLS_SHOWN,
+      [Change::Kills(80), Change::Kills(100)],
+    ),
+    (
+      Mode::TeamDeathMatch,
+      "Team DeathMatch",
+      Limit::Score,
+      SCORES_SHOWN,
+      [Change::Score(800), Change::Score(1000)],
+    ),
+  ] {
+    let room = Roster { mode, ..roster(&four, 0) };
+    let shape = |limit| Shape { mode: (name, UP), limit, ..Shape::default() }.parts();
+    let mut menu = Menu::default();
+    menu.point(LIMIT_LIST, room);
+    assert_eq!(drawn(&menu, room, options), shape((shown[1], OVER)));
+    assert_eq!(click(&mut menu, LIMIT_LIST, room, &mut options), None);
+    menu.point([400.0, 376.0], room);
+    let mut open = shape((shown[1], DOWN));
+    open.extend(values(LIMIT_BOX, &shown.map(str::to_owned), 1, 4));
+    assert_eq!(drawn(&menu, room, options), open);
+    assert_eq!(click(&mut menu, [400.0, 376.0], room, &mut options), None);
+    assert_eq!(drawn(&menu, room, options), shape((shown[4], UP)));
+    assert_eq!(click(&mut menu, CHANGE_LIMIT, room, &mut options), Some(Picked::Change(chosen)));
+    click(&mut menu, LIMIT_LIST, room, &mut options);
+    assert_eq!(menu.open, Some((Drop::Limit(limit), 4)));
+    let key = PhysicalKey::Code(KeyCode::KeyA);
+    assert_eq!(menu.key(key, &Key::Named(NamedKey::ArrowDown)), None);
+    assert_eq!(menu.key(key, &Key::Named(NamedKey::Enter)), None);
+    assert_eq!(menu.open, None);
+    assert_eq!(click(&mut menu, CHANGE_LIMIT, room, &mut options), Some(Picked::Change(keyed)));
+  }
+  assert_eq!((options, Menu::default().note), (Options::default(), None));
+}
+
+/// In a mode with no limit, the list of the limit, "None", opens nothing for the creator, and
+/// Change limit sends nothing, with no note. A guest who clicks the row of the limit sends nothing
+/// and sees the note.
+#[test]
+fn the_row_of_the_limit_sends_nothing_in_a_mode_with_no_limit_and_for_a_guest() {
+  let four = players(4);
+  let mut options = Options::default();
+  let room = Roster { mode: Mode::CaptureTheFlag, ..roster(&four, 0) };
+  let mut menu = Menu::default();
+  menu.point(LIMIT_LIST, room);
+  let shape = Shape { mode: ("Capture The Flag", UP), limit: ("None", UP), ..Shape::default() };
+  assert_eq!(drawn(&menu, room, options), shape.parts());
+  for at in [LIMIT_LIST, CHANGE_LIMIT] {
+    assert_eq!(click(&mut menu, at, room, &mut options), None);
+  }
+  assert_eq!((menu.open, menu.note), (None, None));
+  for at in [LIMIT_LIST, CHANGE_LIMIT] {
+    assert_eq!(click(&mut menu, at, roster(&four, 1), &mut options), None);
+  }
+  assert_eq!((menu.open, menu.note), (None, Some((Declined::NotCreator, 120))));
+}
+
+/// The list of the limit follows the mode that plays in the room, not the mode that the list of
+/// the modes holds: an open list of the limit of a mode that no longer plays neither shows nor
+/// takes the pointer, and the list of each limit keeps the choice of the creator while the mode
+/// changes and comes back.
+#[test]
+fn the_list_of_the_limit_follows_the_mode_that_plays_and_keeps_the_choice_of_each_limit() {
+  let four = players(4);
+  let mut options = Options::default();
+  let death = roster(&four, 0);
+  let teams = Roster { mode: Mode::TeamDeathMatch, ..death };
+  let mut menu = Menu::default();
+  click(&mut menu, LIMIT_LIST, death, &mut options);
+  click(&mut menu, [400.0, 336.0], death, &mut options);
+  click(&mut menu, LIMIT_LIST, death, &mut options);
+  let shape =
+    Shape { mode: ("Team DeathMatch", UP), limit: ("200 points", OVER), ..Shape::default() };
+  assert_eq!(drawn(&menu, teams, options), shape.parts());
+  assert_eq!(click(&mut menu, [400.0, 336.0], teams, &mut options), None);
+  assert_eq!(menu.open, None);
+  let score = Some(Picked::Change(Change::Score(200)));
+  assert_eq!(click(&mut menu, CHANGE_LIMIT, teams, &mut options), score);
+  let kills = Some(Picked::Change(Change::Kills(40)));
+  assert_eq!(click(&mut menu, CHANGE_LIMIT, death, &mut options), kills);
 }
 
 #[test]
@@ -1100,7 +1238,7 @@ fn the_bar_of_a_mode_of_teams_shows_the_button_of_the_team_in_its_looks() {
     for event in events {
       event(&mut menu, TEAM, roster);
       let parts = parts(&menu, roster, Options::default());
-      assert_eq!(parts.len(), 115, "{mode:?}");
+      assert_eq!(parts.len(), 120, "{mode:?}");
       let hint = text("Escape, or CONTINUE !", [26.0, 32.4], 15.5, WHITE, Anchor::Baseline);
       assert_eq!((&parts[4].marks, parts[5].rect), (&vec![hint], [250.0, 61.5, 1.0, 221.0]));
       shown.push(parts[GROUND + 1].clone());
@@ -1132,7 +1270,7 @@ fn a_click_on_the_button_of_the_team_asks_the_other_team_in_a_mode_of_teams_alon
     let roster = Roster { mode, ..roster(&four, 0) };
     let mut menu = Menu::default();
     let parts = parts(&menu, roster, Options::default());
-    assert_eq!(parts.len(), 115, "{mode:?}");
+    assert_eq!(parts.len(), 120, "{mode:?}");
     let arrow = [312.0, 21.5, 32.0, 13.0];
     assert_eq!((holds_hint(&parts[4]), parts[5].rect), (true, arrow), "{mode:?}");
     menu.point(TEAM, roster);

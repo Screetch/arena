@@ -138,12 +138,16 @@ TDM, TDMNR, CTF or LMS), its count of players and its map, the buttons Quick Joi
 of the lobby and its chat, whose field sends a line with Enter, a line that shows when the server sends it back. A click
 on Quick Join or on the row of a room asks the server. "Create a new room" opens the screen that creates a room and asks
 the server nothing: there the player gives the name of his room, of at most 50 characters, its limit of players, its
-limit of kills, its packs and its mode, which a list gives in the order of `Mode` of `crates/arena-sim`, sees the rule
-of that mode, with the limit of kills or the limit of score where the rule names it, the row of his room before the
-first room of the server
-and a line of its settings, and START, or Enter, asks the server for the room, with the default limit of score, 200
-points, since no list gives it yet, while Cancel, or Escape, shows the lobby
-again. A refusal of the server shows on that screen until he changes a setting. The client plays in the room where the
+packs, its mode, which a list gives in the order of `Mode` of `crates/arena-sim`, and the limit of that mode, on the
+line under the limit of players, which follows the mode that the list of the modes holds: `Kills limit:` and the
+values of `KILLS`, 20 by default, in DeathMatch, `Score limit:` and the values of `SCORES`, 200 by default, in Team
+DeathMatch, and `Limit:` and a list that holds `None` alone and opens nothing in the three other modes. The three lists
+stand at one place, and each keeps its choice while the mode changes and comes back. He sees the rule of that mode,
+with the limit of kills or the limit of score where the rule names it, the row of his room before the first room of
+the server and a line of its settings, with `Kills <n>` in DeathMatch, `Score <n>` in Team DeathMatch and no limit in
+the other modes, and START, or Enter, asks the server for the room with the two limits that the two lists hold, in
+each mode, while Cancel, or Escape, shows the lobby again.
+A refusal of the server shows on that screen until he changes a setting. The client plays in the room where the
 server puts the player, under the name with which he signs in, with the keys and the mouse, until he leaves, or until
 the creator of the room kicks him there, and the chat of the lobby then shows him alone, in grey, the line `You were
 kicked from <name of the room>`. In a room, Escape opens the menu over the view of the world, which goes on under it,
@@ -159,14 +163,18 @@ figures cast no shadow, and the word "HIT!" has no glow. In a busy fight, a fram
 work of a frame at High on the processor, and a frame at Low about 30 percent. The quality changes only what the client
 draws, and never what it sends. It shows the players of the room, its creator first, with "(you)" after the name of the
 player, and the map and the full name of the mode of the room, as the last state of its world that the client shows
-gives it. Its creator chooses a row, and a mode in the list of the five modes, which opens on the mode of the room and
-takes the arrows, Enter and Escape as the lists of the screen that creates a room do. Kick sends the kick of the player
-of that row and keeps the menu open, whose rows follow the players that the server sends next. Change map and Change
-mode send the map and the mode that their lists hold, and close the menu. For another player, that part shows faded, and
-a click on it sends nothing and shows the note "You're not the host". The client sends a change of a limit as it sends a
-change of the map or of the mode, and keeps the two limits of its room, from the last state of its world that it shows
-as the server decided it, else from the settings of the room, though no part of the menu shows or sends them yet. A
-refusal of the server shows its reason in that
+gives it. Its creator chooses a row, a mode in the list of the five modes, which opens on the mode of the room, and a
+limit in the list of the limit under it, `Limit:`, which follows the mode that plays in the room and not the mode that
+the list of the modes holds: `10 kills` to `100 kills` in DeathMatch, `100 points` to `1000 points` in Team
+DeathMatch, and `None`, faded with its head and its button, in the three other modes. It opens on the limit of the
+room, which the client keeps from the last state of its world that it shows as the server decided it, else from the
+settings of the room, under its row, or above it when the menu has no room under it. Each list takes the arrows, Enter
+and Escape as the lists of the screen that creates a room do. Kick sends the kick of the player of that row and keeps
+the menu open, whose rows follow the players that the server sends next. Change mode sends the mode that its list holds
+and keeps the menu open: the row of the limit, its list and the button of the team follow the new mode in the next
+frame after the server gives it. Change map and Change limit send the map and the limit that their lists hold, and
+close the menu. For another player, that part shows faded, and a click on it sends nothing and shows the note "You're
+not the host". A refusal of the server shows its reason in that
 note. The menu also shows the help of the keys. It also shows the four cards of the classes, Spectator, Ninja, Warrior
 and Mage, over the box of the powers of the class under the pointer, else of the chosen class: its life and what its
 special and its three weapons do. Each card of a role shows the figure of its class in characters, with its first

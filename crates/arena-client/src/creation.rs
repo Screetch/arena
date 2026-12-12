@@ -3,7 +3,7 @@
 //! and starts it, or goes back to the lobby. The screen holds no font and no device: it gives the
 //! parts that draw it on the stage, from its top left corner, in its units, as the lobby does.
 
-use arena_protocol::{Declined, KILLS, LIMITS, MapId, Mode, ROOM_NAME_MOST, Settings};
+use arena_protocol::{Declined, KILLS, LIMITS, MapId, Mode, ROOM_NAME_MOST, SCORES, Settings};
 use arena_sim::moves::PER_KILL;
 use winit::keyboard::{Key, NamedKey};
 
@@ -21,16 +21,17 @@ const NAME: &str = "Come and join my room !";
 const BLINK: u32 = 40;
 const START: [f64; 4] = BUTTONS[0];
 const FIELD: [f64; 4] = [130.0, 64.0, 545.5, 21.05];
-/// The labels of the settings and of the commands, each with its place and its size.
-const LABELS: [(&str, [f64; 2], f64); 7] = [
+/// The labels of the settings and of the commands, each with its place and its size. The label of
+/// the limit follows the mode, so it stands apart, at [`LIMIT_LABEL`].
+const LABELS: [(&str, [f64; 2], f64); 6] = [
   ("Room name:", [28.25, 79.2], 16.0),
   ("Players:", [28.25, 119.0], 13.5),
-  ("Kills limit:", [28.25, 155.0], 13.5),
   ("Health packs:", [28.25, 191.0], 13.5),
   ("Mode:", [372.0, 119.0], 13.5),
   ("Map:", [372.0, 155.0], 13.5),
   ("Commands:", [372.0, 191.0], 13.5),
 ];
+const LIMIT_LABEL: [f64; 2] = [28.25, 155.0];
 const COMMANDS: [f64; 2] = [475.0, 191.0];
 const RULE: [f64; 2] = [28.25, 240.0];
 const NOTE: [f64; 2] = [28.25, 262.0];
@@ -85,6 +86,25 @@ pub(crate) const MODES: [Mode; 5] = [
   Mode::LastManStanding,
 ];
 
+/// The limit that ends a round of a mode: the kills of one fighter in [`Mode::DeathMatch`], and
+/// the points of one team in [`Mode::TeamDeathMatch`]. The other modes have none.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Limit {
+  Kills,
+  Score,
+}
+
+impl Limit {
+  /// The limit of `mode`, or none when no limit ends its rounds.
+  pub(crate) fn of(mode: Mode) -> Option<Self> {
+    match mode {
+      Mode::DeathMatch => Some(Self::Kills),
+      Mode::TeamDeathMatch => Some(Self::Score),
+      Mode::TeamDeathMatchNoRespawn | Mode::CaptureTheFlag | Mode::LastManStanding => None,
+    }
+  }
+}
+
 /// What a key does to an open list.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Steer {
@@ -111,7 +131,7 @@ pub(crate) struct Shade {
 pub struct Creation {
   name: String,
   /// The value that the player chose in each list, by its index in [`List::ALL`].
-  chosen: [usize; 5],
+  chosen: [usize; 7],
   /// The open list, with its lit value.
   open: Option<(List, usize)>,
   /// Says whether START found the name empty, which frames the field in red.
@@ -123,11 +143,15 @@ pub struct Creation {
   blink: u32,
 }
 
-/// A list of the values of a setting.
+/// A list of the values of a setting. The lists of the limit share one place, where the one of
+/// the mode that the list of the modes holds shows: [`List::Kills`], [`List::Score`], or
+/// [`List::Unlimited`], which holds "None" alone.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum List {
   Players,
   Kills,
+  Score,
+  Unlimited,
   Packs,
   Mode,
   Map,
@@ -244,9 +268,9 @@ impl Creation {
 
   /// The parts that draw the screen, with the first rooms of `hall` in the preview, in their
   /// order: the ground, the buttons, the rule, the rows of the preview, the summary, the help or
-  /// the refusal, the field and its caret while it blinks on, the lists, and the open list over
-  /// them. `scale` gives the pixels of a unit, and `width` the advance in units of a text in a
-  /// font of a family and a size in units.
+  /// the refusal, the field and its caret while it blinks on, the lists, the label of the limit,
+  /// which follows the mode, and the open list over them. `scale` gives the pixels of a unit, and
+  /// `width` the advance in units of a text in a font of a family and a size in units.
   pub fn parts(
     &self,
     hall: &Hall,
@@ -265,8 +289,9 @@ impl Creation {
       None => said(HELP_LINE.to_owned(), HELP, 12.0, NOTE_INK),
     };
     parts.push(alone(help, &width));
-    parts.extend(self.field(width));
-    parts.extend(List::ALL.into_iter().flat_map(|list| self.list(list)));
+    parts.extend(self.field(&width));
+    parts.extend(self.lists().flat_map(|list| self.list(list)));
+    parts.push(alone(said(limit_label(settings.mode).to_owned(), LIMIT_LABEL, 13.5, HEAD), &width));
     parts.extend(self.open.into_iter().flat_map(|(list, light)| {
       values(list.rect(), &list.values(), self.chosen[list as usize], light)
     }));
@@ -275,11 +300,12 @@ impl Creation {
 
   /// The settings of the room, with no space at the ends of its name.
   fn settings(&self) -> Settings {
-    let [players, kills, packs, mode, map] = self.chosen;
+    let [players, kills, score, _, packs, mode, map] = self.chosen;
     Settings {
       mode: MODES[mode],
       limit: LIMITS[players],
       kills: KILLS[kills],
+      score: SCORES[score],
       packs: packs == 0,
       map: maps()[map].0,
       ..Settings::new(self.name.trim().to_owned())
@@ -343,8 +369,16 @@ impl Creation {
     } else if inside(FIELD) {
       Some(Target::Field)
     } else {
-      List::ALL.into_iter().find(|list| inside(list.rect())).map(Target::List)
+      self.lists().find(|list| inside(list.rect())).map(Target::List)
     }
+  }
+
+  /// The lists that show: each list but the lists of the limit of the modes that the list of the
+  /// modes does not hold.
+  fn lists(&self) -> impl Iterator<Item = List> {
+    let limit = List::limit(MODES[self.chosen[List::Mode as usize]]);
+    let limits = [List::Kills, List::Score, List::Unlimited];
+    List::ALL.into_iter().filter(move |list| *list == limit || !limits.contains(list))
   }
 
   /// START in its look, green with its glow.
@@ -444,13 +478,23 @@ pub(crate) fn values(rect: [f64; 4], shown: &[String], chosen: usize, light: usi
 
 impl List {
   /// The lists, in the order of [`Creation::chosen`].
-  const ALL: [Self; 5] = [Self::Players, Self::Kills, Self::Packs, Self::Mode, Self::Map];
+  const ALL: [Self; 7] =
+    [Self::Players, Self::Kills, Self::Score, Self::Unlimited, Self::Packs, Self::Mode, Self::Map];
+
+  /// The list of the limit of `mode`.
+  fn limit(mode: Mode) -> Self {
+    match Limit::of(mode) {
+      Some(Limit::Kills) => Self::Kills,
+      Some(Limit::Score) => Self::Score,
+      None => Self::Unlimited,
+    }
+  }
 
   /// The box of the list, closed.
   fn rect(self) -> [f64; 4] {
     match self {
       Self::Players => [130.0, 104.0, 150.0, 22.0],
-      Self::Kills => [130.0, 140.0, 150.0, 22.0],
+      Self::Kills | Self::Score | Self::Unlimited => [130.0, 140.0, 150.0, 22.0],
       Self::Packs => [130.0, 176.0, 150.0, 22.0],
       Self::Mode => [475.0, 104.0, 200.0, 22.0],
       Self::Map => [475.0, 140.0, 200.0, 22.0],
@@ -462,6 +506,8 @@ impl List {
     match self {
       Self::Players => LIMITS.map(|limit| limit.to_string()).to_vec(),
       Self::Kills => KILLS.map(|kills| kills.to_string()).to_vec(),
+      Self::Score => SCORES.map(|score| score.to_string()).to_vec(),
+      Self::Unlimited => vec!["None".to_owned()],
       Self::Packs => vec!["Health packs".to_owned(), "No".to_owned()],
       Self::Mode => MODES.map(|mode| mode.name().to_owned()).to_vec(),
       Self::Map => maps().into_iter().map(|(_, name)| name.to_owned()).collect(),
@@ -473,6 +519,8 @@ impl List {
     match self {
       Self::Players => settings.limit.to_string(),
       Self::Kills => settings.kills.to_string(),
+      Self::Score => settings.score.to_string(),
+      Self::Unlimited => "None".to_owned(),
       Self::Packs => if settings.packs { "Health packs" } else { "No" }.to_owned(),
       Self::Mode => settings.mode.name().to_owned(),
       Self::Map => settings.map.map().map_or("", |(name, _)| name).to_owned(),
@@ -582,14 +630,27 @@ fn rule(settings: &Settings) -> String {
   }
 }
 
-/// The settings in one line, under the preview.
+/// The label of the list of the limit of `mode`.
+fn limit_label(mode: Mode) -> &'static str {
+  match Limit::of(mode) {
+    Some(Limit::Kills) => "Kills limit:",
+    Some(Limit::Score) => "Score limit:",
+    None => "Limit:",
+  }
+}
+
+/// The settings in one line, under the preview, with the limit of the mode where it has one.
 fn summary(settings: &Settings) -> String {
   let packs = if settings.packs { "yes" } else { "no" };
   let map = settings.map.map().map_or("", |(name, _)| name);
+  let limit = match Limit::of(settings.mode) {
+    Some(Limit::Kills) => format!("Kills {}   ·   ", settings.kills),
+    Some(Limit::Score) => format!("Score {}   ·   ", settings.score),
+    None => String::new(),
+  };
   format!(
-    "Players {}   ·   Kills {}   ·   Health packs {packs}   ·   {}   ·   {map}",
+    "Players {}   ·   {limit}Health packs {packs}   ·   {}   ·   {map}",
     settings.limit,
-    settings.kills,
     settings.mode.name()
   )
 }
