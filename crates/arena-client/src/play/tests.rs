@@ -8,7 +8,7 @@ use arena_protocol::{
 use arena_sim::clip::Clip;
 use arena_sim::map::FIRST;
 use arena_sim::moves::{
-  Burst, Fighter, Flag, Id, Intents, Key as Move, PackKind, Placing, SPAWNS, Spray, Team,
+  Burst, Fighter, Flag, Id, Intents, Key as Move, Limits, PackKind, Placing, SPAWNS, Spray, Team,
   TeamPoints, World,
 };
 use winit::keyboard::{Key, KeyCode, NamedKey, PhysicalKey};
@@ -930,7 +930,7 @@ fn a_board_of_teams_follows_the_server_and_shows_during_the_pause_alone() {
     server.name(OTHER, "Other");
     server.rise_at(OTHER, 3, SPAWNS[0]);
     server.world().change(Id(1), arena_sim::moves::Change::Mode(Mode::TeamDeathMatch));
-    server.world().end_rounds_at(1);
+    server.world().end_rounds_at(Limits { kills: 1, score: 10 });
     let members = [
       Member { id: Id(1), name: "Player".to_owned() },
       Member { id: OTHER, name: "Other".to_owned() },
@@ -1072,13 +1072,14 @@ fn world_holds_fighter(net: &Shared<Net>, id: Id) -> bool {
   World::from_state(FIRST, last.state.clone()).fighters().contains_key(&id)
 }
 
-/// A room of [`Mode::DeathMatch`] changes to [`Mode::TeamDeathMatch`] with a limit of 1 kill, and
-/// the other fighter, of the blue team, kills the fighter of the player, of the red team. The line
-/// of the score shows while the board is shut, with the mode, the limit of kills, the points of
-/// the teams and the fighters alive of the world that the client shows as the server decided it,
-/// so it shows the mode of the room before its change first. The kill that wins the round shows
-/// the note of the win of the blue team at the shown step that logs it, and the board of the
-/// pause opens at the next step, under the note for its 239 other steps.
+/// A room of [`Mode::DeathMatch`] changes to [`Mode::TeamDeathMatch`] under the limits of 1 kill
+/// and of 10 points, and the other fighter, of the blue team, kills the fighter of the player, of
+/// the red team. The line of the score shows while the board is shut, with the mode, the limits,
+/// the points of the teams and the fighters alive of the world that the client shows as the server
+/// decided it, so it shows the mode of the room before its change first, and the limit of 40 kills
+/// that the server takes from its step 20 on. The kill that wins the round shows the note of the
+/// win of the blue team at the shown step that logs it, and the board of the pause opens at the
+/// next step, under the note for its 239 other steps.
 #[test]
 fn the_line_of_the_score_follows_the_server_and_the_win_of_a_team_shows_its_note() {
   const OTHER: Id = Id(9);
@@ -1088,7 +1089,7 @@ fn the_line_of_the_score_follows_the_server_and_the_win_of_a_team_shows_its_note
     server.name(OTHER, "Other");
     server.rise_at(OTHER, 3, SPAWNS[0]);
     server.world().change(Id(1), arena_sim::moves::Change::Mode(Mode::TeamDeathMatch));
-    server.world().end_rounds_at(1);
+    server.world().end_rounds_at(Limits { kills: 1, score: 10 });
     let aim = [SPAWNS[0][0] + 100.0, SPAWNS[0][1] - 60.0];
     let firing = Intents { keys: [false; 5], aim, button: true, slot: 2, role: 3, team: None };
     assert!(server.world().intend(OTHER, firing));
@@ -1101,7 +1102,8 @@ fn the_line_of_the_score_follows_the_server_and_the_win_of_a_team_shows_its_note
     let world = World::from_state(FIRST, net.borrow().played[step - 1].state.clone());
     let state = world.state();
     let alive = world.fighters().values().filter(|fighter| fighter.life > 0).count();
-    let tally = Tally { mode: state.mode(), kills: 20, points: state.team_points(), alive };
+    let limits = state.limits().unwrap_or(Settings::new(String::new()).limits());
+    let tally = Tally { mode: state.mode(), limits, points: state.team_points(), alive };
     match shown.scores {
       Some(Scores::Shut(shut)) => {
         assert_eq!(shut, tally, "step {step}");
@@ -1119,12 +1121,17 @@ fn the_line_of_the_score_follows_the_server_and_the_win_of_a_team_shows_its_note
     if matches!(shown.scores, Some(Scores::Open(_))) && !texts.is_empty() {
       over += 1;
     }
+    if board.step >= 20 {
+      net.borrow_mut().world().end_rounds_at(Limits { kills: 40, score: 10 });
+    }
     net.borrow_mut().step();
   }
   let (red, won) = (TeamPoints::default(), TeamPoints { blue: 10, red: 0 });
-  let tally = |mode, points| Tally { mode, kills: 20, points, alive: 2 };
-  let first = [tally(Mode::DeathMatch, red), tally(Mode::TeamDeathMatch, red)];
+  let tally =
+    |mode, kills, score| Tally { mode, limits: Limits { kills, score }, points: red, alive: 2 };
+  let first = [tally(Mode::DeathMatch, 20, 200), tally(Mode::TeamDeathMatch, 1, 10)];
   assert_eq!(tallies.get(..2), Some(first.as_slice()));
+  assert!(tallies.contains(&tally(Mode::TeamDeathMatch, 40, 10)), "{tallies:?}");
   assert!(tallies.iter().all(|shut| shut.points != won), "the line shuts during the pause");
   assert_eq!(noted, Some((vec!["BLUE TEAM WINS".to_owned()], Some("won the round"))));
   assert_eq!(over, 239, "the note shows over the board of the pause until it goes");

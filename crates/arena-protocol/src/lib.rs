@@ -5,7 +5,7 @@
 //! the lobby of the server, where he reads the [`Lobby`] and its chat. From there he creates a
 //! room with its [`Settings`], joins one or quick joins one, and the server sends him the state of
 //! the world of his room alone until he leaves it, or until its creator kicks him out of it. The
-//! creator also changes the map of his room, which ends its round, and its mode. The
+//! creator also changes the map of his room, which ends its round, its mode and its limits. The
 //! messages travel as the binary messages of a WebSocket, the same for the native client and for
 //! the web client, and this crate holds no socket.
 //!
@@ -23,7 +23,7 @@ use std::collections::BTreeMap;
 
 use arena_sim::map::{MAPS, Map};
 pub use arena_sim::moves::Mode;
-use arena_sim::moves::{self, Id, Intents, Seeded, Start};
+use arena_sim::moves::{self, Id, Intents, Limits, Seeded, Start};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
@@ -32,7 +32,7 @@ use serde::{Deserialize, Serialize};
 /// a field, so each change of the format of a message, also of a type of `arena-sim` that a state
 /// holds, raises it: the test `the_format_of_this_version_keeps_its_bytes` pins it with a digest of
 /// the format, and fails when the format changes while it stays.
-pub const VERSION: u16 = 26;
+pub const VERSION: u16 = 27;
 
 /// The most characters of a name.
 pub const NAME_MOST: usize = 12;
@@ -45,6 +45,9 @@ pub const LIMITS: [u8; 7] = [4, 6, 8, 10, 12, 14, 16];
 
 /// The limits of kills that a room can hold, the least first.
 pub const KILLS: [u8; 6] = [10, 20, 40, 60, 80, 100];
+
+/// The limits of score of a team that a room can hold, the least first.
+pub const SCORES: [u16; 6] = [100, 200, 400, 600, 800, 1000];
 
 /// The most characters of a line of the chat.
 pub const LINE_MOST: usize = 200;
@@ -92,21 +95,28 @@ pub enum Client {
   /// himself, and for an id that is not in the room. A player in the lobby, as one whom the
   /// creator kicked while his client still played, gets nothing for it.
   Kick(Id),
-  /// The creator of a room changes its map or its mode, which its settings take and the lobby
-  /// lists. The world of the room makes the change as [`moves::World::change`] says, also to the
-  /// map or the mode that it plays already, and logs it. The server declines it from another
-  /// player of the room, and for a map out of [`MAPS`]. A player in the lobby, as one whom the
-  /// creator kicked while his client still played, gets nothing for it.
+  /// The creator of a room changes its map, its mode, its limit of kills or its limit of score,
+  /// which its settings take and the lobby lists. The world of the room makes a change of the map
+  /// or of the mode as [`moves::World::change`] says, also to the map or the mode that it plays
+  /// already, and logs it, and takes a new limit as [`moves::World::end_rounds_at`] says, with no
+  /// line. The server declines it from another player of the room, for a map out of [`MAPS`], and
+  /// for a limit out of [`KILLS`] or of [`SCORES`]. A player in the lobby, as one whom the creator
+  /// kicked while his client still played, gets nothing for it.
   Change(Change),
 }
 
-/// What the creator of a room changes.
+/// What the creator of a room changes. Each variant is one setting of the room, so a change
+/// leaves each other setting as it stands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Change {
   /// The map of the room.
   Map(MapId),
   /// The mode of the room.
   Mode(Mode),
+  /// The limit of kills of the room, one of [`KILLS`].
+  Kills(u8),
+  /// The limit of score of the room, one of [`SCORES`].
+  Score(u16),
 }
 
 /// The first message of a client: the version of its protocol and the name that its player asks.
@@ -234,7 +244,8 @@ pub fn spoken(line: &str) -> Result<(), Declined> {
 /// Checks the settings of a room, and gives them with the white space at the two ends of the name
 /// cut, unless it is a control character: a name of 1 to [`ROOM_NAME_MOST`] characters with no
 /// control character anywhere, a tab or a new line at an end too, a limit of players of
-/// [`LIMITS`], a limit of kills of [`KILLS`], and a map of the game.
+/// [`LIMITS`], a limit of kills of [`KILLS`], a limit of score of [`SCORES`], and a map of the
+/// game.
 pub fn settled(mut settings: Settings) -> Result<Settings, Declined> {
   settings.name = settings.name.trim_matches(|c: char| c.is_whitespace() && !c.is_control()).into();
   let name = &settings.name;
@@ -248,6 +259,8 @@ pub fn settled(mut settings: Settings) -> Result<Settings, Declined> {
     Err(Declined::Limit)
   } else if !KILLS.contains(&settings.kills) {
     Err(Declined::Kills)
+  } else if !SCORES.contains(&settings.score) {
+    Err(Declined::Score)
   } else if settings.map.map().is_none() {
     Err(Declined::Map)
   } else {
@@ -271,7 +284,7 @@ impl MapId {
 }
 
 /// The settings of a room, which its creator gives when he creates it, and of which he changes
-/// the map and the mode.
+/// the map, the mode and the limits.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Settings {
   /// The name of the room. Two rooms can hold the same name, and their ids tell them apart.
@@ -280,8 +293,10 @@ pub struct Settings {
   pub mode: Mode,
   /// The most players that the room holds, one of [`LIMITS`].
   pub limit: u8,
-  /// The kills of one fighter that end a round, one of [`KILLS`].
+  /// The kills of one fighter that end a round in [`Mode::DeathMatch`], one of [`KILLS`].
   pub kills: u8,
+  /// The points of one team that end a round in [`Mode::TeamDeathMatch`], one of [`SCORES`].
+  pub score: u16,
   /// Says whether the world of the room places packs.
   pub packs: bool,
   /// The map of the world of the room.
@@ -290,9 +305,15 @@ pub struct Settings {
 
 impl Settings {
   /// The settings that a player gets when he changes none, under the name `name`: the mode
-  /// [`Mode::DeathMatch`], 10 players, 20 kills, packs, and the first map.
+  /// [`Mode::DeathMatch`], 10 players, 20 kills, 200 points, packs, and the first map.
   pub fn new(name: String) -> Self {
-    Self { name, mode: Mode::DeathMatch, limit: 10, kills: 20, packs: true, map: MapId(0) }
+    let mode = Mode::DeathMatch;
+    Self { name, mode, limit: 10, kills: 20, score: 200, packs: true, map: MapId(0) }
+  }
+
+  /// The limits of the settings, which the world of the room takes.
+  pub fn limits(&self) -> Limits {
+    Limits { kills: self.kills.into(), score: self.score.into() }
   }
 }
 
@@ -363,14 +384,19 @@ pub enum Declined {
   /// The limit of players of the room to create is not one of [`LIMITS`].
   #[error("the limit of players is not one of {LIMITS:?}")]
   Limit,
-  /// The limit of kills of the room to create is not one of [`KILLS`].
+  /// The limit of kills of the room to create, or of the change of a room, is not one of
+  /// [`KILLS`].
   #[error("the limit of kills is not one of {KILLS:?}")]
   Kills,
+  /// The limit of score of the room to create, or of the change of a room, is not one of
+  /// [`SCORES`].
+  #[error("the limit of score is not one of {SCORES:?}")]
+  Score,
   /// The game holds no map of the id of the room to create, or of the change of a room.
   #[error("the game holds no such map")]
   Map,
-  /// The player who kicks or changes the map or the mode is not the creator of his room.
-  #[error("only the creator of the room kicks a player or changes its map or its mode")]
+  /// The player who kicks or changes a setting is not the creator of his room.
+  #[error("only the creator of the room kicks a player or changes its settings")]
   NotCreator,
   /// The creator kicks himself.
   #[error("the creator cannot kick himself")]

@@ -18,13 +18,13 @@ use std::time::Duration;
 
 use arena_protocol::{
   Answer, Change, Client, Declined, Hello, KILLS, LIMITS, Lobby, MapId, Member, Mode, REPEATS,
-  Refusal, Room, RoomId, Said, Server, Settings, Shared, State, Steps, VERSION, Welcome,
+  Refusal, Room, RoomId, SCORES, Said, Server, Settings, Shared, State, Steps, VERSION, Welcome,
 };
 use arena_server::{Error, run, serve};
 use arena_sim::map::FIRST;
 use arena_sim::moves::{
-  Fighter, Id, Impact, Intents, Key, Line, Pack, PackKind, Placing, SPAWNS, Spray, Start, Take,
-  Team, World,
+  Fighter, Id, Impact, Intents, Key, Limits, Line, Pack, PackKind, Placing, SPAWNS, Spray, Start,
+  Take, Team, World,
 };
 use futures_util::{SinkExt, StreamExt};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -409,8 +409,8 @@ async fn a_player_creates_a_room_with_each_setting_and_the_lobby_lists_it_with_i
   let back = listed(Vec::new(), &["Two", "One"]);
   for ((count, &limit), id) in LIMITS.iter().enumerate().zip(1..) {
     let name = format!("{}{count}", "R".repeat(49));
-    let (kills, packs) = (KILLS[count % KILLS.len()], count % 2 == 0);
-    let settings = Settings { name, mode: Mode::DeathMatch, limit, kills, packs, map: MapId(0) };
+    let (kills, score, packs) = (KILLS[count % KILLS.len()], SCORES[count % 6], count % 2 == 0);
+    let settings = Settings { limit, kills, score, packs, ..Settings::new(name) };
     let typed = Settings { name: format!("  {}  ", settings.name), ..settings.clone() };
     let made = Room { id: RoomId(id), settings, creator: "One".to_owned(), players: 1 };
     assert_eq!(entered(&mut one, &Client::Create(typed)).await, made);
@@ -439,6 +439,7 @@ async fn a_create_with_a_setting_out_of_its_rules_is_declined_and_the_player_sta
     (given("Mine\n"), Declined::RoomNameControl),
     (Settings { limit: 5, ..given("Mine") }, Declined::Limit),
     (Settings { kills: 30, ..given("Mine") }, Declined::Kills),
+    (Settings { score: 300, ..given("Mine") }, Declined::Score),
     (Settings { map: MapId(1), ..given("Mine") }, Declined::Map),
   ] {
     send(&mut one, &Client::Create(settings)).await;
@@ -1231,6 +1232,45 @@ async fn a_room_plays_the_mode_of_its_settings_with_its_teams() {
     let all = fighters(&both.shared);
     assert_eq!([creator, other].map(|id| all[&id].team), teams, "{mode:?}");
   }
+}
+
+/// The creator of a room changes its limit of kills and its limit of score: the lobby lists each
+/// new setting at once, and the world of the room takes each limit with no line. The server
+/// declines a change of a limit from another player, and a limit out of [`KILLS`] or out of
+/// [`SCORES`], and changes nothing.
+#[tokio::test]
+async fn the_creator_changes_each_limit_of_his_room_which_the_lobby_lists() {
+  let address = started().await;
+  let (mut one, _) = signed(address, "One").await;
+  lobby(&mut one).await;
+  entered(&mut one, &create("Mine")).await;
+  let (mut two, _) = signed(address, "Two").await;
+  lobby(&mut two).await;
+  entered(&mut two, &Client::Join(RoomId(1))).await;
+  let (mut three, _) = signed(address, "Three").await;
+  lobby(&mut three).await;
+  let mine = |kills, score, players| Room {
+    settings: Settings { kills, score, ..Settings::new("Mine".to_owned()) },
+    ..room(1, "Mine", "One", players)
+  };
+  for (change, kills, score) in [(Change::Kills(40), 40, 200), (Change::Score(1000), 40, 1000)] {
+    send(&mut one, &Client::Change(change)).await;
+    let listed_now = listed(vec![mine(kills, score, 2)], &["Three"]);
+    assert_eq!(lobby(&mut three).await, listed_now, "{change:?}");
+    let limits = Some(Limits { kills: kills.into(), score: score.into() });
+    let taken = until(&mut one, |state| state.shared.world.limits() == limits).await;
+    assert_eq!(lines(&taken), [], "{change:?}");
+  }
+  send(&mut two, &Client::Change(Change::Score(SCORES[0]))).await;
+  assert_eq!(told(&mut two).await, Server::Declined(Declined::NotCreator));
+  send(&mut one, &Client::Change(Change::Kills(30))).await;
+  assert_eq!(told(&mut one).await, Server::Declined(Declined::Kills));
+  send(&mut one, &Client::Change(Change::Score(300))).await;
+  assert_eq!(told(&mut one).await, Server::Declined(Declined::Score));
+  let kept = state(&mut one).await;
+  assert_eq!(kept.shared.world.limits(), Some(Limits { kills: 40, score: 1000 }));
+  send(&mut two, &Client::Leave).await;
+  assert_eq!(lobby(&mut three).await, listed(vec![mine(40, 1000, 1)], &["Three", "Two"]));
 }
 
 /// The server declines a change from a player who is not the creator, and a change to a map out of

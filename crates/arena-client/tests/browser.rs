@@ -35,7 +35,7 @@ use arena_client::view::View;
 use arena_protocol::{Answer, Client, Hello, Member, Mode, Server, VERSION, Welcome};
 use arena_sim::clip::{At, Clip};
 use arena_sim::map::{FIRST, Map};
-use arena_sim::moves::{Flag, Id, Line, Team, TeamPoints, World};
+use arena_sim::moves::{Flag, Id, Limits, Line, Team, TeamPoints, World};
 use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::JsFuture;
 use wasm_bindgen_test::{wasm_bindgen_test, wasm_bindgen_test_configure};
@@ -323,7 +323,8 @@ async fn the_webgl2_of_the_page_draws_a_note_and_the_line_of_the_score() {
   notes.line(Line::Won(Id(1)), (Id(1), false), &BTreeMap::new());
   (0..40).for_each(|_| notes.step());
   let points = TeamPoints { blue: 10, red: 0 };
-  let tally = Tally { mode: Mode::TeamDeathMatch, kills: 20, points, alive: 2 };
+  let limits = Limits { kills: 20, score: 200 };
+  let tally = Tally { mode: Mode::TeamDeathMatch, limits, points, alive: 2 };
   let shown = Shown { scores: Some(Scores::Shut(tally)), notes, ..Shown::default() };
   let view = View::new(&FIRST, [700, 500]);
   let pixels =

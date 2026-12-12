@@ -280,6 +280,7 @@ fn a_create_says_the_name_and_the_settings_of_the_room() {
     mode: Mode::TeamDeathMatchNoRespawn,
     limit: 4,
     kills: 100,
+    score: 1000,
     packs: false,
     ..Settings::new(" Mine ".to_owned())
   };
@@ -289,7 +290,7 @@ fn a_create_says_the_name_and_the_settings_of_the_room() {
     .filter(|one| matches!(one, Do::Say(_)))
     .collect();
   let created = "player 1 One creates the room Mine with the mode Team DeathMatch w/ no respawn, \
-                 the map Grey map, 4 players, 100 kills and the packs off";
+                 the map Grey map, 4 players, 100 kills, 1000 points and the packs off";
   let entered = "player 1 One enters the room Mine";
   assert_eq!(said, [Do::Say(created.to_owned()), Do::Say(entered.to_owned())]);
 }
@@ -300,8 +301,10 @@ fn a_create_says_the_name_and_the_settings_of_the_room() {
 fn a_request_of_a_room_from_a_player_in_the_lobby_does_nothing() {
   let mut hall = Hall::new(Placing::Spots);
   let id = signed(&mut hall, "One");
-  let change = Client::Change(Change::Mode(Mode::DeathMatch)).encode();
-  for bytes in [still(), Client::Leave.encode(), Client::Kick(id).encode(), change] {
+  let change = |change| Client::Change(change).encode();
+  let (mode, kills) = (change(Change::Mode(Mode::DeathMatch)), change(Change::Kills(40)));
+  let score = change(Change::Score(600));
+  for bytes in [still(), Client::Leave.encode(), Client::Kick(id).encode(), mode, kills, score] {
     assert_eq!(hall.hear(id, &bytes), []);
   }
   assert!(hall.players.contains_key(&id));
@@ -335,4 +338,8 @@ fn a_change_says_the_names_of_the_creator_and_of_the_room_and_the_new_setting() 
   assert_eq!(said(Change::Map(MapId(0))), [Do::Say(map.to_owned())]);
   let mode = "player 1 One changes the room Mine to the mode Capture The Flag";
   assert_eq!(said(Change::Mode(Mode::CaptureTheFlag)), [Do::Say(mode.to_owned())]);
+  let kills = "player 1 One changes the room Mine to the limit of 40 kills";
+  assert_eq!(said(Change::Kills(40)), [Do::Say(kills.to_owned())]);
+  let score = "player 1 One changes the room Mine to the limit of 600 points";
+  assert_eq!(said(Change::Score(600)), [Do::Say(score.to_owned())]);
 }

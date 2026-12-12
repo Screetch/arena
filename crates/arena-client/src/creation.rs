@@ -257,7 +257,7 @@ impl Creation {
     let cancel = Some(Target::Cancel);
     let cancel = dim("Cancel", 16.0, look(GREY, self.hover == cancel, self.pressed == cancel));
     let mut parts = vec![ground(), self.start_button(scale), cancel];
-    parts.push(alone(said(rule(settings.mode, settings.kills), RULE, 13.0, WHITE), &width));
+    parts.push(alone(said(rule(&settings), RULE, 13.0, WHITE), &width));
     parts.extend(preview(&settings, hall));
     parts.push(alone(said(summary(&settings), SUMMARY, 12.0, HEAD), &width));
     let help = match self.refusal {
@@ -277,12 +277,12 @@ impl Creation {
   fn settings(&self) -> Settings {
     let [players, kills, packs, mode, map] = self.chosen;
     Settings {
-      name: self.name.trim().to_owned(),
       mode: MODES[mode],
       limit: LIMITS[players],
       kills: KILLS[kills],
       packs: packs == 0,
       map: maps()[map].0,
+      ..Settings::new(self.name.trim().to_owned())
     }
   }
 
@@ -557,17 +557,17 @@ fn preview(settings: &Settings, hall: &Hall) -> Vec<Part> {
   mine.into_iter().chain(others).collect()
 }
 
-/// The rule of `mode`, with the limit of `kills` of the room where the rule names it.
-fn rule(mode: Mode, kills: u8) -> String {
+/// The rule of the mode of `settings`, with the limit of the settings where the rule names it.
+fn rule(settings: &Settings) -> String {
+  let Settings { mode, kills, score, .. } = settings;
   let name = mode.name();
   match mode {
     Mode::DeathMatch => {
       format!("{name}: each fighter plays alone, and the first to {kills} kills wins the round.")
     }
     Mode::TeamDeathMatch => {
-      let most = u32::from(kills) * PER_KILL;
       format!(
-        "{name}: blue against red, {PER_KILL} points a kill; the first team to {most} points wins."
+        "{name}: blue against red, {PER_KILL} points a kill; the first team to {score} points wins."
       )
     }
     Mode::TeamDeathMatchNoRespawn => {

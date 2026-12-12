@@ -1,7 +1,9 @@
 //! The spectators of a world: their entry, their first role, and what they change in a round.
 
 use super::super::tests::fighting;
-use super::super::{Change, Id, Intents, Line, Mode, Placing, SPAWNS, Seeded, Start, Team, World};
+use super::super::{
+  Change, Id, Intents, Limits, Line, Mode, Placing, SPAWNS, Seeded, Start, Team, World,
+};
 use crate::clip::FPS;
 use crate::map::FIRST;
 
@@ -139,7 +141,7 @@ fn a_spectator_takes_no_hit_and_no_pack_and_counts_in_no_end_of_a_round() {
       let mut world = World::new(FIRST, Seeded::new(1));
       world.play(mode);
       world.place(Placing::Spots);
-      world.end_rounds_at(1);
+      world.end_rounds_at(Limits { kills: 1, score: 10 });
       for id in 1..=3 {
         fighting(&mut world, Id(id), id.try_into().expect("a role"));
       }

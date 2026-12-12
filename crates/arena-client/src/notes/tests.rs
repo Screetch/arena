@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use arena_sim::moves::{Flagged, Id, Line as Logged, Mode, Team, TeamPoints};
+use arena_sim::moves::{Flagged, Id, Limits, Line as Logged, Mode, Team, TeamPoints};
 
 use super::{BAR_BLUR, GLOW_BLUR, Note, Notes, Place, Pose, Tally};
 use crate::font::{Family, Font};
@@ -260,7 +260,8 @@ fn the_line_of_the_score_shows_the_texts_of_each_mode_as_the_expected_drawing_dr
   };
   let (big, small) = ((14.0, true), (11.0, false));
   let points = TeamPoints { blue: 30, red: 10 };
-  let tally = |mode, points| Tally { mode, kills: 20, points, alive: 3 };
+  let limits = Limits { kills: 20, score: 600 };
+  let tally = |mode, points| Tally { mode, limits, points, alive: 3 };
   let teams = |blue: &str, red: &str, mode: &str, left: f64| {
     vec![
       line(blue, -12.0 - width(blue, bold, 14.0), 8.0, big, BLUE),
@@ -276,7 +277,7 @@ fn the_line_of_the_score_shows_the_texts_of_each_mode_as_the_expected_drawing_dr
     ),
     (
       tally(Mode::TeamDeathMatch, points),
-      teams("Blue 30", "10 Red", "Team DeathMatch \u{b7} first to 200", -105.0),
+      teams("Blue 30", "10 Red", "Team DeathMatch \u{b7} first to 600", -105.0),
     ),
     (
       tally(Mode::TeamDeathMatchNoRespawn, points),

@@ -34,7 +34,7 @@ pub use log::Line;
 pub use modes::{Mode, Team, TeamPoints};
 pub use packs::{Pack, PackKind, Placing, Take, Taking};
 use packs::{Packs, SYNC};
-pub use round::{Change, PER_KILL};
+pub use round::{Change, Limits, PER_KILL};
 use shot::{HOLD, Kind, Launch, Recoil};
 pub use shot::{Impact, Shot};
 pub use spectators::Spectator;
@@ -390,7 +390,7 @@ pub enum Start {
 }
 
 /// The state that decides the next steps of a world: its fighters, its shots, its stuck shots, the
-/// bursts that its next step throws, its packs, its step, its chance, its limit of kills, its mode,
+/// bursts that its next step throws, its packs, its step, its chance, its limits, its mode,
 /// its flags, the points of its teams and the pause at the end of a round. A world on the same map
 /// that a caller makes from a copy gives the same steps, and starts the same, as the world that the
 /// copy came from, when it gets the same intents. The effects, the drops and the takes of packs
@@ -411,7 +411,7 @@ pub struct State<C> {
   packs: Packs,
   tick: u64,
   serial: u64,
-  limit: Option<u32>,
+  limits: Option<Limits>,
   mode: Mode,
   flags: Vec<Flag>,
   team_points: TeamPoints,
@@ -736,6 +736,12 @@ impl<C> State<C> {
     self.mode
   }
 
+  /// The limits that end a round at a kill, as [`World::end_rounds_at`] says, or none in a world
+  /// that ends no round at a kill.
+  pub fn limits(&self) -> Option<Limits> {
+    self.limits
+  }
+
   /// The points of each team, as [`World::end_rounds_at`] says.
   pub fn team_points(&self) -> TeamPoints {
     self.team_points
@@ -763,7 +769,7 @@ impl<C: Chance> World<C> {
       packs: Packs::default(),
       tick: 0,
       serial: 0,
-      limit: None,
+      limits: None,
       mode: Mode::DeathMatch,
       flags: Vec::new(),
       team_points: TeamPoints::default(),
@@ -1371,7 +1377,7 @@ struct Held<C> {
   packs: Packs,
   tick: u64,
   serial: u64,
-  limit: Option<u32>,
+  limits: Option<Limits>,
   mode: Mode,
   flags: Vec<Flag>,
   team_points: TeamPoints,
@@ -1391,7 +1397,7 @@ impl<'de, C: Deserialize<'de>> Deserialize<'de> for State<C> {
         packs,
         tick,
         serial,
-        limit,
+        limits,
         mode,
         flags,
         team_points,
@@ -1418,7 +1424,7 @@ impl<'de, C: Deserialize<'de>> Deserialize<'de> for State<C> {
         packs,
         tick,
         serial,
-        limit,
+        limits,
         mode,
         flags,
         team_points,
