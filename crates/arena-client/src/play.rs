@@ -197,7 +197,8 @@ impl<T: Transport> Play<T> {
     self.session.kick(kicked);
   }
 
-  /// Asks the server to change the map or the mode of the room of the player, while he is in it.
+  /// Asks the server to change the map, the mode or a limit of the room of the player, while he is
+  /// in it.
   pub fn change(&mut self, change: Change) {
     self.session.change(change);
   }
@@ -229,19 +230,20 @@ impl<T: Transport> Play<T> {
   }
 
   /// The players of the room of the player, its creator first, with the player, the role that he
-  /// asked last, the mode of the room, and in a mode of teams the team of the next rise of his
-  /// fighter: the team that the next step asks, else the one of the world that the client
-  /// predicts, while he is in a room.
+  /// asked last, the mode and the limits of the room, and in a mode of teams the team of the next
+  /// rise of his fighter: the team that the next step asks, else the one of the world that the
+  /// client predicts, while he is in a room.
   pub fn roster(&self) -> Option<Roster<'_>> {
     let role = self.intents.role;
     let rising = self.intents.team.or_else(|| self.session.rising());
-    let seat = self.session.roster().zip(self.session.mode());
-    seat.map(|((me, players), mode)| Roster {
+    let seat = self.session.roster().zip(self.session.mode()).zip(self.session.limits());
+    seat.map(|(((me, players), mode), limits)| Roster {
       me,
       players,
       role,
       team: rising.filter(|_| mode.teams()),
       mode,
+      limits,
     })
   }
 

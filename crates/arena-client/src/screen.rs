@@ -1010,7 +1010,7 @@ mod tests {
   /// Each event of the screen that creates a room, at the scale 3.42 of a window of 1440 by 900
   /// points at a density of 2, draws again only the parts that it changes, as the parts and the
   /// texts alone that the screen keeps count them, each with the pixels of its textures, which the
-  /// slices of its plain rectangles and of their edges keep small: 27 parts and 6 texts at first,
+  /// slices of its plain rectangles and of their edges keep small: 27 parts and 7 texts at first,
   /// two rows sharing their mode, then none for a frame with no change; the
   /// text of the field, its caret and the name in the row of the room of the player for a key;
   /// none when the caret blinks off and the caret when it blinks on; START when the pointer comes
@@ -1021,9 +1021,10 @@ mod tests {
   /// two rows that the light leaves and takes; the edge and the value of the list, the count of the
   /// row and the summary for a new value; the edge of Mode, the back, the frame and the 5 rows of
   /// the modes when that list opens; the two rows that the light leaves and takes; the edge and the
-  /// value of Mode, the rule, the code of the row and the summary for a new mode; the refusal; the
-  /// name and the count of the new room of the server; each part but the texts, which move, for a
-  /// new size of the window; and none for a frame with no change.
+  /// value of Mode, the rule, the code of the row and the summary for a new mode, with the label,
+  /// the back and the value of the list of the limit, which holds "None" in that mode; the
+  /// refusal; the name and the count of the new room of the server; each part but the texts, which
+  /// move, for a new size of the window; and none for a frame with no change.
   #[test]
   fn each_event_of_the_screen_that_creates_a_room_draws_again_only_the_parts_that_it_changes() {
     let gpu = Gpu::held();
@@ -1037,12 +1038,12 @@ mod tests {
       }));
     }
     let (parts, pixels): (Vec<usize>, Vec<u32>) = counts.into_iter().unzip();
-    assert_eq!(parts, [33, 0, 3, 0, 1, 1, 2, 2, 2, 2, 2, 1, 1, 1, 9, 2, 4, 8, 2, 5, 1, 2, 27, 0]);
+    assert_eq!(parts, [34, 0, 3, 0, 1, 1, 2, 2, 2, 2, 2, 1, 1, 1, 9, 2, 4, 8, 2, 8, 1, 2, 27, 0]);
     assert_eq!(
       pixels,
       [
-        5_441_697, 0, 234_314, 0, 260, 49_500, 90_312, 42_181, 2_458, 2_458, 2_458, 1_089, 1_369,
-        1_369, 282_722, 70_982, 34_007, 284_648, 95_950, 47_160, 81, 110_049, 5_441_263, 0
+        5_441_778, 0, 234_314, 0, 260, 49_500, 90_312, 42_181, 2_458, 2_458, 2_458, 1_089, 1_369,
+        1_369, 282_722, 70_982, 34_007, 284_648, 95_950, 120_006, 81, 110_049, 5_441_263, 0
       ]
     );
   }
@@ -1070,6 +1071,7 @@ mod tests {
       role: room.role,
       team: room.team,
       mode: room.mode,
+      limits: Settings::new(String::new()).limits(),
     }
   }
 
@@ -1193,7 +1195,8 @@ mod tests {
   /// pointer comes over the slider, the thumb for the press and for each step of the drag, and the
   /// button of the sound when the drag lets go, since its speaker loses its cross; the thumb and
   /// the row under the pointer; the two rows whose choice changes and Kick, which turns live; Kick
-  /// over; each part of the room when the player is no more its creator, at 45 percent; the note;
+  /// over; each part of the room, with the row of the limit, when the player is no more its
+  /// creator, at 45 percent; the note;
   /// the note as it fades; the card of the warrior under the pointer, with its number, its figure
   /// in full light, and the mark and the texts of the box, which shows its powers; the cards of the
   /// ninja and of the warrior, with their numbers and their names, the figure of the ninja at 40
@@ -1234,17 +1237,17 @@ mod tests {
     assert_eq!(
       parts,
       [
-        115, 0, 1, 1, 2, 0, 2, 2, 2, 1, 1, 1, 2, 3, 1, 20, 1, 1, 10, 7, 9, 12, 1, 10, 12, 12, 1, 1,
-        3, 20, 2, 2, 1, 1, 2, 8, 2, 2, 2, 1, 1, 6, 69, 0
+        120, 0, 1, 1, 2, 0, 2, 2, 2, 1, 1, 1, 2, 3, 1, 25, 1, 1, 10, 7, 9, 12, 1, 10, 12, 12, 1, 1,
+        3, 25, 2, 2, 1, 1, 2, 8, 2, 2, 2, 1, 1, 6, 73, 0
       ]
     );
     assert_eq!(
       pixels,
       [
-        756_215, 0, 49_500, 49_500, 90_312, 0, 45_068, 5_481, 5_481, 1_225, 1_225, 4_256, 1_954,
-        32_707, 30_160, 445_432, 103_298, 103_298, 66_533, 44_932, 45_175, 66_776, 36_300, 40_974,
-        81_412, 67_839, 1_225, 1_225, 108_900, 333_614, 1_954, 1_458, 729, 28_652, 30_021, 343_707,
-        115_142, 58_066, 57_861, 28_652, 28_652, 154_431, 778_048, 0
+        907_689, 0, 49_500, 49_500, 90_312, 0, 45_068, 5_481, 5_481, 1_225, 1_225, 4_256, 1_954,
+        32_707, 30_160, 596_906, 103_298, 103_298, 66_533, 44_932, 45_175, 66_776, 36_300, 40_974,
+        81_412, 67_839, 1_225, 1_225, 108_900, 485_088, 1_954, 1_458, 729, 28_652, 30_021, 343_707,
+        115_142, 58_066, 57_861, 28_652, 28_652, 154_431, 929_441, 0
       ]
     );
   }
@@ -1268,10 +1271,11 @@ mod tests {
   }
 
   /// Each event of the button of the team draws again only the parts that it changes: the hint,
-  /// the button and the value of the list of the modes when the mode of the room becomes a mode of
-  /// teams; the button alone when the pointer comes over it, presses it, asks the other team with
-  /// a click and leaves it; the hint, its arrow and the value of the list of the modes when the
-  /// mode becomes a mode with no team; and none for a frame with no change.
+  /// the button and the values of the lists of the mode and of the limit when the mode of the room
+  /// becomes a mode of teams; the button alone when the pointer comes over it, presses it, asks
+  /// the other team with a click and leaves it; the hint, its arrow, the value of the list of the
+  /// modes, and the head, the three parts of the list and the button of the limit, which turn dead,
+  /// when the mode becomes a mode with no team and no limit; and none for a frame with no change.
   #[test]
   fn each_event_of_the_button_of_the_team_draws_again_only_its_parts() {
     let gpu = Gpu::held();
@@ -1289,12 +1293,12 @@ mod tests {
       }));
     }
     let (parts, pixels): (Vec<usize>, Vec<u32>) = counts.into_iter().unzip();
-    assert_eq!(parts, [115, 3, 1, 1, 1, 1, 3, 0]);
-    assert_eq!(pixels, [756_215, 90_749, 33_896, 33_896, 33_896, 33_896, 61_803, 0]);
+    assert_eq!(parts, [120, 4, 1, 1, 1, 1, 8, 0]);
+    assert_eq!(pixels, [907_689, 148_268, 33_896, 33_896, 33_896, 33_896, 213_277, 0]);
   }
 
   /// The events of the room panel of the menu of its creator, in their order.
-  fn ruled() -> [Felt; 14] {
+  fn ruled() -> [Felt; 21] {
     fn click(menu: &mut Menu, room: &Seat, at: [f64; 2]) {
       let mut options = room.options;
       menu.press(at, roster(room));
@@ -1327,6 +1331,17 @@ mod tests {
         let picked = menu.release([600.0, 240.0], roster(room), &mut options);
         assert_eq!(picked, Some(Picked::Change(Change::Mode(Mode::DeathMatch))));
       },
+      |menu, room| menu.point([400.0, 275.0], roster(room)),
+      |menu, room| click(menu, room, [400.0, 275.0]),
+      |menu, room| menu.point([400.0, 376.0], roster(room)),
+      |menu, room| click(menu, room, [400.0, 376.0]),
+      |menu, room| menu.point([600.0, 275.0], roster(room)),
+      |menu, room| menu.press([600.0, 275.0], roster(room)),
+      |menu, room| {
+        let mut options = room.options;
+        let picked = menu.release([600.0, 275.0], roster(room), &mut options);
+        assert_eq!(picked, Some(Picked::Change(Change::Kills(80))));
+      },
       |_, _| {},
     ]
   }
@@ -1340,8 +1355,11 @@ mod tests {
   /// Kick, which turns dead on the row of the player, when the roster drops the kicked player; the
   /// note of the refusal; none when the note ends; Change map when the pointer comes over it, when
   /// it presses it and when its click goes to the server; Change map and Change mode when the
-  /// pointer moves to Change mode; Change mode for its press and for its click; and none for a
-  /// frame with no change.
+  /// pointer moves to Change mode; Change mode for its press and for its click; Change mode and
+  /// the edge of the list of the limit when the pointer moves to that list; the edge, the back, the
+  /// frame and the 6 rows of the limits when the list opens; the two rows that the light leaves and
+  /// takes; the edge and the value of the list for a new limit; Change limit over, down and when
+  /// its click goes to the server; and none for a frame with no change.
   #[test]
   fn each_event_of_the_room_panel_of_the_menu_draws_again_only_the_parts_that_it_changes() {
     let gpu = Gpu::held();
@@ -1359,12 +1377,12 @@ mod tests {
       }));
     }
     let (parts, pixels): (Vec<usize>, Vec<u32>) = counts.into_iter().unzip();
-    assert_eq!(parts, [115, 3, 1, 1, 1, 3, 1, 0, 1, 1, 1, 2, 1, 1, 0]);
+    assert_eq!(parts, [120, 3, 1, 1, 1, 3, 1, 0, 1, 1, 1, 2, 1, 1, 2, 9, 2, 2, 1, 1, 1, 0]);
     assert_eq!(
       pixels,
       [
-        756_215, 32_707, 30_160, 30_160, 30_160, 32_707, 103_298, 0, 28_652, 28_652, 28_652,
-        57_304, 28_652, 28_652, 0
+        907_689, 32_707, 30_160, 30_160, 30_160, 32_707, 103_298, 0, 28_652, 28_652, 28_652,
+        57_304, 28_652, 28_652, 30_021, 399_264, 115_142, 58_608, 29_029, 29_029, 29_029, 0
       ]
     );
   }

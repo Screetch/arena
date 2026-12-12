@@ -82,7 +82,6 @@ fn ground() -> Part {
     Mark::Stroke { segments: arrow, width: 2.0, colour: WHITE },
     head("Room name:", [28.25, 79.2], 16.0),
     head("Players:", [28.25, 119.0], 13.5),
-    head("Kills limit:", [28.25, 155.0], 13.5),
     head("Health packs:", [28.25, 191.0], 13.5),
     head("Mode:", [372.0, 119.0], 13.5),
     head("Map:", [372.0, 155.0], 13.5),
@@ -232,16 +231,22 @@ const UP: (f64, [u8; 3]) = (1.0, EDGE);
 const OVER: (f64, [u8; 3]) = (1.5, [0x80, 0x55, 0x55]);
 const DOWN: (f64, [u8; 3]) = (1.5, [0x76, 0x34, 0x34]);
 
-/// The five lists with the values of the first four, in the looks of `looks`.
+/// The five lists with the values of the first four, in the looks of `looks`: the second is the
+/// list of the limit, which holds "None" alone and does not open in a mode with no limit.
 fn lists(values: [&str; 4], looks: [(f64, [u8; 3]); 4]) -> Vec<Part> {
   [
     list([130.0, 104.0, 150.0, 22.0], values[0], false, looks[0]),
-    list([130.0, 140.0, 150.0, 22.0], values[1], false, looks[1]),
+    list([130.0, 140.0, 150.0, 22.0], values[1], values[1] == "None", looks[1]),
     list([130.0, 176.0, 150.0, 22.0], values[2], false, looks[2]),
     list([475.0, 104.0, 200.0, 22.0], values[3], false, looks[3]),
     list([475.0, 140.0, 200.0, 22.0], "Grey map", true, UP),
   ]
   .concat()
+}
+
+/// The label of the list of the limit, `words`, which follows the mode.
+fn limit(words: &str) -> Part {
+  alone(words, [28.25, 155.0], 13.5, HEAD)
 }
 
 /// The values of the first four lists by default.
@@ -273,6 +278,7 @@ fn defaults() -> Vec<Part> {
   parts.extend([alone(summary, SUMMARY, 12.0, HEAD), alone(HELP_LINE, HELP, 12.0, NOTE)]);
   parts.extend(field(NAME, false, Some(295.0)));
   parts.extend(lists(CHOSEN, [UP; 4]));
+  parts.push(limit("Kills limit:"));
   parts
 }
 
@@ -363,6 +369,7 @@ fn values(rect: [f64; 4], shown: &[&str], chosen: usize, lit: usize) -> Vec<Part
 
 const LIMITS: [&str; 7] = ["4", "6", "8", "10", "12", "14", "16"];
 const KILLS: [&str; 6] = ["10", "20", "40", "60", "80", "100"];
+const SCORES: [&str; 6] = ["100", "200", "400", "600", "800", "1000"];
 const PACKS: [&str; 2] = ["Health packs", "No"];
 const MODES: [&str; 5] = [
   "DeathMatch",
@@ -386,6 +393,7 @@ fn each_list_opens_its_values_under_it_with_its_chosen_value_lit_over_the_other_
     let mut expected = defaults();
     expected.truncate(19);
     expected.extend(lists(CHOSEN, looks));
+    expected.push(limit("Kills limit:"));
     expected.extend(values(rect, shown, chosen, chosen));
     assert_eq!(parts(&creation, &cibles()), expected);
   }
@@ -398,15 +406,15 @@ fn the_pointer_and_the_arrows_light_a_value_and_a_click_or_enter_chooses_it() {
   creation.point([200.0, 240.0]);
   assert_eq!(creation.cursor(), Cursor::Hand);
   let rect = [130.0, 126.0, 150.0, 140.0];
-  assert_eq!(parts(&creation, &cibles())[34..], values(rect, &LIMITS, 3, 5));
+  assert_eq!(parts(&creation, &cibles())[35..], values(rect, &LIMITS, 3, 5));
   for _ in 0..3 {
     key(&mut creation, &named(NamedKey::ArrowDown));
   }
-  assert_eq!(parts(&creation, &cibles())[34..], values(rect, &LIMITS, 3, 6));
+  assert_eq!(parts(&creation, &cibles())[35..], values(rect, &LIMITS, 3, 6));
   key(&mut creation, &named(NamedKey::ArrowUp));
   key(&mut creation, &Key::Character("x".into()));
   assert_eq!(key(&mut creation, &named(NamedKey::Enter)), None);
-  assert_eq!(parts(&creation, &cibles()).len(), 34);
+  assert_eq!(parts(&creation, &cibles()).len(), 35);
   assert_eq!(creation.settings().limit, 14);
   click(&mut creation, PLAYERS);
   assert_eq!(click(&mut creation, [200.0, 266.0]), None);
@@ -503,7 +511,7 @@ fn each_button_and_list_shows_its_look_up_over_and_down_and_the_pointer_of_its_p
 #[test]
 fn the_caret_blinks_off_after_20_frames_and_each_key_or_press_shows_it_again() {
   let mut creation = Creation::default();
-  let caret = |creation: &Creation| parts(creation, &cibles()).len() == 34;
+  let caret = |creation: &Creation| parts(creation, &cibles()).len() == 35;
   for _ in 0..19 {
     creation.tick();
   }
@@ -577,6 +585,8 @@ fn the_glow_of_start_reaches_6_pixels_at_each_scale() {
 fn the_values_of_the_lists_follow_the_doors_of_the_protocol_and_of_the_game() {
   assert_eq!(List::Players.values(), LIMITS);
   assert_eq!(List::Kills.values(), KILLS);
+  assert_eq!(List::Score.values(), SCORES);
+  assert_eq!(List::Unlimited.values(), ["None"]);
   assert_eq!(List::Mode.values(), MODES);
   assert_eq!(List::Map.values(), ["Grey map"]);
   let settings = Settings {
@@ -588,48 +598,77 @@ fn the_values_of_the_lists_follow_the_doors_of_the_protocol_and_of_the_game() {
   assert_eq!([List::Packs.shown(&settings), List::Map.shown(&settings)], ["No", ""]);
 }
 
-/// The rule, the code of the preview, the summary and the value of the list of each mode, at a
-/// limit of 40 kills and the default limit of 200 points, as the drawing that the expected values
-/// come from draws them.
-const RULES: [(&str, &str); 5] = [
-  ("DeathMatch: each fighter plays alone, and the first to 40 kills wins the round.", "DM"),
+/// The rule, the code of the preview, the label and the value of the list of the limit, and the
+/// limit of the summary of each mode, at a limit of 40 kills and of 400 points, as the drawing
+/// that the expected values come from draws them.
+const RULES: [(&str, &str, [&str; 3]); 5] = [
   (
-    "Team DeathMatch: blue against red, 10 points a kill; the first team to 200 points wins.",
+    "DeathMatch: each fighter plays alone, and the first to 40 kills wins the round.",
+    "DM",
+    ["Kills limit:", "40", "Kills 40   ·   "],
+  ),
+  (
+    "Team DeathMatch: blue against red, 10 points a kill; the first team to 400 points wins.",
     "TDM",
+    ["Score limit:", "400", "Score 400   ·   "],
   ),
   (
     "Team DeathMatch w/ no respawn: the dead wait for the next round; the last team standing wins.",
     "TDMNR",
+    ["Limit:", "None", ""],
   ),
   (
     "Capture The Flag: bring the flag of the other team to your base; each capture is a point.",
     "CTF",
+    ["Limit:", "None", ""],
   ),
   (
     "Last Man Standing: each fighter alone, with no respawn; the last one alive ends the round.",
     "LMS",
+    ["Limit:", "None", ""],
   ),
 ];
 
+/// The player chooses 40 kills in the first mode and 400 points in the second, then each mode:
+/// the line of the limit, the rule, the preview and the summary follow it, each list of a limit
+/// keeps its choice, and START sends the mode with the two limits that the two lists hold.
 #[test]
-fn each_mode_shows_its_rule_its_code_in_the_preview_and_its_name_and_the_server_takes_it() {
-  for (index, ((rule, code), name)) in RULES.into_iter().zip(MODES).enumerate() {
+fn each_mode_shows_its_rule_its_limit_its_code_and_its_name_and_start_sends_both_limits() {
+  for (index, ((rule, code, [label, value, limited]), name)) in
+    RULES.into_iter().zip(MODES).enumerate()
+  {
     let mut creation = Creation::default();
+    click(&mut creation, [200.0, 150.0]);
+    click(&mut creation, [200.0, 205.0]);
+    click(&mut creation, MODE);
+    click(&mut creation, [500.0, 156.0]);
     click(&mut creation, [200.0, 150.0]);
     click(&mut creation, [200.0, 205.0]);
     click(&mut creation, MODE);
     let row = 126.0 + 20.0 * f64::from(u8::try_from(index).expect("five modes"));
     assert_eq!(click(&mut creation, [500.0, row + 10.0]), None);
-    let summary =
-      format!("Players 10   ·   Kills 40   ·   Health packs yes   ·   {name}   ·   Grey map");
+    let summary = format!("Players 10   ·   {limited}Health packs yes   ·   {name}   ·   Grey map");
     let shown = parts(&creation, &cibles());
     assert_eq!(shown[3], alone(rule, RULE, 13.0, WHITE));
     assert_eq!(shown[4..9], mine_in(NAME, code, "10"));
     assert_eq!(shown[14], alone(&summary, SUMMARY, 12.0, HEAD));
-    assert_eq!(shown[19..34], lists(["10", "40", "Health packs", name], [UP; 4])[..]);
+    assert_eq!(shown[19..34], lists(["10", value, "Health packs", name], [UP; 4])[..]);
+    assert_eq!(shown[34], limit(label));
     let Some(Choice::Ask(Asked::Create(settings))) = click(&mut creation, START) else {
       panic!("START asks the server for the room");
     };
-    assert_eq!(settings.mode.name(), name);
+    assert_eq!((settings.mode.name(), settings.kills, settings.score), (name, 40, 400));
   }
+}
+
+/// The list of the limit of a mode with no limit, "None", opens nothing and shows no hand.
+#[test]
+fn the_list_of_no_limit_opens_nothing() {
+  let mut creation = Creation::default();
+  click(&mut creation, MODE);
+  click(&mut creation, [500.0, 196.0]);
+  let none = [200.0, 150.0];
+  assert_eq!(click(&mut creation, none), None);
+  creation.point(none);
+  assert_eq!((creation.open, creation.cursor()), (None, Cursor::Default));
 }

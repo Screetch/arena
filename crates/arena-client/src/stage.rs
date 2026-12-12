@@ -4,6 +4,7 @@
 
 use std::mem;
 
+use arena_protocol::Change;
 use winit::keyboard::{Key, KeyCode, NamedKey, PhysicalKey};
 
 use crate::creation::Creation;
@@ -324,14 +325,16 @@ impl<T: Transport> Stage<T> {
     }
   }
 
-  /// Does what the player picked on the menu: a kick or the ask of a team goes to the server, and
-  /// the menu stays, else the menu closes, with the role of the fighter, the change of the room or
-  /// the leave for the lobby sent. The play takes the pointer where it stands.
+  /// Does what the player picked on the menu: a kick, the ask of a team or a change of the mode
+  /// goes to the server, and the menu stays, else the menu closes, with the role of the fighter,
+  /// the change of the map or of a limit, or the leave for the lobby sent. The play takes the
+  /// pointer where it stands.
   fn picked(&mut self, picked: Option<Picked>) {
     match picked {
       Some(Picked::Role(role)) => self.play.choose(role),
       Some(Picked::Continue) => {}
       Some(Picked::Exit) => self.play.back(),
+      Some(Picked::Change(change @ Change::Mode(_))) => return self.play.change(change),
       Some(Picked::Change(change)) => self.play.change(change),
       Some(Picked::Kick(kicked)) => return self.play.kick(kicked),
       Some(Picked::Team(team)) => return self.play.choose_team(team),
