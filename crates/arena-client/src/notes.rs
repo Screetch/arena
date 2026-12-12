@@ -16,7 +16,7 @@
 
 use std::collections::BTreeMap;
 
-use arena_sim::moves::{Flagged, Id, Line as Logged, Mode, PER_KILL, Team, TeamPoints};
+use arena_sim::moves::{Flagged, Id, Limits, Line as Logged, Mode, Team, TeamPoints};
 
 use crate::font::{Family, Font, Writing, Written};
 use crate::hud;
@@ -373,8 +373,8 @@ impl Pose {
 pub struct Tally {
   /// The mode of the world that the client shows as the server decided it.
   pub mode: Mode,
-  /// The limit of kills of the room.
-  pub kills: u8,
+  /// The limits of the room, which the line names in the mode where each ends a round.
+  pub limits: Limits,
   /// The points of each team.
   pub points: TeamPoints,
   /// The fighters alive.
@@ -406,11 +406,9 @@ impl Tally {
       ]
     };
     match self.mode {
-      Mode::DeathMatch => alone(format!(" \u{b7} first to {} kills", self.kills)),
+      Mode::DeathMatch => alone(format!(" \u{b7} first to {} kills", self.limits.kills)),
       Mode::LastManStanding => alone(format!(" \u{b7} {} alive", self.alive)),
-      Mode::TeamDeathMatch => {
-        teams(format!(" \u{b7} first to {}", u32::from(self.kills) * PER_KILL))
-      }
+      Mode::TeamDeathMatch => teams(format!(" \u{b7} first to {}", self.limits.score)),
       Mode::TeamDeathMatchNoRespawn => teams(" \u{b7} rounds won".to_owned()),
       Mode::CaptureTheFlag => teams(" \u{b7} captures".to_owned()),
     }

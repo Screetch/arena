@@ -11,8 +11,8 @@ use arena_protocol::{
 use arena_sim::clip::{Clip, Effect};
 use arena_sim::map::FIRST;
 use arena_sim::moves::{
-  Change, Cue, Fighter, Flagged, Id, Impact, Intents, Key, Line, Pack, PackKind, Placing, SPAWNS,
-  Seeded, Shot, Spawn, Start, Take, Taking, Team, World,
+  Change, Cue, Fighter, Flagged, Id, Impact, Intents, Key, Limits, Line, Pack, PackKind, Placing,
+  SPAWNS, Seeded, Shot, Spawn, Start, Take, Taking, Team, World,
 };
 
 use super::fake::{End, Faults, Net, Script};
@@ -514,7 +514,7 @@ fn the_end_of_a_round_logs_the_win_and_shows_each_fighter_at_once_where_it_rose(
   let net = Net::new(Faults::default());
   {
     let mut server = net.borrow_mut();
-    server.world().end_rounds_at(1);
+    server.world().end_rounds_at(Limits { kills: 1, score: 10 });
     server.rise_at(OTHER, 1, SPAWNS[0]);
     server.name(OTHER, "Other");
   }
@@ -548,36 +548,47 @@ fn the_end_of_a_round_logs_the_win_and_shows_each_fighter_at_once_where_it_rose(
   panic!("the round ends");
 }
 
-/// The player kills the other fighter in a world that ends its rounds at 1 kill: at the step where
-/// the server raises the player at the end of the pause, the predicted fighter of the player shows
-/// at that point, with its full life, no kill and the protection of a fighter that rose.
+/// The player kills the other fighter in [`Mode::DeathMatch`] under the limit of 1 kill, and in
+/// [`Mode::TeamDeathMatch`] under the limits of 40 kills and of 10 points, where the limit of score
+/// alone ends the round: at the step where the server raises the player at the end of the pause,
+/// the predicted fighter of the player shows at that point, with its full life, no kill in
+/// [`Mode::DeathMatch`] and the protection of a fighter that rose, since the prediction ends the
+/// round at the same kill as the server.
 #[test]
 fn the_predicted_fighter_of_the_player_shows_at_the_point_where_the_server_raised_it() {
   const OTHER: Id = Id(9);
-  let net = Net::new(Faults::default());
-  {
-    let mut server = net.borrow_mut();
-    server.world().end_rounds_at(1);
-    server.rise_at(OTHER, 1, SPAWNS[0]);
-    server.name(OTHER, "Other");
-  }
-  let mut session = seen(&net, 10);
-  let aim = [SPAWNS[0][0] + 100.0, SPAWNS[0][1] - 109.0];
-  let firing = Intents { keys: [false; 5], aim, button: true, slot: 2, role: 3, team: None };
-  let mut wounded = false;
-  for step in 0..1400 {
-    play(&mut session, &net, firing);
-    let (raised, other) = (server(&net, ME), server(&net, OTHER));
-    if wounded && other.life == other.most() {
-      let shown = session.me().expect("the fighter of the client");
-      assert!(SPAWNS.contains(&[raised.x, raised.y]), "{raised:?}");
-      assert_eq!(shown, &raised, "step {step}");
-      assert_eq!((shown.life, shown.kills), (shown.most(), 0));
-      return;
+  let cases = [
+    (Mode::DeathMatch, Limits { kills: 1, score: 1000 }, 0),
+    (Mode::TeamDeathMatch, Limits { kills: 40, score: 10 }, 1),
+  ];
+  for (mode, limits, kills) in cases {
+    let net = Net::new(Faults::default());
+    {
+      let mut server = net.borrow_mut();
+      server.world().end_rounds_at(limits);
+      server.rise_at(OTHER, 1, SPAWNS[0]);
+      server.name(OTHER, "Other");
     }
-    wounded = other.life < other.most();
+    let mut session = seen(&net, 10);
+    net.borrow_mut().world().change(ME, Change::Mode(mode));
+    let aim = [SPAWNS[0][0] + 100.0, SPAWNS[0][1] - 109.0];
+    let firing = Intents { keys: [false; 5], aim, button: true, slot: 2, role: 3, team: None };
+    let (mut wounded, mut raised_at) = (false, None);
+    for step in 0..1400 {
+      play(&mut session, &net, firing);
+      let (raised, other) = (server(&net, ME), server(&net, OTHER));
+      if wounded && other.life == other.most() {
+        let shown = session.me().expect("the fighter of the client");
+        assert!(mode != Mode::DeathMatch || SPAWNS.contains(&[raised.x, raised.y]), "{raised:?}");
+        assert_eq!(shown, &raised, "{mode:?} step {step}");
+        assert_eq!((shown.life, shown.kills), (shown.most(), kills), "{mode:?}");
+        raised_at = Some(step);
+        break;
+      }
+      wounded = other.life < other.most();
+    }
+    assert!(raised_at.is_some(), "the round ends in {mode:?}");
   }
-  panic!("the round ends");
 }
 
 /// In [`Mode::TeamDeathMatch`], the player of the blue fighter asks the red team during the pause

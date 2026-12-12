@@ -1,5 +1,5 @@
 //! A room of the server: one game of the shared simulation on the map and in the mode of its
-//! settings, with its packs when its settings ask for them, its rounds to the limit of kills of its
+//! settings, with its packs when its settings ask for them, its rounds to the limits of its
 //! settings, the fighter of each of its players, the queue of the intents of each player, and the
 //! states to send.
 
@@ -8,6 +8,7 @@ use std::mem;
 
 use arena_protocol::{
   self as protocol, Change, Declined, Member, RoomId, STATE_EVERY, Server, Settings, Shared, Steps,
+  settled,
 };
 use arena_sim::moves::{self, Id, Intents, Placing, Seeded, Start, World};
 
@@ -50,7 +51,7 @@ struct Queue {
 impl Room {
   /// The room of `settings`, which [`settled`] checked, with no player. Its world plays the mode of
   /// the settings, places its packs as `placing` says when the settings ask for packs, and else no
-  /// pack, and ends a round when a fighter reaches the limit of kills of the settings.
+  /// pack, and ends a round at the limits of the settings.
   ///
   /// [`settled`]: arena_protocol::settled
   #[expect(clippy::expect_used, reason = "settled checks that the game holds the map")]
@@ -61,7 +62,7 @@ impl Room {
     if settings.packs {
       world.place(placing);
     }
-    world.end_rounds_at(settings.kills.into());
+    world.end_rounds_at(settings.limits());
     Self { settings, map, world, players: Vec::new(), starts: Vec::new() }
   }
 
@@ -71,11 +72,11 @@ impl Room {
 
   /// The name of the room with its settings, as the server prints them.
   pub(crate) fn told(&self) -> String {
-    let Settings { name, mode, limit, kills, packs, .. } = &self.settings;
+    let Settings { name, mode, limit, kills, score, packs, .. } = &self.settings;
     let (mode, map, packs) = (mode.name(), self.map, if *packs { "on" } else { "off" });
     format!(
-      "{name} with the mode {mode}, the map {map}, {limit} players, {kills} kills and the packs \
-       {packs}"
+      "{name} with the mode {mode}, the map {map}, {limit} players, {kills} kills, {score} points \
+       and the packs {packs}"
     )
   }
 
@@ -117,25 +118,43 @@ impl Room {
     }
   }
 
-  /// Takes the map or the mode of `change` in the settings, and makes it in the world as the change
-  /// of the player `by`, when he is the creator of the room and the game
-  /// holds the map, and else gives why not and changes nothing. Gives the new setting, as the
-  /// server prints it.
+  /// Takes the setting of `change` in the settings, when the player `by` is the creator of the
+  /// room and the setting keeps the rules of [`settled`], and else gives why not and changes
+  /// nothing. The world makes a change of the map or of the mode as the change of `by`, and takes
+  /// a new limit from its next kill on. Gives the new setting, as the server prints it.
+  ///
+  /// [`settled`]: arena_protocol::settled
+  #[expect(clippy::expect_used, reason = "settled checks that the game holds the map")]
   pub(crate) fn change(&mut self, by: Id, change: Change) -> Result<String, Declined> {
     self.ruled(by)?;
-    let (changed, told) = match change {
+    let mut changed = self.settings.clone();
+    match change {
+      Change::Map(id) => changed.map = id,
+      Change::Mode(mode) => changed.mode = mode,
+      Change::Kills(kills) => changed.kills = kills,
+      Change::Score(score) => changed.score = score,
+    }
+    self.settings = settled(changed)?;
+    Ok(match change {
       Change::Map(id) => {
-        let (name, map) = id.map().ok_or(Declined::Map)?;
-        (self.settings.map, self.map) = (id, name);
-        (moves::Change::Map(map), format!("the map {name}"))
+        let (name, map) = id.map().expect("a map of the game");
+        self.map = name;
+        self.world.change(by, moves::Change::Map(map));
+        format!("the map {name}")
       }
       Change::Mode(mode) => {
-        self.settings.mode = mode;
-        (moves::Change::Mode(mode), format!("the mode {}", mode.name()))
+        self.world.change(by, moves::Change::Mode(mode));
+        format!("the mode {}", mode.name())
       }
-    };
-    self.world.change(by, changed);
-    Ok(told)
+      Change::Kills(kills) => {
+        self.world.end_rounds_at(self.settings.limits());
+        format!("the limit of {kills} kills")
+      }
+      Change::Score(score) => {
+        self.world.end_rounds_at(self.settings.limits());
+        format!("the limit of {score} points")
+      }
+    })
   }
 
   /// Gives why not when the player `by` is not the creator of the room.

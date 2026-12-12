@@ -809,7 +809,10 @@ mod tests {
   use crate::sprites::{self, Drawn, Frame, Sprite};
   use crate::stage::{Part, fit};
   use crate::view::View;
-  use arena_sim::moves::{Team, TeamPoints};
+  use arena_sim::moves::{Limits, Team, TeamPoints};
+
+  /// The limits of a room of the default settings.
+  const TWENTY: Limits = Limits { kills: 20, score: 200 };
 
   #[test]
   fn the_lobby_fills_its_stage_at_the_centre_of_a_black_screen_and_draws_it_again_only_when_it_changes()
@@ -1991,7 +1994,7 @@ mod tests {
     let size = [2880, 1800];
     let view = View::new(&FIRST, size);
     let points = TeamPoints { blue: 1, red: 0 };
-    let tally = Tally { mode: Mode::CaptureTheFlag, kills: 20, points, alive: 2 };
+    let tally = Tally { mode: Mode::CaptureTheFlag, limits: TWENTY, points, alive: 2 };
     let events = [
       Scores::Open(duel(0, 0, 0)),
       Scores::Open(duel(0, 0, 0)),
@@ -2029,7 +2032,7 @@ mod tests {
     let size = [2880, 1800];
     let view = View::new(&FIRST, size);
     let points = TeamPoints { blue: 10, red: 0 };
-    let tally = Tally { mode: Mode::TeamDeathMatch, kills: 20, points, alive: 2 };
+    let tally = Tally { mode: Mode::TeamDeathMatch, limits: TWENTY, points, alive: 2 };
     let shown = |steps: u32, quality| {
       let mut notes = Notes::default();
       notes.line(Line::Won(Id(1)), (Id(1), false), &BTreeMap::new());
@@ -2064,7 +2067,7 @@ mod tests {
     let size = [2880, 1800];
     let view = View::new(&FIRST, size);
     let tally =
-      |mode, blue| Tally { mode, kills: 20, points: TeamPoints { blue, red: 0 }, alive: 2 };
+      |mode, blue| Tally { mode, limits: TWENTY, points: TeamPoints { blue, red: 0 }, alive: 2 };
     let names = BTreeMap::from([(Id(1), "Me".to_owned())]);
     let won = |steps: u32| {
       let mut notes = Notes::default();
@@ -2114,7 +2117,7 @@ mod tests {
     let view = View::new(&FIRST, size);
     let shut = Scores::Shut(Tally {
       mode: Mode::DeathMatch,
-      kills: 20,
+      limits: TWENTY,
       points: TeamPoints::default(),
       alive: 2,
     });

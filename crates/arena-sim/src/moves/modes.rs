@@ -31,7 +31,7 @@ pub enum Mode {
   /// Each fighter plays alone, and the first fighter to the limit of kills wins the round.
   DeathMatch,
   /// The blue team plays against the red team, each kill gives points to the team of its killer,
-  /// and the first team to 10 times the limit of kills wins the round.
+  /// and the first team to the limit of score wins the round.
   TeamDeathMatch,
   /// The blue team plays against the red team, a fighter that dies stays down until the next
   /// round, and the team that keeps the last fighters alive wins the round.

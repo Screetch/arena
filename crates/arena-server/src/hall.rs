@@ -322,7 +322,7 @@ impl Hall {
     self.arrive(kicked, done);
   }
 
-  /// Lets the player `id`, in the room `room`, change its map or its mode, which the lobby lists
+  /// Lets the player `id`, in the room `room`, change one of its settings, which the lobby lists
   /// next, unless [`Room::change`] declines it.
   fn change(&mut self, id: Id, room: RoomId, change: Change, done: &mut Vec<Do>) {
     let held = self.rooms.get_mut(&room).expect("a room of a player");

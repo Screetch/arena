@@ -17,8 +17,8 @@ use std::collections::BTreeMap;
 
 use super::shot::{Kind, Launch};
 use super::{
-  Burst, Change, Drop, Drops, Fighter, Flag, Id, Intents, Key, Line, Mode, PackKind, Placing,
-  SPAWNS, START, Seeded, Shot, Spawn, Spray, Start, State, Team, World,
+  Burst, Change, Drop, Drops, Fighter, Flag, Id, Intents, Key, Limits, Line, Mode, PackKind,
+  Placing, SPAWNS, START, Seeded, Shot, Spawn, Spray, Start, State, Team, World,
 };
 use crate::clip::{Clip, Effect};
 use crate::map::{Block, FIRST, Map};
@@ -687,7 +687,7 @@ fn round(world: &mut World<Seeded>, firing: Intents) -> Round {
 fn a_round_ends_at_the_kill_that_brings_a_fighter_to_the_limit() {
   let (mut world, intents, _) = arena(&["3", "820", "1750", "1"]);
   world.place(Placing::Spots);
-  world.end_rounds_at(3);
+  world.end_rounds_at(Limits { kills: 3, score: 30 });
   let firing = Intents { slot: 2, button: true, aim: [950.0, 1700.0], ..intents };
   let Round { step, lines, started } = round(&mut world, firing);
   let killed = Line::Killed { by: ME, of: Id(2) };
@@ -790,7 +790,7 @@ fn a_change_of_the_map_ends_the_marks_of_the_old_map_and_moves_no_fighter() {
 #[test]
 fn a_flight_out_of_the_top_and_a_take_of_a_pack_of_death_count_for_nobody() {
   let mut world = World::new(FIRST, Seeded::new(1));
-  world.end_rounds_at(1);
+  world.end_rounds_at(Limits { kills: 1, score: 10 });
   fighting(&mut world, ME, 3);
   fighting(&mut world, Id(2), 1);
   let mut lines = Vec::new();

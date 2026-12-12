@@ -1,14 +1,15 @@
 //! The rounds of a world: each fighter counts the kills, the deaths and the points that the log of
 //! the fights and the hits of its shots give to him, each team counts its points, and the death
-//! that leaves a team or a fighter last standing, or in a world with a limit of kills the kill that
-//! brings a fighter or a team to the points that win, ends the round, as its mode says. The end of
-//! a round starts a pause, and the next round starts at its end. A change of the map ends the round
-//! with no winner, and a change of the mode ends none.
+//! that leaves a team or a fighter last standing, or in a world with limits the kill that brings a
+//! fighter to the limit of kills or a team to the limit of score, ends the round, as its mode says.
+//! The end of a round starts a pause, and the next round starts at its end. A change of the map
+//! ends the round with no winner, and a change of the mode ends none.
 
 use super::modes::PAUSE;
 use super::{Chance, Fighter, Id, Line, Mode, Start, State, Team, TeamPoints, World};
 use crate::clip::FPS;
 use crate::map::Map;
+use serde::{Deserialize, Serialize};
 
 /// The tenths of a point that a fighter loses at each death.
 const DEATH: i64 = 50;
@@ -20,6 +21,15 @@ pub const PER_KILL: u32 = 10;
 /// [`Mode::LastManStanding`] gets: 100 points.
 const LAST_KILL: i64 = 1000;
 
+/// The limits of a world that end a round at a kill, as [`World::end_rounds_at`] says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Limits {
+  /// The kills of one fighter that end a round in [`Mode::DeathMatch`].
+  pub kills: u32,
+  /// The points of one team that end a round in [`Mode::TeamDeathMatch`].
+  pub score: u32,
+}
+
 /// What the creator of the room of a world changes, as [`World::change`] says.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Change {
@@ -30,13 +40,16 @@ pub enum Change {
 }
 
 impl<C: Chance> World<C> {
-  /// Ends a round with the limit of `kills` kills, from now on. In [`Mode::DeathMatch`], the step
-  /// where a kill brings a fighter to exactly `kills` kills ends it and logs [`Line::Won`] last,
-  /// and a kill past the limit, after a lower limit, ends nothing. In
+  /// Ends a round at the `limits`, from the next kill on. In [`Mode::DeathMatch`], the step where
+  /// a kill brings a fighter to the limit of kills, or past it, ends it and logs [`Line::Won`]
+  /// last, so after a lower limit the next kill of a fighter that holds more kills ends it. In
   /// [`Mode::TeamDeathMatch`], each kill gives [`PER_KILL`] points to the team of its killer, and
-  /// the step where a kill brings a team to `kills` times [`PER_KILL`] points ends it and logs
-  /// [`Line::TeamWon`] last. No other mode ends a round at a kill. Only a kill counts: a flight out
-  /// of the top, a fall out of the world and a take of a pack of death count for nobody.
+  /// the step where a kill brings a team to the limit of score, or past it, ends it and logs
+  /// [`Line::TeamWon`] last. Each limit ends nothing in the other mode, and no other mode ends a
+  /// round at a kill. Only a kill counts: a flight out of the top, a fall out of the world and a
+  /// take of a pack of death count for nobody. A new limit ends no round, starts none, logs no line
+  /// and sets nothing to 0: during a pause, it holds for the next round. A change of the mode or of
+  /// the map keeps the limits.
   ///
   /// In [`Mode::TeamDeathMatchNoRespawn`] and [`Mode::LastManStanding`], whatever the limit, a
   /// fighter that dies stays down, then becomes a [`Spectator`] until the next round, as
@@ -77,8 +90,8 @@ impl<C: Chance> World<C> {
   /// [`Flag`]: super::Flag
   /// [`SPAWNS`]: super::SPAWNS
   /// [`Spectator`]: super::Spectator
-  pub fn end_rounds_at(&mut self, kills: u32) {
-    self.state.limit = Some(kills);
+  pub fn end_rounds_at(&mut self, limits: Limits) {
+    self.state.limits = Some(limits);
   }
 
   /// Makes the `change` of the fighter `by`, also to the map or the mode that the world plays
@@ -120,7 +133,7 @@ impl<C: Chance> World<C> {
   /// [`World::end_rounds_at`] says.
   #[expect(clippy::expect_used, reason = "a fighter stands in the world at the step of its lines")]
   pub(super) fn score(&mut self) {
-    let State { fighters, limit, mode, team_points, pause, .. } = &mut self.state;
+    let State { fighters, limits, mode, team_points, pause, .. } = &mut self.state;
     let (playing, mut won, mut first) = (*pause == 0, None, None);
     for start in &self.started {
       let Start::Line(line) = start else { continue };
@@ -139,11 +152,14 @@ impl<C: Chance> World<C> {
         continue;
       }
       won = match (*mode, killer.team) {
-        (Mode::DeathMatch, _) => (*limit == Some(killer.kills)).then_some(Line::Won(*by)),
+        (Mode::DeathMatch, _) => {
+          let wins = limits.is_some_and(|limits| killer.kills >= limits.kills);
+          wins.then_some(Line::Won(*by))
+        }
         (Mode::TeamDeathMatch, Some(team)) => {
           let points = team_points.of(team);
           *points += PER_KILL;
-          let wins = limit.is_some_and(|limit| *points >= limit.saturating_mul(PER_KILL));
+          let wins = limits.is_some_and(|limits| *points >= limits.score);
           wins.then_some(Line::TeamWon(team))
         }
         _ => None,

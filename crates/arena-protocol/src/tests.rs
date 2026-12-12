@@ -2,14 +2,14 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use arena_sim::map::FIRST;
 use arena_sim::moves::{
-  Burst, Chance, Flag, Flagged, Id, Intents, Key, Line, PackKind, Placing, Seeded, Spray, Start,
-  Team, TeamPoints, World,
+  Burst, Chance, Flag, Flagged, Id, Intents, Key, Limits, Line, PackKind, Placing, Seeded, Spray,
+  Start, Team, TeamPoints, World,
 };
 
 use super::{
-  Answer, Change, Client, Declined, Error, Hello, Lobby, MapId, Member, Misnamed, Mode, Refusal,
-  Room, RoomId, STATE_EVERY, Said, Server, Settings, Shared, State, Steps, VERSION, Welcome, named,
-  settled, spoken,
+  Answer, Change, Client, Declined, Error, Hello, KILLS, Lobby, MapId, Member, Misnamed, Mode,
+  Refusal, Room, RoomId, SCORES, STATE_EVERY, Said, Server, Settings, Shared, State, Steps,
+  VERSION, Welcome, named, settled, spoken,
 };
 
 /// The fighters of a brawl.
@@ -153,6 +153,7 @@ fn messages() -> (Vec<Client>, Vec<Server>) {
     Server::Declined(Declined::Full),
     Server::Declined(Declined::LongLine),
     Server::Declined(Declined::Map),
+    Server::Declined(Declined::Score),
     Server::Declined(Declined::Absent),
     Server::Kicked(room(5, 2)),
     Server::Roster(vec![
@@ -216,6 +217,37 @@ fn the_flags_and_the_points_of_the_teams_travel_with_the_state_of_a_world() {
   let shared = Shared { world: state, starts: starts[50..].to_vec(), names: names() };
   let message = Server::State(Box::new(State { applied: 4, shared }));
   assert_eq!(Server::decode(&message.encode()), Ok(message));
+}
+
+/// The settings of a room carry the limit of score after the limit of kills, and the creator
+/// changes each limit with a change of its own, as postcard writes them: one byte for a limit of
+/// kills, and a varint for a limit of score.
+#[test]
+fn the_settings_and_each_change_of_a_limit_carry_their_exact_bytes() {
+  let create = Client::Create(Settings::new("Mine".to_owned()));
+  let cases = [
+    (create, vec![2, 4, b'M', b'i', b'n', b'e', 0, 10, 20, 0xc8, 0x01, 1, 0]),
+    (Client::Change(Change::Kills(KILLS[5])), vec![8, 2, 100]),
+    (Client::Change(Change::Score(100)), vec![8, 3, 100]),
+    (Client::Change(Change::Score(SCORES[5])), vec![8, 3, 0xe8, 0x07]),
+  ];
+  for (message, bytes) in cases {
+    assert_eq!(message.encode(), bytes, "{message:?}");
+    assert_eq!(Client::decode(&bytes), Ok(message));
+  }
+}
+
+/// The limits of a world travel with its state, as the limits of its settings gave them, so the
+/// prediction of a client ends a round at the same kill as the server.
+#[test]
+fn the_limits_of_a_world_travel_with_its_state() {
+  let (mut world, _) = brawl(60);
+  let settings = Settings { kills: 40, score: 1000, ..Settings::new("Mine".to_owned()) };
+  assert_eq!(world.state().limits(), None);
+  world.end_rounds_at(settings.limits());
+  let bytes = postcard::to_allocvec(world.state()).expect("a state encodes");
+  let state: arena_sim::moves::State<Seeded> = postcard::from_bytes(&bytes).expect("a state");
+  assert_eq!(state.limits(), Some(Limits { kills: 40, score: 1000 }));
 }
 
 #[test]
@@ -295,7 +327,7 @@ fn the_format_of_this_version_keeps_its_bytes() {
   let (clients, servers) = messages();
   bytes.extend(clients.iter().flat_map(Client::encode));
   bytes.extend(servers.iter().filter(|m| !matches!(m, Server::State(_))).flat_map(Server::encode));
-  assert_eq!((VERSION, digest(&bytes)), (26, 0x304e_b840_a1ff_9e40));
+  assert_eq!((VERSION, digest(&bytes)), (27, 0xd492_2a57_4583_36fc));
 }
 
 #[test]
@@ -454,6 +486,7 @@ fn the_settings_of_a_room_hold_a_name_of_1_to_50_characters_and_values_of_their_
       mode: Mode::DeathMatch,
       limit: 10,
       kills: 20,
+      score: 200,
       packs: true,
       map: MapId(0),
     }
@@ -468,6 +501,9 @@ fn the_settings_of_a_room_hold_a_name_of_1_to_50_characters_and_values_of_their_
     (given("  \t  "), Declined::RoomNameControl),
     (Settings { limit: 5, ..given("Mine") }, Declined::Limit),
     (Settings { kills: 30, ..given("Mine") }, Declined::Kills),
+    (Settings { score: 0, ..given("Mine") }, Declined::Score),
+    (Settings { score: 300, ..given("Mine") }, Declined::Score),
+    (Settings { score: 1001, ..given("Mine") }, Declined::Score),
     (Settings { map: MapId(1), ..given("Mine") }, Declined::Map),
   ];
   for (settings, refused) in cases {
@@ -479,6 +515,7 @@ fn the_settings_of_a_room_hold_a_name_of_1_to_50_characters_and_values_of_their_
     Declined::RoomNameControl,
     Declined::Limit,
     Declined::Kills,
+    Declined::Score,
     Declined::Map,
   ]
   .map(|fault| fault.to_string());
@@ -490,6 +527,7 @@ fn the_settings_of_a_room_hold_a_name_of_1_to_50_characters_and_values_of_their_
       "the name of the room holds a control character",
       "the limit of players is not one of [4, 6, 8, 10, 12, 14, 16]",
       "the limit of kills is not one of [10, 20, 40, 60, 80, 100]",
+      "the limit of score is not one of [100, 200, 400, 600, 800, 1000]",
       "the game holds no such map",
     ]
   );

@@ -42,7 +42,7 @@ use arena_protocol::{
 use arena_sim::clip::Clip;
 use arena_sim::map::{FIRST, Map};
 use arena_sim::moves::{
-  Drops, Fighter, Flag, Id, Intents, Pack, Seeded, Shot, Spawn, Start, Taking, Team, World,
+  Drops, Fighter, Flag, Id, Intents, Limits, Pack, Seeded, Shot, Spawn, Start, Taking, Team, World,
 };
 
 use forecast::Forecast;
@@ -477,13 +477,13 @@ impl<T: Transport> Session<T> {
 
   /// What the line of the score shows of the room of the player, from the first state that the
   /// client got in it: the mode, the points of the teams and the fighters alive of the world that
-  /// the client shows as the server decided it, and the limit of kills of the room.
+  /// the client shows as the server decided it, and the limits of the room.
   pub(crate) fn tally(&self) -> Option<Tally> {
     let (_, playing) = self.room()?;
     let world = playing.seen.as_ref()?.timeline.state();
     let alive = world.fighters().values().filter(|fighter| fighter.life > 0).count();
     let (mode, points) = (world.state().mode(), world.state().team_points());
-    Some(Tally { mode, kills: playing.settings.kills, points, alive })
+    Some(Tally { mode, limits: playing.limits(), points, alive })
   }
 
   /// The fighter of the player and his play, while he is in a room.
@@ -591,6 +591,14 @@ impl Joined {
 }
 
 impl Playing {
+  /// The limits of the room: the limits of the last state that the client shows as the server
+  /// decided it, which follow each change of a limit, or of the settings of the room before its
+  /// first state, or while its world holds none.
+  fn limits(&self) -> Limits {
+    let shown = self.seen.as_ref().and_then(|seen| seen.timeline.state().state().limits());
+    shown.unwrap_or_else(|| self.settings.limits())
+  }
+
   /// The play of a player who entered the room of `settings`, which waits for its first state.
   fn new(settings: Settings) -> Self {
     let (sequence, recent, pending) = (0, None, VecDeque::new());

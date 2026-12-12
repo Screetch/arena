@@ -15,23 +15,29 @@ change of the map or of the mode; `crates/arena-protocol`, the messages between 
 `crates/arena-server`, the server, which holds a lobby and rooms. A player who signs in enters the lobby, and the server
 tells each player there the rooms, each with its settings, the names of the players of the lobby and the last lines of
 its chat when he enters it, and the rooms and the players again each time they change. From the lobby, a player creates
-a room with its settings: its name, its mode, its limit of players, its limit of kills, its packs on or off and its map.
+a room with its settings: its name, its mode, its limit of players, its limit of kills, its limit of score, its packs on
+or off and its map.
 The name loses the white space at its two ends, unless it is a control character, and holds 1 to 50 characters and no
 control character, a tab or a new line at an end too. Two rooms can hold the same name. The mode is one of the five of
 `Mode` of `crates/arena-sim`, in this order: DeathMatch, Team DeathMatch, Team DeathMatch w/ no respawn, Capture The
-Flag and Last Man Standing. The limit of players is 4, 6, 8, 10, 12, 14 or 16, and the limit of kills is 10, 20, 40, 60,
-80 or 100, as the lists `LIMITS` and `KILLS` of `crates/arena-protocol` say. The map is one of the list `MAPS` of
+Flag and Last Man Standing. The limit of players is 4, 6, 8, 10, 12, 14 or 16, the limit of kills is 10, 20, 40, 60, 80
+or 100, and the limit of score is 100, 200, 400, 600, 800 or 1000 points, as the lists `LIMITS`, `KILLS` and `SCORES` of
+`crates/arena-protocol` say. The map is one of the list `MAPS` of
 `crates/arena-sim`, which holds the first map, "Grey map", alone. The server refuses a setting out of these rules with
 its reason, and the player stays in the lobby. A player also joins a room by its id, unless it is full or does not
 exist, or quick joins a room with a free place, else a new room with the default settings of `Settings::new` of
-`crates/arena-protocol`: DeathMatch, 10 players, 20 kills, packs and the first map, with a random name of two words that
+`crates/arena-protocol`: DeathMatch, 10 players, 20 kills, 200 points, packs and the first map, with a random name of
+two words that
 no other room holds. He says lines of at most 200 characters to the players of the lobby. He enters each room as a
 spectator, its creator too. A leave takes him back to the lobby. Each room runs one game on the map and in the mode of
 its settings, for at most its limit of players, with packs only when its settings ask for them, and ends a round as its
-mode says. In DeathMatch, the kill that brings a fighter to the limit of kills of the room exactly ends the round, and a
-kill past that limit ends nothing. In Team DeathMatch, each kill gives 10 points to the team of its killer, and the kill
-that brings a team to 10 times the limit of kills ends the round: the limit of kills of a fighter ends nothing there. In
-Team DeathMatch w/ no respawn and in Last Man Standing, the limit of kills ends nothing, and a fighter that dies stays
+mode says. In DeathMatch, the kill that brings a fighter to the limit of kills of the room, or past it, ends the round,
+so after a lower limit the next kill of a fighter that holds more kills ends it: the limit of score ends nothing there.
+In Team DeathMatch, each kill gives 10 points to the team of its killer, and the kill that brings a team to the limit of
+score of the room, or past it, ends the round: the limit of kills of a fighter ends nothing there. In Team DeathMatch w/
+no respawn, Capture The Flag and Last Man Standing, neither limit ends anything. The world holds the two limits, which
+travel with its state, so the shared simulation ends a round at the same kill on the server and in the prediction of the
+client. In Team DeathMatch w/ no respawn and in Last Man Standing, a fighter that dies stays
 down, on the pose of its death, for the 100 steps that a fighter waits before it rises, then its player becomes a
 spectator until the next round, whatever role he asks then: his fighter rises with the others at the end of the pause
 that follows the end of the round, in the role that he asked last. In Team DeathMatch w/ no respawn, the death after
@@ -104,9 +110,15 @@ deaths and its points, the fighters split again in teams, the first half in thei
 and the points of the teams go back to 0. A change of the map ends the round with no winner, also during a pause, and
 starts a pause of 20 seconds in each mode, at whose end the next round starts as after a win. A change of the mode ends
 no round, and a pause that plays goes on: each fighter takes the rule of a rise of the new mode, and the spawns of its
-new team at its next rise. A new map leaves no mark of the old one: its stuck shots and its stains end. The server
-refuses a change from a player who is not the creator and a map out of `MAPS`, each with its reason, and changes
-nothing. The room sends the state of its world, which gives the kills, the deaths and the points of each fighter, the
+new team at its next rise. A new map leaves no mark of the old one: its stuck shots and its stains end. A change of the
+map or of the mode keeps the two limits of the room, each of which holds in its own mode. Its creator also changes its
+limit of kills, to one of `KILLS`, and its limit of score, to one of `SCORES`, while the room plays, each with a change
+of its own, `Change::Kills` or `Change::Score` of `crates/arena-protocol`: the room takes it in its settings, which the
+lobby lists at once, and its world takes it from the next kill. A change of a limit ends no round, starts none, logs no
+line, moves no fighter and sets nothing to 0, and during the pause it holds for the next round. The server refuses a
+change from a player who is not the creator, a map out of `MAPS` and a limit out of `KILLS` or of `SCORES`, each with
+its reason, and changes nothing. The room sends the state of its world, which gives the kills, the deaths and the points
+of each fighter, the
 points of each team, the seconds left of a pause and the step of the world, which counts from the start of the world and
 goes on across the rounds, to its own players alone, goes to the player who entered it first after its creator when the
 creator leaves, and ends with its last player. It tells each of its players who plays in it, each player with his id and
@@ -127,8 +139,10 @@ of the lobby and its chat, whose field sends a line with Enter, a line that show
 on Quick Join or on the row of a room asks the server. "Create a new room" opens the screen that creates a room and asks
 the server nothing: there the player gives the name of his room, of at most 50 characters, its limit of players, its
 limit of kills, its packs and its mode, which a list gives in the order of `Mode` of `crates/arena-sim`, sees the rule
-of that mode, with the limit of kills where the rule names it, the row of his room before the first room of the server
-and a line of its settings, and START, or Enter, asks the server for the room, while Cancel, or Escape, shows the lobby
+of that mode, with the limit of kills or the limit of score where the rule names it, the row of his room before the
+first room of the server
+and a line of its settings, and START, or Enter, asks the server for the room, with the default limit of score, 200
+points, since no list gives it yet, while Cancel, or Escape, shows the lobby
 again. A refusal of the server shows on that screen until he changes a setting. The client plays in the room where the
 server puts the player, under the name with which he signs in, with the keys and the mouse, until he leaves, or until
 the creator of the room kicks him there, and the chat of the lobby then shows him alone, in grey, the line `You were
@@ -149,7 +163,10 @@ gives it. Its creator chooses a row, and a mode in the list of the five modes, w
 takes the arrows, Enter and Escape as the lists of the screen that creates a room do. Kick sends the kick of the player
 of that row and keeps the menu open, whose rows follow the players that the server sends next. Change map and Change
 mode send the map and the mode that their lists hold, and close the menu. For another player, that part shows faded, and
-a click on it sends nothing and shows the note "You're not the host". A refusal of the server shows its reason in that
+a click on it sends nothing and shows the note "You're not the host". The client sends a change of a limit as it sends a
+change of the map or of the mode, and keeps the two limits of its room, from the last state of its world that it shows
+as the server decided it, else from the settings of the room, though no part of the menu shows or sends them yet. A
+refusal of the server shows its reason in that
 note. The menu also shows the help of the keys. It also shows the four cards of the classes, Spectator, Ninja, Warrior
 and Mage, over the box of the powers of the class under the pointer, else of the chosen class: its life and what its
 special and its three weapons do. Each card of a role shows the figure of its class in characters, with its first
@@ -240,9 +257,10 @@ the board shows, and Tab does nothing. In a browser, Tab keeps the focus in the 
 changes nothing of the button and of the board, and a frame draws on the processor only the parts of the board that
 change. The line of the score stands at the top of the view, in its middle, at the scale of the interface of the player,
 while the board does not show: in a mode of teams, `Blue` and the points of the blue team in blue, a dot, and the points
-of the red team and `Red` in red, with under them the name of the mode and its goal, `first to` 10 times the limit of
-kills in Team DeathMatch, `rounds won` in Team DeathMatch w/ no respawn and `captures` in Capture The Flag; in
-DeathMatch, the name of the mode and `first to` the limit of kills; and in Last Man Standing, the name of the mode and
+of the red team and `Red` in red, with under them the name of the mode and its goal, `first to` the limit of score in
+Team DeathMatch, `rounds won` in Team DeathMatch w/ no respawn and `captures` in Capture The Flag; in DeathMatch, the
+name of the mode and `first to` the limit of kills and `kills`, each limit as the client keeps it last, so the line
+follows a change at once; and in Last Man Standing, the name of the mode and
 the count of the fighters alive. Notes show over the view and over the board. In Capture The Flag, each take, return and
 capture of a flag shows a note near the top of the view: `You have the enemy flag !` to its carrier, `The enemy has your
 flag !` to the team of a flag that another fighter took, `Flag returned to its place` to each player, and at a capture
@@ -491,7 +509,8 @@ fix what your change broke, and report what was broken before.
   prints one line when it starts, one with the name of the player when a player joins or leaves, and one with the names
   of the player and of the room when a player enters a room, or creates one, with the settings of the room, one with the
   names of the creator, of the player and of the room when the creator of a room kicks a player, and one with the names
-  of the creator and of the room and the new setting when the creator of a room changes its map or its mode, and it runs
+  of the creator and of the room and the new setting when the creator of a room changes its map, its mode or one of its
+  limits, and it runs
   until you stop it: `kill <pid>` sends SIGTERM, and the server prints one line and exits with 0. Do not start it with
   `cargo run` through `script/build-slot.sh`: the slot would stay held for as long as the server runs, and the builds of
   the other worktrees would wait for it.

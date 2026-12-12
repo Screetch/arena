@@ -589,11 +589,12 @@ fn the_values_of_the_lists_follow_the_doors_of_the_protocol_and_of_the_game() {
 }
 
 /// The rule, the code of the preview, the summary and the value of the list of each mode, at a
-/// limit of 40 kills, as the drawing that the expected values come from draws them.
+/// limit of 40 kills and the default limit of 200 points, as the drawing that the expected values
+/// come from draws them.
 const RULES: [(&str, &str); 5] = [
   ("DeathMatch: each fighter plays alone, and the first to 40 kills wins the round.", "DM"),
   (
-    "Team DeathMatch: blue against red, 10 points a kill; the first team to 400 points wins.",
+    "Team DeathMatch: blue against red, 10 points a kill; the first team to 200 points wins.",
     "TDM",
   ),
   (

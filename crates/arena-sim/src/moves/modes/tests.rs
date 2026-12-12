@@ -8,8 +8,8 @@ use super::{Mode, Team, TeamPoints};
 use crate::clip::FPS;
 use crate::map::FIRST;
 use crate::moves::{
-  Change, Fighter, Id, Intents, Key, Line, PackKind, Placing, Pose, SPAWNS, START, Seeded, Start,
-  World,
+  Change, Fighter, Id, Intents, Key, Limits, Line, PackKind, Placing, Pose, SPAWNS, START, Seeded,
+  Start, World,
 };
 
 const ME: Id = Id(1);
@@ -365,14 +365,14 @@ fn bout_step(world: &mut World<Seeded>, step: u32) -> Vec<Start> {
   world.frame()
 }
 
-/// A bout of `steps` steps in `mode` with the limit of `limit` kills: the blue fighter of the role
+/// A bout of `steps` steps in `mode` under `limits`: the blue fighter of the role
 /// 3 strikes with lightnings the red fighter 2, while the blue fighter 3 stands far away. Gives
 /// each line of the log with its step, and the world after the step of the last line. A world from
 /// a copy of the state at the step 100 gives the same steps and the same state.
-fn bout(mode: Mode, limit: u32, steps: u32) -> (Vec<Logged>, World<Seeded>) {
+fn bout(mode: Mode, limits: Limits, steps: u32) -> (Vec<Logged>, World<Seeded>) {
   let mut world = World::new(FIRST, Seeded::new(1));
   world.play(mode);
-  world.end_rounds_at(limit);
+  world.end_rounds_at(limits);
   fighting(&mut world, ME, 3);
   fighting(&mut world, Id(2), 1);
   fighting(&mut world, Id(3), 1);
@@ -403,13 +403,13 @@ fn bout(mode: Mode, limit: u32, steps: u32) -> (Vec<Logged>, World<Seeded>) {
   (logged, last.expect("the bout logs a line"))
 }
 
-/// In [`Mode::TeamDeathMatch`] with the limit of 2 kills, each kill gives 10 points to the blue
-/// team of its killer, and a fall out of the world gives none. The kill that brings the blue team
-/// to 20 points ends the round with its line last, at the steps and the values that the reference
-/// gives.
+/// In [`Mode::TeamDeathMatch`] under the limits of 1 kill and of 20 points, each kill gives 10
+/// points to the blue team of its killer, and a fall out of the world gives none. The first kill
+/// ends nothing, and the kill that brings the blue team to 20 points ends the round with its line
+/// last, at the steps and the values that the reference gives.
 #[test]
 fn a_kill_in_team_deathmatch_gives_10_points_to_the_team_of_its_killer() {
-  let (logged, world) = bout(Mode::TeamDeathMatch, 2, 300);
+  let (logged, world) = bout(Mode::TeamDeathMatch, Limits { kills: 1, score: 20 }, 300);
   let killed = Line::Killed { by: ME, of: Id(2) };
   let fell = (0, 1, -50);
   let won = vec![(2, 0, 200), (0, 2, -100), (0, 0, 0), fell];
@@ -434,12 +434,12 @@ fn a_kill_in_team_deathmatch_gives_10_points_to_the_team_of_its_killer() {
   assert_eq!(teams, [BLUE, RED, BLUE, RED]);
 }
 
-/// In Capture The Flag with the limit of 1 kill, no kill gives a point to a team, and no kill ends
-/// the round, unlike in [`Mode::DeathMatch`]: the fighter counts its 3 kills, as the reference
-/// does.
+/// In Capture The Flag under the limits of 1 kill and of 10 points, no kill gives a point to a
+/// team, and no kill ends the round, unlike in [`Mode::DeathMatch`]: the fighter counts its 3
+/// kills, as the reference does.
 #[test]
 fn a_kill_in_capture_the_flag_ends_no_round() {
-  let (logged, _) = bout(Mode::CaptureTheFlag, 1, 600);
+  let (logged, _) = bout(Mode::CaptureTheFlag, Limits { kills: 1, score: 10 }, 600);
   let killed = Line::Killed { by: ME, of: Id(2) };
   let said: Vec<_> = logged.iter().map(|logged| (logged.step, logged.line, logged.teams)).collect();
   let lines = [(1, Line::FellOffMap(Id(4))), (41, killed), (237, killed), (433, killed)];
@@ -495,7 +495,7 @@ fn the_lines_of_a_team_and_of_no_winner_name_no_fighter() {
 fn a_kill_by_a_red_fighter_wins_the_round_for_the_red_team() {
   let mut world = World::new(FIRST, Seeded::new(1));
   world.play(Mode::TeamDeathMatch);
-  world.end_rounds_at(1);
+  world.end_rounds_at(Limits { kills: 1, score: 10 });
   fighting(&mut world, ME, 3);
   fighting(&mut world, Id(2), 1);
   world
@@ -812,7 +812,7 @@ struct Paused {
 #[test]
 fn a_round_won_pauses_20_seconds_and_the_next_round_starts_at_its_end() {
   let mut world = World::new(FIRST, Seeded::new(1));
-  world.end_rounds_at(1);
+  world.end_rounds_at(Limits { kills: 1, score: 10 });
   for (id, role) in [(1, 3), (2, 1), (3, 1)] {
     fighting(&mut world, Id(id), role);
   }
@@ -949,7 +949,7 @@ fn lines(started: Vec<Start>) -> impl Iterator<Item = Line> {
 fn a_flight_out_of_the_top_and_a_pack_of_death_give_no_point_to_a_team() {
   let mut world = World::new(FIRST, Seeded::new(1));
   world.play(Mode::TeamDeathMatch);
-  world.end_rounds_at(1);
+  world.end_rounds_at(Limits { kills: 1, score: 10 });
   fighting(&mut world, ME, 3);
   fighting(&mut world, Id(2), 1);
   assert_eq!(teams(&world), [(1, BLUE), (2, RED)]);
@@ -973,49 +973,130 @@ fn a_flight_out_of_the_top_and_a_pack_of_death_give_no_point_to_a_team() {
   assert_eq!((world.fighters()[&ME].life, world.state().seconds_left()), (0, 0));
 }
 
-/// In [`Mode::DeathMatch`], only the kill that brings a fighter to the limit of kills exactly ends
-/// the round. The fighter 1 of the role 3 strikes the fighter 2 with lightnings, and at its second
-/// kill the limit falls from 5 to `limit` in [`Mode::DeathMatch`], or the mode changes from
-/// [`Mode::CaptureTheFlag`], which ends no round at a kill, to [`Mode::DeathMatch`] under the
-/// limit `limit`: with the limit of 3, its third kill ends the round and starts the pause, and
-/// with the limit of 1, which its kills passed already, its third kill ends nothing.
-#[test]
-fn deathmatch_ends_a_round_at_the_limit_of_kills_exactly() {
-  let third = |from: Mode, limit: u32| {
-    let mut world = World::new(FIRST, Seeded::new(1));
-    world.play(from);
-    world.end_rounds_at(if from == Mode::DeathMatch { 5 } else { limit });
-    fighting(&mut world, ME, 3);
-    fighting(&mut world, Id(2), 1);
-    let me = placed(&mut world, ME, [820.0, 1750.0]);
-    me.intents = Intents { slot: 2, button: true, aim: [950.0, 1700.0], ..me.intents };
-    placed(&mut world, Id(2), [900.0, 1749.0]);
-    let (mut logged, mut steps, mut changed) = (Vec::new(), 0, false);
-    while world.fighters()[&ME].kills < 3 {
-      steps += 1;
-      assert!(steps < 2000, "{logged:?}");
-      if world.fighters()[&ME].kills == 2 && !changed {
-        changed = true;
-        if from == Mode::DeathMatch {
-          world.end_rounds_at(limit);
-        } else {
-          world.change(ME, Change::Mode(Mode::DeathMatch));
-        }
-      }
-      let foe = world.state.fighters.get_mut(&Id(2)).expect("the foe stands");
-      if foe.safe != 0 {
-        (foe.x, foe.y, foe.safe) = (900.0, 1749.0, 0);
-      }
-      logged.extend(lines(world.frame()));
+/// The fighter 1 of the role 3 strikes the fighter 2 with lightnings in `mode` under `limits`,
+/// until its third kill, and `second` changes the world at its second kill. Gives each line of the
+/// log, the seconds left of the pause and the points of the teams.
+fn three_kills(
+  mode: Mode,
+  limits: Limits,
+  second: impl FnOnce(&mut World<Seeded>),
+) -> (Vec<Line>, u32, TeamPoints) {
+  let mut world = World::new(FIRST, Seeded::new(1));
+  world.play(mode);
+  world.end_rounds_at(limits);
+  fighting(&mut world, ME, 3);
+  fighting(&mut world, Id(2), 1);
+  let me = placed(&mut world, ME, [820.0, 1750.0]);
+  me.intents = Intents { slot: 2, button: true, aim: [950.0, 1700.0], ..me.intents };
+  placed(&mut world, Id(2), [900.0, 1749.0]);
+  let (mut logged, mut steps, mut second) = (Vec::new(), 0, Some(second));
+  while world.fighters()[&ME].kills < 3 {
+    steps += 1;
+    assert!(steps < 2000, "{logged:?}");
+    if world.fighters()[&ME].kills == 2
+      && let Some(change) = second.take()
+    {
+      change(&mut world);
     }
-    (logged, world.state().seconds_left())
+    let foe = world.state.fighters.get_mut(&Id(2)).expect("the foe stands");
+    if foe.safe != 0 {
+      (foe.x, foe.y, foe.safe) = (900.0, 1749.0, 0);
+    }
+    logged.extend(lines(world.frame()));
+  }
+  (logged, world.state().seconds_left(), world.state().team_points())
+}
+
+/// In [`Mode::DeathMatch`], the kill that brings a fighter to the limit of kills, or past it, ends
+/// the round. Under the limit of 5 kills, the fighter 1 makes three kills, and at its second kill
+/// the limit stays, falls to 3, or falls to 1, which its kills passed already: the change ends
+/// nothing, and the third kill ends the round and starts the pause under each lower limit. The
+/// limit of score ends nothing there. A change from [`Mode::CaptureTheFlag`], which ends no round
+/// at a kill, to [`Mode::DeathMatch`] keeps the limits of the world.
+#[test]
+fn deathmatch_ends_a_round_at_the_limit_of_kills_or_past_it() {
+  let limits = |kills| Limits { kills, score: 10 };
+  let lowered = |kills| move |world: &mut World<Seeded>| world.end_rounds_at(limits(kills));
+  let (killed, none) = (Line::Killed { by: ME, of: Id(2) }, TeamPoints::default());
+  let won = vec![killed, killed, killed, Line::Won(ME)];
+  assert_eq!(three_kills(Mode::DeathMatch, limits(5), |_| ()), (vec![killed; 3], 0, none));
+  assert_eq!(three_kills(Mode::DeathMatch, limits(5), lowered(3)), (won.clone(), 20, none));
+  assert_eq!(three_kills(Mode::DeathMatch, limits(5), lowered(1)), (won, 20, none));
+  let to_deathmatch = |world: &mut World<Seeded>| world.change(ME, Change::Mode(Mode::DeathMatch));
+  let changed = vec![killed, killed, Line::ChangedMode(ME), killed, Line::Won(ME)];
+  assert_eq!(three_kills(Mode::CaptureTheFlag, limits(3), to_deathmatch), (changed, 20, none));
+  assert_eq!(world_limits(limits(3)), Some(limits(3)));
+}
+
+/// The limits of a world under `limits` after a change of the mode and of the map.
+fn world_limits(limits: Limits) -> Option<Limits> {
+  let mut world = World::new(FIRST, Seeded::new(1));
+  world.end_rounds_at(limits);
+  world.change(ME, Change::Mode(Mode::TeamDeathMatch));
+  world.change(ME, Change::Map(FIRST));
+  world.state().limits()
+}
+
+/// In [`Mode::TeamDeathMatch`], each kill gives 10 points to the blue team of the fighter 1, and
+/// the kill that brings the team to the limit of score, or past it, ends the round, while the
+/// limit of 1 kill of a fighter ends nothing. Under the limit of 100 points, at the second kill the
+/// limit stays, falls to 30, or falls to 20, which the team holds already: the change ends nothing,
+/// and the third kill, at 30 points, ends the round and starts the pause under each lower limit.
+#[test]
+fn team_deathmatch_ends_a_round_at_the_limit_of_score_or_past_it() {
+  let limits = |score| Limits { kills: 1, score };
+  let lowered = |score| move |world: &mut World<Seeded>| world.end_rounds_at(limits(score));
+  let (killed, thirty) = (Line::Killed { by: ME, of: Id(2) }, TeamPoints { blue: 30, red: 0 });
+  let won = vec![killed, killed, killed, Line::TeamWon(Team::Blue)];
+  let mode = Mode::TeamDeathMatch;
+  assert_eq!(three_kills(mode, limits(100), |_| ()), (vec![killed; 3], 0, thirty));
+  assert_eq!(three_kills(mode, limits(100), lowered(30)), (won.clone(), 20, thirty));
+  assert_eq!(three_kills(mode, limits(100), lowered(20)), (won, 20, thirty));
+}
+
+/// In [`Mode::TeamDeathMatchNoRespawn`], [`Mode::CaptureTheFlag`] and [`Mode::LastManStanding`],
+/// under the limits of 1 kill and of 10 points, the kill of the red fighter 2 by the blue fighter
+/// 1, while two fighters of each team stay alive, ends no round and gives no point to a team.
+#[test]
+fn no_limit_ends_a_round_in_the_other_modes() {
+  for mode in [Mode::TeamDeathMatchNoRespawn, Mode::CaptureTheFlag, Mode::LastManStanding] {
+    let mut world = World::new(FIRST, Seeded::new(1));
+    world.play(mode);
+    world.end_rounds_at(Limits { kills: 1, score: 10 });
+    for id in 1..=5 {
+      fighting(&mut world, Id(id), 1);
+    }
+    world.state.fighters.get_mut(&Id(2)).expect("the fighter 2 stands").life = 0;
+    world.started = vec![Start::Line(Line::Killed { by: ME, of: Id(2) })];
+    world.score();
+    assert_eq!(world.started.len(), 1, "{mode:?}");
+    assert_eq!(world.fighters()[&ME].kills, 1, "{mode:?}");
+    assert_eq!(world.state().seconds_left(), 0, "{mode:?}");
+    assert_eq!(world.state().team_points(), TeamPoints::default(), "{mode:?}");
+  }
+}
+
+/// In [`Mode::DeathMatch`] under the limit of 1 kill, the first kill of the fighter 1 ends the
+/// round, and the limit rises to 2 kills during the pause: a kill of the pause ends nothing, and
+/// in the next round the first kill ends nothing, while the second ends the round.
+#[test]
+fn a_limit_that_changes_during_the_pause_holds_for_the_next_round() {
+  let mut world = World::new(FIRST, Seeded::new(1));
+  world.end_rounds_at(Limits { kills: 1, score: 10 });
+  fighting(&mut world, ME, 1);
+  fighting(&mut world, Id(2), 1);
+  let kill = |world: &mut World<Seeded>| {
+    world.state.fighters.get_mut(&Id(2)).expect("the fighter 2 stands").life = 0;
+    world.started = vec![Start::Line(Line::Killed { by: ME, of: Id(2) })];
+    world.score();
+    world.started.get(1).copied()
   };
-  let (killed, changed) = (Line::Killed { by: ME, of: Id(2) }, Line::ChangedMode(ME));
-  assert_eq!(third(Mode::DeathMatch, 3), (vec![killed, killed, killed, Line::Won(ME)], 20));
-  assert_eq!(third(Mode::DeathMatch, 1), (vec![killed, killed, killed], 0));
-  let won = vec![killed, killed, changed, killed, Line::Won(ME)];
-  assert_eq!(third(Mode::CaptureTheFlag, 3), (won, 20));
-  assert_eq!(third(Mode::CaptureTheFlag, 1), (vec![killed, killed, changed, killed], 0));
+  assert_eq!(kill(&mut world), Some(Start::Line(Line::Won(ME))));
+  world.end_rounds_at(Limits { kills: 2, score: 10 });
+  assert_eq!(kill(&mut world), None);
+  world.restart();
+  assert_eq!(kill(&mut world), None);
+  assert_eq!(kill(&mut world), Some(Start::Line(Line::Won(ME))));
 }
 
 /// In [`Mode::TeamDeathMatch`] with the limit of 1 kill, the lightning of the blue fighter 1 kills
@@ -1026,7 +1107,7 @@ fn deathmatch_ends_a_round_at_the_limit_of_kills_exactly() {
 fn a_kill_after_the_win_of_its_step_counts_for_no_mode() {
   let mut world = World::new(FIRST, Seeded::new(1));
   world.play(Mode::TeamDeathMatch);
-  world.end_rounds_at(1);
+  world.end_rounds_at(Limits { kills: 1, score: 10 });
   for (id, role, team) in [(1, 3, BLUE), (2, 1, RED), (3, 1, RED)] {
     fighting(&mut world, Id(id), role);
     world.state.fighters.get_mut(&Id(id)).expect("the fighter stands").team = team;
