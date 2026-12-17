@@ -133,7 +133,7 @@ fn a_glyph_leaves_no_ink_on_the_next_one() {
 async fn the_webgl2_of_the_page_draws_the_figure_over_the_map_and_one_frame_the_same_twice() {
   let (device, queue) = webgl().await;
   let font = CanvasFont::new().expect("the page gives a canvas with a 2D context");
-  let mut screen = Screen::new(Painter::new(device.clone(), queue.clone(), FORMAT, font), FIRST);
+  let mut screen = Screen::new(Painter::new(device.clone(), queue.clone(), FORMAT, font));
   let mut view = View::new(&FIRST, [320, 200]);
   let [width, height] = view.shown();
   view.follow([-width / 2.0, -height / 2.0]);
@@ -157,7 +157,7 @@ async fn the_webgl2_of_the_page_draws_the_figure_over_the_map_and_one_frame_the_
 async fn the_webgl2_of_the_page_draws_a_flag_at_its_spot_and_on_the_back_of_a_figure() {
   let (device, queue) = webgl().await;
   let font = CanvasFont::new().expect("the page gives a canvas with a 2D context");
-  let mut screen = Screen::new(Painter::new(device.clone(), queue.clone(), FORMAT, font), FIRST);
+  let mut screen = Screen::new(Painter::new(device.clone(), queue.clone(), FORMAT, font));
   let mut view = View::new(&FIRST, [320, 200]);
   let [width, height] = view.shown();
   view.follow([-width / 2.0, -height / 2.0]);
@@ -191,7 +191,7 @@ async fn the_webgl2_of_the_page_draws_a_flag_at_its_spot_and_on_the_back_of_a_fi
 async fn the_webgl2_of_the_page_draws_the_lobby_with_its_texts_on_their_baselines() {
   let (device, queue) = webgl().await;
   let font = CanvasFont::new().expect("the page gives a canvas with a 2D context");
-  let mut screen = Screen::new(Painter::new(device.clone(), queue.clone(), FORMAT, font), FIRST);
+  let mut screen = Screen::new(Painter::new(device.clone(), queue.clone(), FORMAT, font));
   let (lobby, hall) = (Lobby::default(), Hall::default());
   let pixels =
     painted(&device, &queue, [700, 500], |target| screen.lobby(&lobby, &hall, [700, 500], target))
@@ -210,7 +210,7 @@ async fn the_webgl2_of_the_page_draws_the_lobby_with_its_texts_on_their_baseline
 async fn the_webgl2_of_the_page_draws_the_screen_that_creates_a_room_with_its_texts_and_glow() {
   let (device, queue) = webgl().await;
   let font = CanvasFont::new().expect("the page gives a canvas with a 2D context");
-  let mut screen = Screen::new(Painter::new(device.clone(), queue.clone(), FORMAT, font), FIRST);
+  let mut screen = Screen::new(Painter::new(device.clone(), queue.clone(), FORMAT, font));
   let (creation, hall) = (Creation::default(), Hall::default());
   let pixels = painted(&device, &queue, [700, 500], |target| {
     screen.creation(&creation, &hall, [700, 500], target);
@@ -233,12 +233,19 @@ async fn the_webgl2_of_the_page_draws_the_menu_over_the_world_with_its_texts_on_
   let (device, queue) = webgl().await;
   let font = CanvasFont::new().expect("the page gives a canvas with a 2D context");
   let map = Map { blocks: &[], ramps: &[], ..FIRST };
-  let mut screen = Screen::new(Painter::new(device.clone(), queue.clone(), FORMAT, font), map);
+  let mut screen = Screen::new(Painter::new(device.clone(), queue.clone(), FORMAT, font));
   let players = [Member { id: Id(1), name: "Hello".to_owned() }];
   let limits = Limits { kills: 20, score: 200 };
-  let roster =
-    Roster { me: Id(1), players: &players, role: 1, team: None, mode: Mode::DeathMatch, limits };
-  let (menu, view, shown) = (Menu::default(), View::new(&FIRST, [700, 500]), Shown::default());
+  let roster = Roster {
+    me: Id(1),
+    players: &players,
+    role: 1,
+    team: None,
+    mode: Mode::DeathMatch,
+    limits,
+    map: FIRST,
+  };
+  let (menu, view, shown) = (Menu::default(), View::new(&map, [700, 500]), Shown::default());
   let pixels = painted(&device, &queue, [700, 500], |target| {
     screen.menu(&view, &shown, &menu, (roster, Options::default()), target);
   })
@@ -261,9 +268,9 @@ async fn board_drawn(board: Board) -> Vec<[u8; 4]> {
   let (device, queue) = webgl().await;
   let font = CanvasFont::new().expect("the page gives a canvas with a 2D context");
   let map = Map { blocks: &[], ramps: &[], ..FIRST };
-  let mut screen = Screen::new(Painter::new(device.clone(), queue.clone(), FORMAT, font), map);
+  let mut screen = Screen::new(Painter::new(device.clone(), queue.clone(), FORMAT, font));
   let shown = Shown { scores: Some(Scores::Open(board)), ..Shown::default() };
-  let view = View::new(&FIRST, [700, 500]);
+  let view = View::new(&map, [700, 500]);
   painted(&device, &queue, [700, 500], |target| screen.draw(&view, &shown, target)).await
 }
 
@@ -320,7 +327,7 @@ async fn the_webgl2_of_the_page_draws_a_note_and_the_line_of_the_score() {
   let (device, queue) = webgl().await;
   let font = CanvasFont::new().expect("the page gives a canvas with a 2D context");
   let map = Map { blocks: &[], ramps: &[], ..FIRST };
-  let mut screen = Screen::new(Painter::new(device.clone(), queue.clone(), FORMAT, font), map);
+  let mut screen = Screen::new(Painter::new(device.clone(), queue.clone(), FORMAT, font));
   let mut notes = Notes::default();
   notes.line(Line::Won(Id(1)), (Id(1), false), &BTreeMap::new());
   (0..40).for_each(|_| notes.step());
@@ -328,7 +335,7 @@ async fn the_webgl2_of_the_page_draws_a_note_and_the_line_of_the_score() {
   let limits = Limits { kills: 20, score: 200 };
   let tally = Tally { mode: Mode::TeamDeathMatch, limits, points, alive: 2 };
   let shown = Shown { scores: Some(Scores::Shut(tally)), notes, ..Shown::default() };
-  let view = View::new(&FIRST, [700, 500]);
+  let view = View::new(&map, [700, 500]);
   let pixels =
     painted(&device, &queue, [700, 500], |target| screen.draw(&view, &shown, target)).await;
   let count = |rows: Range<usize>, columns: Range<usize>, near: fn([u8; 4]) -> bool| {
@@ -517,8 +524,8 @@ async fn the_webgl2_of_the_page_draws_the_gradient_of_the_halo_of_a_team() {
   let (device, queue) = webgl().await;
   let font = CanvasFont::new().expect("the page gives a canvas with a 2D context");
   let map = Map { blocks: &[], ramps: &[], ..FIRST };
-  let mut screen = Screen::new(Painter::new(device.clone(), queue.clone(), FORMAT, font), map);
-  let view = View::new(&FIRST, [160, 160]);
+  let mut screen = Screen::new(Painter::new(device.clone(), queue.clone(), FORMAT, font));
+  let view = View::new(&map, [160, 160]);
   let rect = [10.0, 10.0, 136.5, 136.5];
   let halo = Halo { team: Team::Blue, rect, radius: 67.747_84, opacity: 1.0 };
   let shown = Shown { sprites: vec![Sprite::Halo(halo)], ..Shown::default() };
@@ -722,17 +729,24 @@ async fn the_webgl2_of_the_page_draws_the_open_list_of_the_modes_of_the_menu() {
   let (device, queue) = webgl().await;
   let font = CanvasFont::new().expect("the page gives a canvas with a 2D context");
   let map = Map { blocks: &[], ramps: &[], ..FIRST };
-  let mut screen = Screen::new(Painter::new(device.clone(), queue.clone(), FORMAT, font), map);
+  let mut screen = Screen::new(Painter::new(device.clone(), queue.clone(), FORMAT, font));
   let players = [Member { id: Id(1), name: "Hello".to_owned() }];
   let limits = Limits { kills: 20, score: 200 };
-  let roster =
-    Roster { me: Id(1), players: &players, role: 1, team: None, mode: Mode::DeathMatch, limits };
+  let roster = Roster {
+    me: Id(1),
+    players: &players,
+    role: 1,
+    team: None,
+    mode: Mode::DeathMatch,
+    limits,
+    map: FIRST,
+  };
   let mut menu = Menu::default();
   let at = [400.0, 241.0];
   menu.press(at, roster);
   menu.release(at, roster, &mut Options::default());
   menu.key(PhysicalKey::Code(KeyCode::ArrowDown), &Key::Named(NamedKey::ArrowDown));
-  let (view, shown) = (View::new(&FIRST, [700, 500]), Shown::default());
+  let (view, shown) = (View::new(&map, [700, 500]), Shown::default());
   let pixels = painted(&device, &queue, [700, 500], |target| {
     screen.menu(&view, &shown, &menu, (roster, Options::default()), target);
   })

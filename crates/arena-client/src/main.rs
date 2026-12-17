@@ -27,7 +27,6 @@ use arena_client::online::Socket;
 use arena_client::paint::Painter;
 use arena_client::screen::Screen;
 use arena_client::stage::{Showing, Stage};
-use arena_sim::map::FIRST;
 use winit::application::ApplicationHandler;
 use winit::dpi::PhysicalSize;
 use winit::event::{ElementState, Modifiers, MouseButton, MouseScrollDelta, WindowEvent};
@@ -360,8 +359,7 @@ impl Open {
       return Err(Error::Format);
     }
     surface.configure(&device, &config);
-    let screen =
-      Screen::new(Painter::new(device.clone(), queue.clone(), config.format, font), FIRST);
+    let screen = Screen::new(Painter::new(device.clone(), queue.clone(), config.format, font));
     let stage = Stage::new([config.width, config.height], link, name.as_deref());
     let (title, plain, cursor, clock) = (String::new(), true, Some(Cursor::Default), Clock::new());
     let played = clock.seconds();

@@ -1,4 +1,5 @@
 use arena_protocol::{Change, Declined, MapId, Member, Mode};
+use arena_sim::map::{DUSK, FIRST};
 use arena_sim::moves::{Id, Limits, Team};
 use winit::keyboard::{Key, KeyCode, NamedKey, PhysicalKey};
 
@@ -24,6 +25,7 @@ const EXIT: [f64; 2] = [600.0, 25.0];
 const MUTE: [f64; 2] = [35.0, 255.0];
 const KICK: [f64; 2] = [600.0, 95.0];
 const CHANGE_MAP: [f64; 2] = [600.0, 205.0];
+const MAP_LIST: [f64; 2] = [400.0, 205.0];
 const CHANGE_MODE: [f64; 2] = [600.0, 240.0];
 const GREY_UP: [[u8; 3]; 2] = [[0x9d; 3], [0x6a; 3]];
 const GREY_OVER: [[u8; 3]; 2] = [[0xc4; 3], [0x6a; 3]];
@@ -39,11 +41,12 @@ fn players(count: usize) -> Vec<Member> {
   made.take(count).collect()
 }
 
-/// The roster of the player `me` of `players` in a room of [`Mode::DeathMatch`] with the limits of
-/// the settings that a player gets when he changes none: 20 kills and 200 points.
+/// The roster of the player `me` of `players` in a room of [`Mode::DeathMatch`] with the limits and
+/// the map of the settings that a player gets when he changes none: 20 kills, 200 points and the
+/// first map.
 fn roster(players: &[Member], me: u32) -> Roster<'_> {
   let limits = Limits { kills: 20, score: 200 };
-  Roster { me: Id(me), players, role: 1, team: None, mode: Mode::DeathMatch, limits }
+  Roster { me: Id(me), players, role: 1, team: None, mode: Mode::DeathMatch, limits, map: FIRST }
 }
 
 fn parts(menu: &Menu, roster: Roster<'_>, options: Options) -> Vec<Part> {
@@ -197,10 +200,10 @@ const OVER: Edge = (1.5, [0x80, 0x55, 0x55]);
 const DOWN: Edge = (1.5, [0x76, 0x34, 0x34]);
 
 /// The lists of the map, of the mode and of the limit with their buttons, in the looks of `looks`,
-/// the list of the modes with the name of a mode and an edge, and the list of the limit with its
-/// value and an edge. The lists of the map and of the mode show at the opacity of a guest unless
-/// `host`, and the list of the limit unless `host` and the mode has a limit, which "None" says it
-/// has not.
+/// the list of the maps on the first map with no light, the list of the modes with the name of a
+/// mode and an edge, and the list of the limit with its value and an edge. The lists of the map and
+/// of the mode show at the opacity of a guest unless `host`, and the list of the limit unless
+/// `host` and the mode has a limit, which "None" says it has not.
 fn lists(
   looks: [[[u8; 3]; 2]; 3],
   host: bool,
@@ -213,7 +216,7 @@ fn lists(
     (
       [310.0, 196.0, 242.0, 22.0],
       "Grey map",
-      (true, UP),
+      (!host, UP),
       host,
       [562.0, 196.0, 110.0, 22.0],
       "Change map",
@@ -1283,4 +1286,24 @@ fn a_click_on_the_button_of_the_team_asks_the_other_team_in_a_mode_of_teams_alon
 /// Says whether `part` holds the hint of the bar of a mode with no team.
 fn holds_hint(part: &Part) -> bool {
   part.marks == [text("Escape, or click CONTINUE !", [26.0, 32.4], 15.5, WHITE, Anchor::Baseline)]
+}
+
+/// The list of the maps offers each map of the game and shows the map of the room until the
+/// creator chooses another, which Change map sends.
+#[test]
+fn the_creator_chooses_a_map_in_its_list_and_change_map_sends_it() {
+  assert_eq!(Drop::Map.values(), ["Grey map", "Dusk Valley"]);
+  let four = players(4);
+  let room = Roster { map: DUSK, ..roster(&four, 0) };
+  let mut options = Options::default();
+  let mut menu = Menu::default();
+  let dusk = Some(Picked::Change(Change::Map(MapId(1))));
+  assert_eq!(click(&mut menu, CHANGE_MAP, room, &mut options), dusk);
+  assert_eq!(click(&mut menu, MAP_LIST, room, &mut options), None);
+  assert_eq!(menu.open, Some((Drop::Map, 1)));
+  assert_eq!(click(&mut menu, [400.0, 228.0], room, &mut options), None);
+  let grey = Some(Picked::Change(Change::Map(MapId(0))));
+  assert_eq!(click(&mut menu, CHANGE_MAP, room, &mut options), grey);
+  click(&mut menu, MAP_LIST, room, &mut options);
+  assert_eq!(menu.open, Some((Drop::Map, 0)));
 }

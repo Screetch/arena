@@ -21,7 +21,7 @@ const ZOOMS: Range<i32> = -4..9;
 /// 1000 units at the zoom 1.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct View {
-  world: [f64; 2],
+  map: Map,
   size: [u32; 2],
   zoom: i32,
   left: f64,
@@ -43,13 +43,17 @@ impl View {
   /// The view of `map` on a window of `size` pixels, from the top left corner of the world. Each
   /// side of the window holds at least one pixel.
   pub fn new(map: &Map, size: [u32; 2]) -> Self {
-    Self {
-      world: [f64::from(map.width), f64::from(map.height)],
-      size,
-      zoom: 0,
-      left: 0.0,
-      top: 0.0,
-    }
+    Self { map: *map, size, zoom: 0, left: 0.0, top: 0.0 }
+  }
+
+  /// The map that the view shows.
+  pub fn map(&self) -> &Map {
+    &self.map
+  }
+
+  /// Shows `map`, with the same top left corner and the same zoom.
+  pub fn show(&mut self, map: Map) {
+    self.map = map;
   }
 
   /// The size of the window, in pixels.
@@ -102,9 +106,10 @@ impl View {
     let (span, scale, shown) = (grid.span(), self.scale(), self.shown());
     let side = f64::from(TILE) * f64::from(grid.cell());
     let corner = [(-self.left * scale).round(), (-self.top * scale).round()];
-    let columns = indices(self.left, shown[0], self.world[0], span);
+    let world = [self.map.width, self.map.height].map(f64::from);
+    let columns = indices(self.left, shown[0], world[0], span);
     let mut spots = Vec::new();
-    for row in indices(self.top, shown[1], self.world[1], span) {
+    for row in indices(self.top, shown[1], world[1], span) {
       for column in columns.clone() {
         let origin = [corner[0] + f64::from(column) * side, corner[1] + f64::from(row) * side];
         spots.push(Spot { column, row, origin: origin.map(pixel) });

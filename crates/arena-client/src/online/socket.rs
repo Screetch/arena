@@ -408,7 +408,8 @@ mod tests {
     let (me, players) = session.roster().expect("the player is in a room");
     let mode = session.mode().expect("the player is in a room");
     let limits = session.limits().expect("the player is in a room");
-    let roster = Roster { me, players, role: 1, team: None, mode, limits };
+    let map = session.map().expect("the player is in a room");
+    let roster = Roster { me, players, role: 1, team: None, mode, limits, map };
     menu.press(at, roster);
     menu.release(at, roster, &mut Options::default())
   }

@@ -1,7 +1,7 @@
 //! The map of a world: its size and its solid parts, in units of the world, with x to the right
 //! and y down.
 
-/// A world and its solid parts.
+/// A world, its solid parts and its scenery.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Map {
   /// The width of the world, from x 0.
@@ -12,6 +12,18 @@ pub struct Map {
   pub blocks: &'static [Block],
   /// The solid slopes.
   pub ramps: &'static [Ramp],
+  /// What a client draws of the map. The world reads only its size and its solid parts.
+  pub scenery: Scenery,
+}
+
+/// What a client draws of a map: the look of its solid parts, and what stands behind them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Scenery {
+  /// Solid parts of grey stone with a light top, on a plain dark back.
+  Grey,
+  /// Solid parts of earth, with a top, a band of humus, spots, stones and roots, before a sky at
+  /// dusk, its clouds, mountains with their lake, hills and a near ground.
+  Dusk,
 }
 
 /// A solid rectangle. It holds its left and top edges, and not its right and bottom edges.
@@ -75,10 +87,14 @@ pub const FIRST: Map = Map {
     Block { x: 4200, y: 1620, width: 560, height: 180 },
   ],
   ramps: &[Ramp { from: Point { x: 3800, y: 1800 }, to: Point { x: 4200, y: 1620 } }],
+  scenery: Scenery::Grey,
 };
 
+/// The second map of arena: the size, the blocks and the slope of [`FIRST`], in earth at dusk.
+pub const DUSK: Map = Map { scenery: Scenery::Dusk, ..FIRST };
+
 /// The maps of the game, each with its name, the first first.
-pub const MAPS: &[(&str, Map)] = &[("Grey map", FIRST)];
+pub const MAPS: &[(&str, Map)] = &[("Grey map", FIRST), ("Dusk Valley", DUSK)];
 
 impl Map {
   /// Says whether a block or a slope of the map holds the point (x, y).
@@ -158,7 +174,7 @@ mod tests {
 
   #[test]
   fn each_solid_of_each_map_lies_in_its_world() {
-    assert_eq!(MAPS.iter().map(|&(name, _)| name).collect::<Vec<_>>(), ["Grey map"]);
+    assert_eq!(MAPS.iter().map(|&(name, _)| name).collect::<Vec<_>>(), ["Grey map", "Dusk Valley"]);
     for (name, map) in MAPS {
       let world = Block { x: 0, y: 0, width: map.width, height: map.height };
       for block in map.blocks {

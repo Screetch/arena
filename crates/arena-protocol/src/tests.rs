@@ -82,7 +82,12 @@ fn names() -> BTreeMap<Id, String> {
 /// The shared part of the state of `world`, with what its last [`STATE_EVERY`] steps started.
 fn shared(world: &World<Seeded>, starts: &[Vec<Start>]) -> Shared {
   let last = starts.len() - STATE_EVERY as usize;
-  Shared { world: world.state().clone(), starts: starts[last..].to_vec(), names: names() }
+  Shared {
+    map: MapId(0),
+    world: world.state().clone(),
+    starts: starts[last..].to_vec(),
+    names: names(),
+  }
 }
 
 /// The starts that a brawl seldom makes: the lines of a kill and of the end of a round, each move
@@ -110,7 +115,7 @@ fn messages() -> (Vec<Client>, Vec<Server>) {
   assert!(started.iter().any(|start| matches!(start, Start::Effect(_))));
   assert!(started.iter().any(|start| matches!(start, Start::Burst { .. })));
   assert!(started.iter().any(|start| matches!(start, Start::Take(_))));
-  let shared = Shared { world: world.state().clone(), starts, names: names() };
+  let shared = Shared { map: MapId(0), world: world.state().clone(), starts, names: names() };
   let clients = vec![
     Client::Hello(Hello { version: VERSION, name: "Hello".to_owned() }),
     Client::Intents(Steps { sequence: 7, intents: [5, 6, 7].map(|step| intents(4, step)) }),
@@ -192,8 +197,12 @@ fn the_seconds_left_of_the_pause_travel_with_the_state_of_a_world() {
   let lefts: Vec<_> =
     [&[0x9f, 0x06][..], &[40], &[0]].map(|pause| seconds(pause).seconds_left()).to_vec();
   assert_eq!(lefts, [20, 1, 0]);
-  let shared =
-    Shared { world: seconds(&[0x9f, 0x06]), starts: starts[50..].to_vec(), names: names() };
+  let shared = Shared {
+    map: MapId(0),
+    world: seconds(&[0x9f, 0x06]),
+    starts: starts[50..].to_vec(),
+    names: names(),
+  };
   let message = Server::State(Box::new(State { applied: 4, shared }));
   assert_eq!(Server::decode(&message.encode()), Ok(message));
 }
@@ -214,7 +223,8 @@ fn the_flags_and_the_points_of_the_teams_travel_with_the_state_of_a_world() {
   let state: arena_sim::moves::State<Seeded> = postcard::from_bytes(&bytes).expect("a state");
   assert_eq!(state.team_points(), TeamPoints { blue: 30, red: 2 });
   assert_eq!(World::from_state(FIRST, state.clone()).flags(), carried);
-  let shared = Shared { world: state, starts: starts[50..].to_vec(), names: names() };
+  let shared =
+    Shared { map: MapId(0), world: state, starts: starts[50..].to_vec(), names: names() };
   let message = Server::State(Box::new(State { applied: 4, shared }));
   assert_eq!(Server::decode(&message.encode()), Ok(message));
 }
@@ -327,7 +337,7 @@ fn the_format_of_this_version_keeps_its_bytes() {
   let (clients, servers) = messages();
   bytes.extend(clients.iter().flat_map(Client::encode));
   bytes.extend(servers.iter().filter(|m| !matches!(m, Server::State(_))).flat_map(Server::encode));
-  assert_eq!((VERSION, digest(&bytes)), (27, 0xd492_2a57_4583_36fc));
+  assert_eq!((VERSION, digest(&bytes)), (28, 0xc27b_e5fe_3d3a_036f));
 }
 
 #[test]
@@ -504,7 +514,7 @@ fn the_settings_of_a_room_hold_a_name_of_1_to_50_characters_and_values_of_their_
     (Settings { score: 0, ..given("Mine") }, Declined::Score),
     (Settings { score: 300, ..given("Mine") }, Declined::Score),
     (Settings { score: 1001, ..given("Mine") }, Declined::Score),
-    (Settings { map: MapId(1), ..given("Mine") }, Declined::Map),
+    (Settings { map: MapId(2), ..given("Mine") }, Declined::Map),
   ];
   for (settings, refused) in cases {
     assert_eq!(settled(settings.clone()), Err(refused), "{settings:?}");

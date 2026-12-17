@@ -32,7 +32,7 @@ use serde::{Deserialize, Serialize};
 /// a field, so each change of the format of a message, also of a type of `arena-sim` that a state
 /// holds, raises it: the test `the_format_of_this_version_keeps_its_bytes` pins it with a digest of
 /// the format, and fails when the format changes while it stays.
-pub const VERSION: u16 = 27;
+pub const VERSION: u16 = 28;
 
 /// The most characters of a name.
 pub const NAME_MOST: usize = 12;
@@ -420,6 +420,8 @@ pub struct State {
 /// state left the game.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Shared {
+  /// The map of the room at the step of `world`, which a change of the map changes at its step.
+  pub map: MapId,
   /// The state of the world after its last step, with its fighters and its shots.
   pub world: moves::State<Seeded>,
   /// What each step since the last state started, the oldest first, and last what the step of

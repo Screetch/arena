@@ -509,6 +509,7 @@ mod tests {
   use arena_sim::map::FIRST;
 
   use super::Plan;
+  use crate::cells::Ground;
   use crate::cells::{BACK, Grid, TILE};
   use crate::gpu::Gpu;
   use crate::picture::Picture;
@@ -522,7 +523,7 @@ mod tests {
     let gpu = Gpu::held();
     let mut painter = gpu.painter();
     let grid = Grid::new(2.0);
-    let tile = painter.bake(tile(grid), &grid.tile(&FIRST, 0, 2));
+    let tile = painter.bake(tile(grid), &grid.tile(&Ground::new(&FIRST), 0, 2));
     let pixels =
       gpu.painted([768, 768], |target| painter.paint(target, [768, 768], BACK, &[(&tile, [0, 0])]));
     let at = |x: u32, y: u32| pixels[(y * 768 + x) as usize];
@@ -538,7 +539,7 @@ mod tests {
     let gpu = Gpu::held();
     let mut painter = gpu.painter();
     let grid = Grid::new(1.0);
-    let tile = painter.bake(tile(grid), &grid.tile(&FIRST, 0, 2));
+    let tile = painter.bake(tile(grid), &grid.tile(&Ground::new(&FIRST), 0, 2));
     let pixels =
       gpu.painted([64, 64], |target| painter.paint(target, [64, 64], BACK, &[(&tile, [-8, 16])]));
     let at = |x: u32, y: u32| pixels[(y * 64 + x) as usize];
@@ -578,7 +579,7 @@ mod tests {
     let gpu = Gpu::held();
     let mut painter = gpu.painter();
     let grid = Grid::new(1.0);
-    let glyphs = grid.tile(&FIRST, 2, 0);
+    let glyphs = grid.tile(&Ground::new(&FIRST), 2, 0);
     assert_eq!(glyphs, []);
     let empty = painter.bake(tile(grid), &glyphs);
     let back = vec![[43, 47, 58, 255]; 16 * 16];

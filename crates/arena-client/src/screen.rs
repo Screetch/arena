@@ -2,9 +2,7 @@
 
 use std::collections::HashMap;
 
-use arena_sim::map::Map;
-
-use crate::cells::{BACK, Glyph, Grid, TILE};
+use crate::cells::{BACK, Glyph, Grid, Ground, TILE};
 use crate::creation::Creation;
 use crate::creation::alone;
 use crate::down;
@@ -24,20 +22,23 @@ use crate::scores::{self, Scores};
 use crate::sprites::{self, Drawn, Frame, Sprite};
 use crate::stage::{Part, fit};
 use crate::veil;
-use crate::view::View;
+use crate::view::{Spot, View};
 
 /// The black glow of the name of a fighter: the blur of its shadow and its offset, in pixels.
 const GLOW: Shadow = (2.0, [0.0; 2]);
 
 /// The tiles of a map that the painter drew at the scale of the last view.
 ///
-/// The screen measures the glyphs of a tile once for each scale and keeps them until the scale
-/// changes, so a tile that comes back into view is not measured again. A tile with no glyph holds
+/// The screen measures the glyphs of a tile once for each map and each scale and keeps them until
+/// the map or the scale changes, so a tile that comes back into view is not measured again, and a
+/// new map keeps no tile of the old one. A tile with no glyph holds
 /// no texture. The textures are the costly part to keep: the screen holds at most twice the
 /// tiles that the last view showed, and forgets first the texture that it showed least lately.
 pub struct Screen<G> {
   painter: Painter<G>,
-  map: Map,
+  /// The ground of the map of the kept tiles.
+  ground: Option<Ground>,
+  /// The grid of the kept tiles.
   grid: Option<Grid>,
   glyphs: HashMap<(u16, u16), Vec<Glyph>>,
   kept: HashMap<(u16, u16), Kept>,
@@ -148,8 +149,8 @@ struct Kept {
 }
 
 impl<G: Glyphs + Writing> Screen<G> {
-  /// The screen of `map`, which `painter` draws.
-  pub fn new(painter: Painter<G>, map: Map) -> Self {
+  /// The screen that `painter` draws.
+  pub fn new(painter: Painter<G>) -> Self {
     let (glyphs, kept) = (HashMap::new(), HashMap::new());
     let (veil, down, log, said) = (None, None, None, None);
     let (stage, board, button) = (Layer::default(), Layer::default(), Layer::default());
@@ -157,7 +158,7 @@ impl<G: Glyphs + Writing> Screen<G> {
     let (names, figures, grid, halos) = (HashMap::new(), Vec::new(), None, Vec::new());
     Self {
       painter,
-      map,
+      ground: None,
       grid,
       glyphs,
       kept,
@@ -232,16 +233,18 @@ impl<G: Glyphs + Writing> Screen<G> {
     (self.painter.bake(plan, &drawn.glyphs), left.map(pixel))
   }
 
-  /// Draws what [`Screen::draw`] says, with the textures of `over` over all, each with the pixel of
-  /// its top left corner.
-  fn world(
-    &mut self,
-    view: &View,
-    shown: &Shown,
-    over: &[(Tile, [i32; 2])],
-    target: &wgpu::TextureView,
-  ) {
-    let grid = Grid::new(view.scale());
+  /// Keeps the texture of each tile of the map that `view` shows, and gives these tiles. A new map
+  /// or a new scale drops each tile that the screen kept.
+  fn ground(&mut self, view: &View) -> Vec<Spot> {
+    let (map, grid) = (*view.map(), Grid::new(view.scale()));
+    let ground = match self.ground.take() {
+      Some(ground) if *ground.map() == map => ground,
+      _ => {
+        self.grid = None;
+        Ground::new(&map)
+      }
+    };
+    let ground = self.ground.insert(ground);
     if self.grid != Some(grid) {
       self.glyphs.clear();
       self.kept.clear();
@@ -253,13 +256,26 @@ impl<G: Glyphs + Writing> Screen<G> {
       let at = (spot.column, spot.row);
       let kept = self.kept.entry(at).or_insert_with(|| {
         let glyphs =
-          self.glyphs.entry(at).or_insert_with(|| grid.tile(&self.map, spot.column, spot.row));
+          self.glyphs.entry(at).or_insert_with(|| grid.tile(ground, spot.column, spot.row));
         let cells = [u32::from(TILE); 2];
         let plan = Plan { cells, cell: [grid.cell(); 2], margin: 0, trim: [0; 4] };
         Kept { tile: (!glyphs.is_empty()).then(|| self.painter.bake(plan, glyphs)), shown: 0 }
       });
       kept.shown = self.frame;
     }
+    spots
+  }
+
+  /// Draws what [`Screen::draw`] says, with the textures of `over` over all, each with the pixel of
+  /// its top left corner.
+  fn world(
+    &mut self,
+    view: &View,
+    shown: &Shown,
+    over: &[(Tile, [i32; 2])],
+    target: &wgpu::TextureView,
+  ) {
+    let spots = self.ground(view);
     let mut baked: Vec<(Tile, [i32; 2])> = Vec::new();
     for sprite in &shown.sprites {
       match sprite {
@@ -783,11 +799,14 @@ mod tests {
 
   use arena_protocol::{Declined, Lobby as Listed, Room, RoomId, Said, Settings};
   use arena_sim::clip::Clip;
-  use arena_sim::map::FIRST;
+  use arena_sim::map::{DUSK, FIRST, Map};
   use arena_sim::moves::{Id, Line};
   use winit::keyboard::{Key, KeyCode, NamedKey, PhysicalKey};
 
-  use super::{Layer, Map, Pen, Placed, Pose, Screen, Tile, marked, units};
+  use super::{Layer, Pen, Placed, Pose, Screen, Tile, marked, units};
+
+  /// A map with no solid part, which draws nothing.
+  const EMPTY: Map = Map { blocks: &[], ramps: &[], ..FIRST };
   use crate::cells::{Glyph, Look, Patch};
   use crate::creation::Creation;
   use crate::feed::Feed;
@@ -818,7 +837,7 @@ mod tests {
   fn the_lobby_fills_its_stage_at_the_centre_of_a_black_screen_and_draws_it_again_only_when_it_changes()
    {
     let gpu = Gpu::held();
-    let mut screen = Screen::new(gpu.painter(), FIRST);
+    let mut screen = Screen::new(gpu.painter());
     let (lobby, hall) = (Lobby::default(), Hall::default());
     let pixels = gpu.painted([700, 500], |target| {
       screen.lobby(&lobby, &hall, [700, 500], target);
@@ -854,7 +873,7 @@ mod tests {
   #[test]
   fn the_lobby_draws_again_only_the_parts_that_change() {
     let gpu = Gpu::held();
-    let mut screen = Screen::new(gpu.painter(), FIRST);
+    let mut screen = Screen::new(gpu.painter());
     let (mut hall, mut lobby, size) = (hall(), Lobby::default(), [700, 500]);
     let written = |screen: &mut Screen<Halves>, lobby: &Lobby, hall: &Hall| {
       gpu.painted(size, |target| screen.lobby(lobby, hall, size, target));
@@ -893,7 +912,7 @@ mod tests {
   fn the_parts_of_the_lobby_show_within_1_of_one_picture_of_their_marks() {
     let gpu = Gpu::held();
     let font = SystemFont::find().expect("the system holds its fonts");
-    let mut screen = Screen::new(gpu.painter_of(font), FIRST);
+    let mut screen = Screen::new(gpu.painter_of(font));
     let (mut hall, mut lobby, size) = (hall(), Lobby::default(), [700, 500]);
     lobby.key(&Key::Character("a".into()), true);
     lobby.point(&hall, [100.0, 95.0]);
@@ -1015,9 +1034,9 @@ mod tests {
   /// text of the field, its caret and the name in the row of the room of the player for a key;
   /// none when the caret blinks off and the caret when it blinks on; START when the pointer comes
   /// over it, START and Cancel when it moves to Cancel, then the edge of a list and the part that
-  /// the pointer left for each list that the pointer comes over, and the edge of Mode alone for the
-  /// fixed list Map, which keeps its look; the edge of Players when the pointer comes over it and
-  /// when it presses it; the back, the frame and the 7 rows of the values when the list opens; the
+  /// the pointer left for each list that the pointer comes over, Map the last; the edge of Players
+  /// and the edge of Map when the pointer comes over Players, and the edge of Players when it
+  /// presses it; the back, the frame and the 7 rows of the values when the list opens; the
   /// two rows that the light leaves and takes; the edge and the value of the list, the count of the
   /// row and the summary for a new value; the edge of Mode, the back, the frame and the 5 rows of
   /// the modes when that list opens; the two rows that the light leaves and takes; the edge and the
@@ -1028,7 +1047,7 @@ mod tests {
   #[test]
   fn each_event_of_the_screen_that_creates_a_room_draws_again_only_the_parts_that_it_changes() {
     let gpu = Gpu::held();
-    let mut screen = Screen::new(gpu.painter(), FIRST);
+    let mut screen = Screen::new(gpu.painter());
     let (mut creation, mut hall, mut size) = (Creation::default(), hall(), [2880, 1800]);
     let mut counts = Vec::new();
     for event in [(|_, _, _| {}) as Event].into_iter().chain(events()) {
@@ -1038,11 +1057,11 @@ mod tests {
       }));
     }
     let (parts, pixels): (Vec<usize>, Vec<u32>) = counts.into_iter().unzip();
-    assert_eq!(parts, [34, 0, 3, 0, 1, 1, 2, 2, 2, 2, 2, 1, 1, 1, 9, 2, 4, 8, 2, 8, 1, 2, 27, 0]);
+    assert_eq!(parts, [34, 0, 3, 0, 1, 1, 2, 2, 2, 2, 2, 2, 2, 1, 9, 2, 4, 8, 2, 8, 1, 2, 27, 0]);
     assert_eq!(
       pixels,
       [
-        5_441_778, 0, 234_314, 0, 260, 49_500, 90_312, 42_181, 2_458, 2_458, 2_458, 1_089, 1_369,
+        5_441_778, 0, 234_314, 0, 260, 49_500, 90_312, 42_181, 2_458, 2_458, 2_458, 2_458, 2_458,
         1_369, 282_722, 70_982, 34_007, 284_648, 95_950, 120_006, 81, 110_049, 5_441_263, 0
       ]
     );
@@ -1072,6 +1091,7 @@ mod tests {
       team: room.team,
       mode: room.mode,
       limits: Settings::new(String::new()).limits(),
+      map: FIRST,
     }
   }
 
@@ -1209,8 +1229,9 @@ mod tests {
   /// and the three figures when the drag lets go at the value that it sets, since they draw at the
   /// quality of the graphics; each part of the room when the
   /// player is its creator again; the back of each row that the pointer comes over or leaves, and
-  /// none for the list of the map, which holds one map; Change map as the pointer comes over it,
-  /// and Change map and the edge of the list of the modes as it moves to that list; the edge, the
+  /// the edge of the list of the map, with the back of the row that the pointer leaves; Change map
+  /// and the edge of the list of the map as the pointer comes over Change map, and Change map and
+  /// the edge of the list of the modes as it moves to that list; the edge, the
   /// back, the frame and the 5 rows of the modes when the list opens; the two rows that the light
   /// leaves and takes, for the pointer and for an arrow; the edge and the value of the list for a
   /// new mode; Change mode over and down; the figure of the warrior, Change mode, the value of the
@@ -1220,13 +1241,13 @@ mod tests {
   #[test]
   fn each_event_of_the_menu_draws_again_only_the_parts_that_it_changes() {
     let gpu = Gpu::held();
-    let mut screen = Screen::new(gpu.painter(), Map { blocks: &[], ramps: &[], ..FIRST });
+    let mut screen = Screen::new(gpu.painter());
     let (mut menu, mut room) = (Menu::default(), four());
     let mut counts = Vec::new();
     for event in [(|_, _| {}) as Felt].into_iter().chain(felt()).chain(then()) {
       event(&mut menu, &mut room);
       let (size, shown) = (room.size, Shown::default());
-      let view = View::new(&FIRST, size);
+      let view = View::new(&EMPTY, size);
       counts.push(redrawn(&mut screen, |screen| {
         gpu.painted(size, |target| {
           screen.menu(&view, &shown, &menu, (roster(&room), room.options), target);
@@ -1238,7 +1259,7 @@ mod tests {
       parts,
       [
         120, 0, 1, 1, 2, 0, 2, 2, 2, 1, 1, 1, 2, 3, 1, 25, 1, 1, 10, 7, 9, 12, 1, 10, 12, 12, 1, 1,
-        3, 25, 2, 2, 1, 1, 2, 8, 2, 2, 2, 1, 1, 6, 73, 0
+        3, 25, 2, 2, 2, 2, 2, 8, 2, 2, 2, 1, 1, 6, 73, 0
       ]
     );
     assert_eq!(
@@ -1246,8 +1267,8 @@ mod tests {
       [
         907_689, 0, 49_500, 49_500, 90_312, 0, 45_068, 5_481, 5_481, 1_225, 1_225, 4_256, 1_954,
         32_707, 30_160, 596_906, 103_298, 103_298, 66_533, 44_932, 45_175, 66_776, 36_300, 40_974,
-        81_412, 67_839, 1_225, 1_225, 108_900, 485_088, 1_954, 1_458, 729, 28_652, 30_021, 343_707,
-        115_142, 58_066, 57_861, 28_652, 28_652, 154_431, 929_441, 0
+        81_412, 67_839, 1_225, 1_225, 108_900, 485_088, 1_954, 1_458, 2_098, 29_741, 30_021,
+        343_707, 115_142, 58_066, 57_861, 28_652, 28_652, 154_431, 929_441, 0
       ]
     );
   }
@@ -1279,13 +1300,13 @@ mod tests {
   #[test]
   fn each_event_of_the_button_of_the_team_draws_again_only_its_parts() {
     let gpu = Gpu::held();
-    let mut screen = Screen::new(gpu.painter(), Map { blocks: &[], ramps: &[], ..FIRST });
+    let mut screen = Screen::new(gpu.painter());
     let (mut menu, mut room) = (Menu::default(), four());
     let mut counts = Vec::new();
     for event in [(|_, _| {}) as Felt].into_iter().chain(teamed()) {
       event(&mut menu, &mut room);
       let (size, shown) = (room.size, Shown::default());
-      let view = View::new(&FIRST, size);
+      let view = View::new(&EMPTY, size);
       counts.push(redrawn(&mut screen, |screen| {
         gpu.painted(size, |target| {
           screen.menu(&view, &shown, &menu, (roster(&room), room.options), target);
@@ -1363,13 +1384,13 @@ mod tests {
   #[test]
   fn each_event_of_the_room_panel_of_the_menu_draws_again_only_the_parts_that_it_changes() {
     let gpu = Gpu::held();
-    let mut screen = Screen::new(gpu.painter(), Map { blocks: &[], ramps: &[], ..FIRST });
+    let mut screen = Screen::new(gpu.painter());
     let (mut menu, mut room) = (Menu::default(), four());
     let mut counts = Vec::new();
     for event in [(|_, _| {}) as Felt].into_iter().chain(ruled()) {
       event(&mut menu, &mut room);
       let (size, shown) = (room.size, Shown::default());
-      let view = View::new(&FIRST, size);
+      let view = View::new(&EMPTY, size);
       counts.push(redrawn(&mut screen, |screen| {
         gpu.painted(size, |target| {
           screen.menu(&view, &shown, &menu, (roster(&room), room.options), target);
@@ -1395,7 +1416,7 @@ mod tests {
   fn the_parts_of_the_menu_show_within_2_of_one_picture_of_their_marks() {
     let gpu = Gpu::held();
     let font = SystemFont::find().expect("the system holds its fonts");
-    let mut screen = Screen::new(gpu.painter_of(font), Map { blocks: &[], ramps: &[], ..FIRST });
+    let mut screen = Screen::new(gpu.painter_of(font));
     let (mut menu, mut room) = (Menu::default(), four());
     room.me = 1;
     room.size = [1013, 677];
@@ -1404,7 +1425,7 @@ mod tests {
     menu.release([600.0, 205.0], roster(&room), &mut options);
     menu.press([100.0, 260.0], roster(&room));
     menu.point([90.0, 300.0], roster(&room));
-    let (size, shown, view) = (room.size, Shown::default(), View::new(&FIRST, room.size));
+    let (size, shown, view) = (room.size, Shown::default(), View::new(&EMPTY, room.size));
     let staged = gpu
       .painted(size, |target| screen.menu(&view, &shown, &menu, (roster(&room), options), target));
     let placed = fit(size);
@@ -1420,7 +1441,7 @@ mod tests {
   fn the_parts_of_the_screen_that_creates_a_room_show_within_1_of_one_picture_of_their_marks() {
     let gpu = Gpu::held();
     let font = SystemFont::find().expect("the system holds its fonts");
-    let mut screen = Screen::new(gpu.painter_of(font), FIRST);
+    let mut screen = Screen::new(gpu.painter_of(font));
     let (hall, size) = (hall(), [1013, 677]);
     let mut creation = opened();
     creation.point([200.0, 200.0]);
@@ -1469,7 +1490,7 @@ mod tests {
   #[test]
   fn the_sign_in_box_draws_again_only_the_parts_that_change() {
     let gpu = Gpu::held();
-    let mut screen = Screen::new(gpu.painter(), FIRST);
+    let mut screen = Screen::new(gpu.painter());
     let (mut login, size) = (Login::new("Hello"), [700, 500]);
     let written = |screen: &mut Screen<Halves>, login: &Login| {
       gpu.painted(size, |target| screen.login(login, size, target));
@@ -1497,7 +1518,7 @@ mod tests {
   fn the_parts_of_the_sign_in_box_show_within_1_of_one_picture_of_their_marks() {
     let gpu = Gpu::held();
     let font = SystemFont::find().expect("the system holds its fonts");
-    let mut screen = Screen::new(gpu.painter_of(font), FIRST);
+    let mut screen = Screen::new(gpu.painter_of(font));
     let (mut login, size) = (Login::new("Hello"), [1013, 677]);
     login.key(&Key::Character("_".into()), true);
     login.point([100.0, 95.0]);
@@ -1513,8 +1534,8 @@ mod tests {
   #[test]
   fn the_name_of_a_fighter_is_written_again_only_for_a_new_text_or_size() {
     let gpu = Gpu::held();
-    let mut screen = Screen::new(gpu.painter(), Map { blocks: &[], ramps: &[], ..FIRST });
-    let view = View::new(&FIRST, [80, 50]);
+    let mut screen = Screen::new(gpu.painter());
+    let view = View::new(&EMPTY, [80, 50]);
     let named =
       |name: &str, size| Named { name: name.to_owned(), at: [40.0, 20.0], size, opacity: 1.0 };
     let frames = [
@@ -1536,7 +1557,7 @@ mod tests {
   #[test]
   fn the_sign_in_box_stands_at_the_centre_of_a_black_screen() {
     let gpu = Gpu::held();
-    let mut screen = Screen::new(gpu.painter(), FIRST);
+    let mut screen = Screen::new(gpu.painter());
     let login = Login::new("Hello");
     let pixels = gpu.painted([700, 500], |target| screen.login(&login, [700, 500], target));
     let at = |x: usize, y: usize| pixels[y * 700 + x];
@@ -1549,8 +1570,8 @@ mod tests {
   fn the_name_of_a_fighter_shows_white_with_a_black_glow_centred_on_its_place_under_the_pointer() {
     const BACK: [u8; 4] = [43, 47, 58, 255];
     let gpu = Gpu::held();
-    let mut screen = Screen::new(gpu.painter(), Map { blocks: &[], ramps: &[], ..FIRST });
-    let view = View::new(&FIRST, [80, 50]);
+    let mut screen = Screen::new(gpu.painter());
+    let view = View::new(&EMPTY, [80, 50]);
     let named = Named { name: "A".to_owned(), at: [40.0, 20.0], size: 12.0, opacity: 1.0 };
     let mut shown = Shown { names: vec![named], ..Shown::default() };
     let pixels = gpu.painted([80, 50], |target| screen.draw(&view, &shown, target));
@@ -1586,8 +1607,8 @@ mod tests {
   fn the_screen_of_a_death_covers_the_view_with_the_veil_and_its_texts() {
     const BACK: [u8; 4] = [43, 47, 58, 255];
     let gpu = Gpu::held();
-    let mut screen = Screen::new(gpu.painter(), Map { blocks: &[], ramps: &[], ..FIRST });
-    let view = View::new(&FIRST, [700, 500]);
+    let mut screen = Screen::new(gpu.painter());
+    let view = View::new(&EMPTY, [700, 500]);
     let down = Some(Down { killer: Some("A".to_owned()) });
     let shown = Shown { down, ..Shown::default() };
     let pixels = gpu.painted([700, 500], |target| screen.draw(&view, &shown, target));
@@ -1612,10 +1633,10 @@ mod tests {
   fn the_screen_of_a_death_keeps_the_width_of_its_letters_at_each_ratio_of_the_view() {
     let gpu = Gpu::held();
     let font = SystemFont::find().expect("the system holds its fonts");
-    let mut screen = Screen::new(gpu.painter_of(font), Map { blocks: &[], ramps: &[], ..FIRST });
+    let mut screen = Screen::new(gpu.painter_of(font));
     let shown = Shown { down: Some(Down { killer: Some("Wide".to_owned()) }), ..Shown::default() };
     let mut columns = |size: [u32; 2]| {
-      let view = View::new(&FIRST, size);
+      let view = View::new(&EMPTY, size);
       let pixels = gpu.painted(size, |target| screen.draw(&view, &shown, target));
       let (width, left) = (size[0] as usize, 700 - size[0] as usize / 2);
       let inked = pixels.iter().enumerate().filter(|(_, pixel)| pixel[1] > 128);
@@ -1647,8 +1668,8 @@ mod tests {
     const BACK: [u8; 4] = [43, 47, 58, 255];
     const MINE: [u8; 4] = [251, 240, 157, 255];
     let gpu = Gpu::held();
-    let mut screen = Screen::new(gpu.painter(), Map { blocks: &[], ramps: &[], ..FIRST });
-    let view = View::new(&FIRST, [700, 500]);
+    let mut screen = Screen::new(gpu.painter());
+    let view = View::new(&EMPTY, [700, 500]);
     let shown = Shown { feed: killed(0), ..Shown::default() };
     let pixels = gpu.painted([700, 500], |target| screen.draw(&view, &shown, target));
     let at = |pixels: &[[u8; 4]], x: usize, y: usize| pixels[y * 700 + x];
@@ -1677,8 +1698,8 @@ mod tests {
     const BACK: [u8; 4] = [43, 47, 58, 255];
     const SAID: [u8; 4] = [251, 240, 157, 255];
     let gpu = Gpu::held();
-    let mut screen = Screen::new(gpu.painter(), Map { blocks: &[], ramps: &[], ..FIRST });
-    let view = View::new(&FIRST, [80, 50]);
+    let mut screen = Screen::new(gpu.painter());
+    let view = View::new(&EMPTY, [80, 50]);
     let named = Named { name: "A".to_owned(), at: [8.0, 45.0], size: 12.0, opacity: 1.0 };
     let shown =
       |veil| Shown { names: vec![named.clone()], veil, feed: killed(0), ..Shown::default() };
@@ -1697,7 +1718,7 @@ mod tests {
       let same = near(got.0, want.0) && near(got.1, want.1) && near(got.2, want.2);
       assert!(same && near(got.3, want.3), "{got:?} is not {want:?}");
     }
-    let wide = View::new(&FIRST, [160, 100]);
+    let wide = View::new(&EMPTY, [160, 100]);
     let pixels = gpu.painted([160, 100], |target| screen.draw(&wide, &shown(1.0), target));
     assert_eq!((pixels[95 * 160 + 150], pixels[50 * 160 + 80]), ([143, 1, 1, 255], BACK));
   }
@@ -1707,8 +1728,8 @@ mod tests {
   #[test]
   fn the_counter_of_the_hits_shows_over_the_screen_of_a_death() {
     let gpu = Gpu::held();
-    let mut screen = Screen::new(gpu.painter(), Map { blocks: &[], ramps: &[], ..FIRST });
-    let view = View::new(&FIRST, [700, 500]);
+    let mut screen = Screen::new(gpu.painter());
+    let view = View::new(&EMPTY, [700, 500]);
     let mut counter = Counter::default();
     counter.play();
     counter.step();
@@ -1727,7 +1748,7 @@ mod tests {
   #[test]
   fn the_screen_shows_the_bottom_left_corner_of_the_world_over_the_back() {
     let gpu = Gpu::held();
-    let mut screen = Screen::new(gpu.painter(), FIRST);
+    let mut screen = Screen::new(gpu.painter());
     let mut view = View::new(&FIRST, [320, 200]);
     view.follow([0.0, 1000.0]);
     let pixels = gpu.painted([320, 200], |target| screen.draw(&view, &Shown::default(), target));
@@ -1738,39 +1759,58 @@ mod tests {
   }
 
   #[test]
-  fn a_tile_is_measured_once_for_each_scale_and_not_again_when_it_comes_back_into_view() {
+  fn a_tile_is_measured_once_for_each_map_and_scale_and_not_again_when_it_comes_back_into_view() {
     const BACK: [u8; 4] = [43, 47, 58, 255];
     let gpu = Gpu::held();
-    let mut screen = Screen::new(gpu.painter(), FIRST);
+    let mut screen = Screen::new(gpu.painter());
     let mut view = View::new(&FIRST, [320, 200]);
     let pan = |view: &mut View, step: u32| view.follow([f64::from(step * 100).min(3200.0), 1000.0]);
     pan(&mut view, 0);
-    let tiles = view.tiles(&super::Grid::new(view.scale()));
+    let grid = super::Grid::new(view.scale());
+    let tiles = view.tiles(&grid);
     let first = (tiles[0].column, tiles[0].row);
+    let side = i64::from(u32::from(super::TILE) * grid.cell());
+    let [left, top] = tiles[0].origin.map(i64::from);
+    let in_first = |at: usize| {
+      let [x, y] = [at % 320, at / 320].map(|value| i64::try_from(value).expect("a pixel"));
+      (left..left + side).contains(&x) && (top..top + side).contains(&y)
+    };
+    let shows_first = |pixels: &[[u8; 4]]| {
+      (pixels.iter().enumerate()).any(|(at, pixel)| in_first(at) && *pixel != BACK)
+    };
     let before = gpu.painted([320, 200], |target| screen.draw(&view, &Shown::default(), target));
-    assert!(before.contains(&[126, 138, 167, 255]));
+    assert!(before.contains(&[126, 138, 167, 255]) && shows_first(&before));
     for step in 1..=40 {
       pan(&mut view, step);
       gpu.painted([320, 200], |target| screen.draw(&view, &Shown::default(), target));
     }
     assert!(!screen.kept.contains_key(&first));
-    // A tile that is measured again would now measure an empty map and show only the back.
-    screen.map = Map { blocks: &[], ramps: &[], ..FIRST };
+    // A tile that is measured again would show its characters again, and one that is not shows
+    // the glyphs that the screen keeps for it, here none.
+    screen.glyphs.insert(first, Vec::new());
     let mut after = Vec::new();
     for step in (0..40).rev() {
       pan(&mut view, step);
       after = gpu.painted([320, 200], |target| screen.draw(&view, &Shown::default(), target));
     }
-    assert_eq!(after, before);
+    assert!(!shows_first(&after));
+    screen.glyphs.values_mut().for_each(Vec::clear);
+    screen.kept.clear();
     view.key(&Key::Character("+".into()));
     let zoomed = gpu.painted([320, 200], |target| screen.draw(&view, &Shown::default(), target));
-    assert!(zoomed.iter().all(|pixel| *pixel == BACK));
+    assert!(zoomed.iter().any(|pixel| *pixel != BACK));
+    view.show(DUSK);
+    let earth = gpu.painted([320, 200], |target| screen.draw(&view, &Shown::default(), target));
+    assert!(earth.contains(&[182, 126, 82, 255]) && !earth.contains(&[126, 138, 167, 255]));
+    view.show(EMPTY);
+    let emptied = gpu.painted([320, 200], |target| screen.draw(&view, &Shown::default(), target));
+    assert!(emptied.iter().all(|pixel| *pixel == BACK));
   }
 
   #[test]
   fn the_screen_keeps_at_most_twice_the_tiles_that_it_shows_and_forgets_them_at_a_new_scale() {
     let gpu = Gpu::held();
-    let mut screen = Screen::new(gpu.painter(), FIRST);
+    let mut screen = Screen::new(gpu.painter());
     let mut view = View::new(&FIRST, [320, 200]);
     let shown = |view: &View| view.tiles(&super::Grid::new(view.scale())).len();
     for step in 0..40 {
@@ -1787,8 +1827,8 @@ mod tests {
   fn a_sprite_shows_its_characters_at_its_patch_and_a_shining_look_its_glow_about_them() {
     const BACK: [u8; 4] = [43, 47, 58, 255];
     let gpu = Gpu::held();
-    let mut screen = Screen::new(gpu.painter(), Map { blocks: &[], ramps: &[], ..FIRST });
-    let view = View::new(&FIRST, [80, 50]);
+    let mut screen = Screen::new(gpu.painter());
+    let view = View::new(&EMPTY, [80, 50]);
     let glyph = Glyph {
       column: 1,
       row: 0,
@@ -1824,8 +1864,8 @@ mod tests {
   fn medium_and_low_draw_the_figure_with_no_shadow_and_low_the_word_of_the_counter_with_no_glow() {
     const QUALITIES: [Quality; 3] = [Quality::High, Quality::Medium, Quality::Low];
     let gpu = Gpu::held();
-    let mut screen = Screen::new(gpu.painter(), Map { blocks: &[], ramps: &[], ..FIRST });
-    let mut view = View::new(&FIRST, [320, 200]);
+    let mut screen = Screen::new(gpu.painter());
+    let mut view = View::new(&EMPTY, [320, 200]);
     let [width, height] = view.shown();
     view.follow([-width / 2.0, -height / 2.0]);
     let figures = QUALITIES.map(|quality| {
@@ -1844,7 +1884,7 @@ mod tests {
         [[43, 47, 58, 255], [148, 63, 56, 255], [111, 130, 133, 255]],
       ]
     );
-    let view = View::new(&FIRST, [700, 500]);
+    let view = View::new(&EMPTY, [700, 500]);
     let mut counter = Counter::default();
     counter.play();
     for _ in 0..4 {
@@ -1882,8 +1922,8 @@ mod tests {
   #[test]
   fn a_halo_shows_the_gradient_of_its_team_over_the_map_at_the_opacity_of_its_fighter() {
     let gpu = Gpu::held();
-    let mut screen = Screen::new(gpu.painter(), Map { blocks: &[], ramps: &[], ..FIRST });
-    let view = View::new(&FIRST, [160, 160]);
+    let mut screen = Screen::new(gpu.painter());
+    let view = View::new(&EMPTY, [160, 160]);
     let mut drawn = |team, opacity| {
       let rect = [10.0, 10.0, 136.5, 136.5];
       let halo = Halo { team, rect, radius: 67.747_84, opacity };
@@ -1922,8 +1962,8 @@ mod tests {
   #[expect(clippy::float_cmp, reason = "the view shows 1600 units on 2880 pixels, 1.8 exactly")]
   fn each_event_of_the_halos_draws_on_the_processor_no_pixel() {
     let gpu = Gpu::held();
-    let mut screen = Screen::new(gpu.painter(), Map { blocks: &[], ramps: &[], ..FIRST });
-    let mut view = View::new(&FIRST, [2880, 1800]);
+    let mut screen = Screen::new(gpu.painter());
+    let mut view = View::new(&EMPTY, [2880, 1800]);
     view.follow([800.0, 1300.0]);
     assert_eq!(view.scale(), 1.8);
     let mut event = |view: &View, fighters: &[(Team, [f64; 2], f64)]| {
@@ -2008,7 +2048,7 @@ mod tests {
   #[test]
   fn each_event_of_the_teams_and_of_the_pause_draws_again_only_the_parts_that_it_changes() {
     let gpu = Gpu::held();
-    let mut screen = Screen::new(gpu.painter(), FIRST);
+    let mut screen = Screen::new(gpu.painter());
     let size = [2880, 1800];
     let view = View::new(&FIRST, size);
     let points = TeamPoints { blue: 1, red: 0 };
@@ -2046,9 +2086,9 @@ mod tests {
     const BLUE: [u8; 4] = [0x55, 0x88, 0xff, 255];
     let gpu = Gpu::held();
     let font = SystemFont::find().expect("the system holds its fonts");
-    let mut screen = Screen::new(gpu.painter_of(font), Map { blocks: &[], ramps: &[], ..FIRST });
+    let mut screen = Screen::new(gpu.painter_of(font));
     let size = [2880, 1800];
-    let view = View::new(&FIRST, size);
+    let view = View::new(&EMPTY, size);
     let points = TeamPoints { blue: 10, red: 0 };
     let tally = Tally { mode: Mode::TeamDeathMatch, limits: TWENTY, points, alive: 2 };
     let shown = |steps: u32, quality| {
@@ -2081,7 +2121,7 @@ mod tests {
   #[test]
   fn each_event_of_the_line_of_the_score_and_of_the_notes_draws_only_what_it_changes() {
     let gpu = Gpu::held();
-    let mut screen = Screen::new(gpu.painter(), FIRST);
+    let mut screen = Screen::new(gpu.painter());
     let size = [2880, 1800];
     let view = View::new(&FIRST, size);
     let tally =
@@ -2130,7 +2170,7 @@ mod tests {
   #[test]
   fn each_event_of_the_scores_draws_again_only_the_parts_that_it_changes() {
     let gpu = Gpu::held();
-    let mut screen = Screen::new(gpu.painter(), FIRST);
+    let mut screen = Screen::new(gpu.painter());
     let size = [2880, 1800];
     let view = View::new(&FIRST, size);
     let shut = Scores::Shut(Tally {

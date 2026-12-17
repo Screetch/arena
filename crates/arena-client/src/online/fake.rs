@@ -9,8 +9,8 @@ use std::mem;
 use std::rc::Rc;
 
 use arena_protocol::{
-  Answer, Change, Client, Member, Room, RoomId, STATE_EVERY, Server, Settings, Shared, Steps,
-  VERSION, Welcome,
+  Answer, Change, Client, MapId, Member, Room, RoomId, STATE_EVERY, Server, Settings, Shared,
+  Steps, VERSION, Welcome,
 };
 use arena_sim::map::FIRST;
 use arena_sim::moves::{self, Chance, Id, Intents, Seeded, Start, State, World};
@@ -30,12 +30,15 @@ pub(crate) struct Faults {
 
 /// The server of the tests: one room, which each player enters at his hello, as when his client
 /// asks a quick join with the welcome, or with a quick join or a create when the server holds him
-/// in the lobby. A create sets the mode of the world to the mode of its settings, and a change of
-/// the mode from a player in the room changes it, as the server does for the creator.
+/// in the lobby. A create sets the mode of the world to the mode of its settings, and its states
+/// give the map of its settings. A change of the mode or of the map from a player in the room
+/// changes it, as the server does for the creator.
 /// Its world applies one step of intents of each player at each of its steps, and the server sends
 /// a state after each [`STATE_EVERY`] steps.
 pub(crate) struct Net {
   world: World<Seeded>,
+  /// The map that each state gives, the map of its world.
+  map: MapId,
   links: BTreeMap<Id, Link>,
   next: u32,
   starts: Vec<Vec<Start>>,
@@ -81,6 +84,7 @@ impl Net {
   pub(crate) fn new(faults: Faults) -> Rc<RefCell<Self>> {
     Rc::new(RefCell::new(Self {
       world: World::new(FIRST, Seeded::new(1)),
+      map: MapId(0),
       links: BTreeMap::new(),
       next: 1,
       starts: Vec::new(),
@@ -167,10 +171,16 @@ impl Net {
           }
           Ok(Client::Create(settings)) if !link.joined => {
             self.world.play(settings.mode);
+            self.map = settings.map;
             enter(&mut self.world, (id, link), tick, settings);
           }
           Ok(Client::Change(Change::Mode(mode))) if link.joined => {
             self.world.change(id, moves::Change::Mode(mode));
+          }
+          Ok(Client::Change(Change::Map(map))) if link.joined => {
+            let played = map.map().map_or(FIRST, |(_, played)| played);
+            self.world.change(id, moves::Change::Map(played));
+            self.map = map;
           }
           Ok(Client::Intents(steps)) if !self.deaf => link.take(&steps),
           _ => {}
@@ -189,7 +199,7 @@ impl Net {
     if tick.is_multiple_of(u64::from(STATE_EVERY)) {
       let starts = mem::take(&mut self.starts);
       let (world, names) = (self.world.state().clone(), self.names.clone());
-      let shared = Shared { world, starts, names }.encode();
+      let shared = Shared { map: self.map, world, starts, names }.encode();
       for link in self.links.values_mut().filter(|link| link.joined) {
         let state = Heard::Message(shared.state(link.applied));
         post(&mut link.down, state, tick, self.faults, &mut self.chance);

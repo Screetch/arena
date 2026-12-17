@@ -23,7 +23,9 @@ control character, a tab or a new line at an end too. Two rooms can hold the sam
 Flag and Last Man Standing. The limit of players is 4, 6, 8, 10, 12, 14 or 16, the limit of kills is 10, 20, 40, 60, 80
 or 100, and the limit of score is 100, 200, 400, 600, 800 or 1000 points, as the lists `LIMITS`, `KILLS` and `SCORES` of
 `crates/arena-protocol` say. The map is one of the list `MAPS` of
-`crates/arena-sim`, which holds the first map, "Grey map", alone. The server refuses a setting out of these rules with
+`crates/arena-sim`, which holds two maps, in this order: "Grey map" and "Dusk Valley".
+Dusk Valley has the size, the blocks and the slope of the grey map, so only its look differs: each map of `MAPS` holds
+its scenery, which the client alone reads. The server refuses a setting out of these rules with
 its reason, and the player stays in the lobby. A player also joins a room by its id, unless it is full or does not
 exist, or quick joins a room with a free place, else a new room with the default settings of `Settings::new` of
 `crates/arena-protocol`: DeathMatch, 10 players, 20 kills, 200 points, packs and the first map, with a random name of
@@ -117,7 +119,8 @@ of its own, `Change::Kills` or `Change::Score` of `crates/arena-protocol`: the r
 lobby lists at once, and its world takes it from the next kill. A change of a limit ends no round, starts none, logs no
 line, moves no fighter and sets nothing to 0, and during the pause it holds for the next round. The server refuses a
 change from a player who is not the creator, a map out of `MAPS` and a limit out of `KILLS` or of `SCORES`, each with
-its reason, and changes nothing. The room sends the state of its world, which gives the kills, the deaths and the points
+its reason, and changes nothing. The room sends the state of its world, which gives the map of the room,
+the kills, the deaths and the points
 of each fighter, the
 points of each team, the seconds left of a pause and the step of the world, which counts from the start of the world and
 goes on across the rounds, to its own players alone, goes to the player who entered it first after its creator when the
@@ -138,7 +141,8 @@ TDM, TDMNR, CTF or LMS), its count of players and its map, the buttons Quick Joi
 of the lobby and its chat, whose field sends a line with Enter, a line that shows when the server sends it back. A click
 on Quick Join or on the row of a room asks the server. "Create a new room" opens the screen that creates a room and asks
 the server nothing: there the player gives the name of his room, of at most 50 characters, its limit of players, its
-packs, its mode, which a list gives in the order of `Mode` of `crates/arena-sim`, and the limit of that mode, on the
+packs, its map, which a list gives in the order of `MAPS`,
+its mode, which a list gives in the order of `Mode` of `crates/arena-sim`, and the limit of that mode, on the
 line under the limit of players, which follows the mode that the list of the modes holds: `Kills limit:` and the
 values of `KILLS`, 20 by default, in DeathMatch, `Score limit:` and the values of `SCORES`, 200 by default, in Team
 DeathMatch, and `Limit:` and a list that holds `None` alone and opens nothing in the three other modes. The three lists
@@ -163,7 +167,8 @@ figures cast no shadow, and the word "HIT!" has no glow. In a busy fight, a fram
 work of a frame at High on the processor, and a frame at Low about 30 percent. The quality changes only what the client
 draws, and never what it sends. It shows the players of the room, its creator first, with "(you)" after the name of the
 player, and the map and the full name of the mode of the room, as the last state of its world that the client shows
-gives it. Its creator chooses a row, a mode in the list of the five modes, which opens on the mode of the room, and a
+gives it. Its creator chooses a row, a map in the list of the maps, which opens on the map of the room,
+a mode in the list of the five modes, which opens on the mode of the room, and a
 limit in the list of the limit under it, `Limit:`, which follows the mode that plays in the room and not the mode that
 the list of the modes holds: `10 kills` to `100 kills` in DeathMatch, `100 points` to `1000 points` in Team
 DeathMatch, and `None`, faded with its head and its button, in the three other modes. It opens on the limit of the
@@ -190,7 +195,13 @@ its rise, and a spectator stays one. The keys of a move count by their place on 
 D of a QWERTY keyboard, which are Z, Q, S and D on an AZERTY keyboard, move the fighter, as the arrows do. Space, Shift
 and 0 of the numpad play the special. 1, 2 and 3 of the row and of the numpad take a weapon, by their place too, and the
 wheel takes the next or the last weapon. + and - zoom, by their character. C does nothing, since the class changes only
-on the menu. The web client takes the same keys. It draws the world of the server as characters, with the name of each
+on the menu. The web client takes the same keys.
+It draws the map that its room plays, from the settings of the room until its
+first state, then from each state of its world that it shows, so a change of the map draws the new map in the next
+frame after the server gives it, with no tile of the old one: the grey map in grey stone on a plain back of `#2b2f3a`,
+and Dusk Valley in earth, with its top, its band of humus, its spots, its stones and its roots, which a seeded
+generator places so that each client draws the same ground.
+It draws the world of the server as characters, with the name of each
 fighter over its figure, under the figure of each fighter of a team, in the three modes of teams, a halo of the colour
 of its team, a disc that fades from its middle to its edge, at the opacity of its fighter, which the graphics adapter
 draws and which no quality of the graphics changes, in Capture The Flag each flag in characters, which the quality of

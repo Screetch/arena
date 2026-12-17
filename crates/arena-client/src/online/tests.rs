@@ -272,7 +272,9 @@ fn escape_in_a_room_sends_one_leave_and_the_lobby_shows_again_with_its_chat() {
   let steps = Steps { sequence: 1, intents: [idle(); 3] };
   assert_eq!(sent(&session), [Client::Intents(steps), Client::Leave]);
   let world = World::new(FIRST, Seeded::new(1)).state().clone();
-  let state = Shared { world, starts: Vec::new(), names: BTreeMap::default() }.encode().state(1);
+  let state = Shared { map: MapId(0), world, starts: Vec::new(), names: BTreeMap::default() }
+    .encode()
+    .state(1);
   hear(&mut session, Heard::Message(state));
   assert!(session.playing() && session.scene().is_some() && session.lobby().is_none());
   hear(&mut session, message(&Server::Lobby(Lobby::default())));
@@ -396,7 +398,9 @@ fn a_message_out_of_the_protocol_ends_the_link_with_its_reason() {
   session.join("Hello", true);
   hear(&mut session, Heard::Opened);
   let world = World::new(FIRST, Seeded::new(1)).state().clone();
-  let state = Shared { world, starts: Vec::new(), names: BTreeMap::default() }.encode().state(0);
+  let state = Shared { map: MapId(0), world, starts: Vec::new(), names: BTreeMap::default() }
+    .encode()
+    .state(0);
   hear(&mut session, Heard::Message(state));
   let order = "the server sent a message out of the order of the protocol";
   assert_eq!(session.ended().as_deref(), Some(order));
@@ -675,7 +679,7 @@ fn a_new_round_ends_each_effect_that_the_client_predicted_before_it() {
   ];
   for (end, plays) in ends {
     let mut forecast = super::forecast::Forecast::new(ME);
-    forecast.step(1, &[air_jump(ME)], 0);
+    forecast.step(1, &[air_jump(ME)], 0, FIRST);
     let mut starts = vec![air_jump(ME)];
     starts.extend(end);
     assert_eq!(forecast.decide(1, Some(&starts)).len(), starts.len() - 1);
@@ -691,9 +695,9 @@ fn a_new_round_ends_each_effect_that_the_client_predicted_before_it() {
 fn a_take_of_a_flag_that_the_client_predicted_shows_once_and_ends_unless_the_server_makes_it() {
   let taken = |by| Start::Flag(Flagged::Taken { team: Team::Blue, by });
   let mut forecast = super::forecast::Forecast::new(ME);
-  forecast.step(1, &[taken(ME)], 0);
+  forecast.step(1, &[taken(ME)], 0, FIRST);
   assert_eq!(forecast.decide(1, Some(&[taken(ME)])), Vec::new());
-  forecast.step(2, &[taken(ME)], 1);
+  forecast.step(2, &[taken(ME)], 1, FIRST);
   assert_eq!(forecast.decide(2, Some(&[taken(Id(9))])), [taken(Id(9))]);
   assert_eq!(forecast.decide(3, Some(&[taken(ME)])), [taken(ME)]);
 }
@@ -718,7 +722,7 @@ fn heard(mut world: World<Seeded>, starts: Vec<Vec<Start>>, kept: &[u32]) -> Scr
   let mut session = welcomed(true);
   let names = BTreeMap::from([(Id(4), "Hello".to_owned()), (Id(5), "Other".to_owned())]);
   let state = |world: &World<Seeded>, starts, names: BTreeMap<Id, String>| {
-    let shared = Shared { world: world.state().clone(), starts, names };
+    let shared = Shared { map: MapId(0), world: world.state().clone(), starts, names };
     Heard::Message(shared.encode().state(0))
   };
   world.frame();
@@ -810,7 +814,7 @@ fn the_lines_of_the_first_state_of_a_room_enter_the_log_at_once() {
   let killed = Start::Line(Line::Killed { by: Id(4), of: Id(5) });
   let starts = vec![vec![Start::Line(Line::ChangedMap(Id(5)))], vec![killed]];
   let names = BTreeMap::from([(Id(4), "Hello".to_owned()), (Id(5), "Other".to_owned())]);
-  let shared = Shared { world: world.state().clone(), starts, names };
+  let shared = Shared { map: MapId(0), world: world.state().clone(), starts, names };
   hear(&mut session, Heard::Message(shared.encode().state(0)));
   let lines = vec![
     logged("Other", "changed the map", None, OTHER),
@@ -1042,7 +1046,12 @@ fn a_step_after_a_long_gap_shows_the_last_state_with_no_old_veil_or_effect() {
     if step % 2 == 1 {
       let from = if step == 1 { 1 } else { step - 1 };
       let started = (from..=step).map(|at| starts.remove(&at).unwrap_or_default()).collect();
-      let shared = Shared { world: world.state().clone(), starts: started, names: names.clone() };
+      let shared = Shared {
+        map: MapId(0),
+        world: world.state().clone(),
+        starts: started,
+        names: names.clone(),
+      };
       gap.push(Heard::Message(shared.encode().state(0)));
     }
   }
@@ -1442,4 +1451,32 @@ fn a_late_step_of_intents_plays_hit_with_the_state_of_a_hit_that_the_client_jump
   ];
   assert_eq!(strikes, predicted);
   assert_eq!(starts, [14, 18, 22, 26, 30, 34, 38, 45, 49, 52]);
+}
+
+/// The client draws the map of its room: the grey map of the room that it entered, then Dusk
+/// Valley, then the grey map again, each from the first state that it shows at or after the step
+/// where the server changed the map, in the world that it shows and in its prediction.
+#[test]
+fn the_client_follows_the_map_of_its_room_after_each_change_of_the_map() {
+  let net = Net::new(Faults { delay: 6, spread: 0, loss: 0.0 });
+  let mut session = seen(&net, 20);
+  assert_eq!(session.map(), Some(FIRST));
+  for map in [MapId(1), MapId(0)] {
+    let (_, wanted) = map.map().expect("a map of the game");
+    session.change(arena_protocol::Change::Map(map));
+    let mut changed = None;
+    for _ in 0..100 {
+      if session.map() == Some(wanted) {
+        break;
+      }
+      play(&mut session, &net, idle());
+      let server = net.borrow_mut().world().map() == wanted;
+      changed = changed.or_else(|| server.then(|| net.borrow_mut().world().state().step()));
+    }
+    let changed = changed.expect("the server changes the map");
+    let shown = state_of(&session);
+    assert_eq!((shown.map(), shown.state().step() >= changed), (wanted, true), "{map:?}");
+    let seen = session.room().and_then(|(_, playing)| playing.seen.as_ref());
+    assert_eq!(seen.expect("the client got a state").predicted.map(), wanted, "{map:?}");
+  }
 }

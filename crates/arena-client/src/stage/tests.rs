@@ -940,7 +940,8 @@ fn teams_state() -> Heard {
   world.add(Id(1));
   world.frame();
   let names = BTreeMap::from([(Id(1), "Hello".to_owned())]);
-  let shared = Sent { world: world.state().clone(), starts: vec![Vec::new()], names };
+  let shared =
+    Sent { map: MapId(0), world: world.state().clone(), starts: vec![Vec::new()], names };
   Heard::Message(shared.encode().state(0))
 }
 
