@@ -1,4 +1,6 @@
-use arena_protocol::{Declined, LINE_MOST, Lobby as Listed, Mode, Room, RoomId, Said, Settings};
+use arena_protocol::{
+  Declined, LINE_MOST, Lobby as Listed, MapId, Mode, Room, RoomId, Said, Settings,
+};
 use winit::keyboard::{Key, NamedKey};
 
 use super::{Asked, CHAT_KEEP, Cursor, Hall, Lobby, Part, wrapped};
@@ -175,10 +177,12 @@ fn the_panel_shows_8_rows_each_with_its_name_clipped_its_mode_count_and_map_and_
   ];
   let rooms = rooms.zip(modes.into_iter().cycle()).map(|(mut room, mode)| {
     room.settings.mode = mode;
+    room.settings.map = MapId(u8::from(room.id.0.is_multiple_of(2)));
     room
   });
   let hall = hall(rooms.collect(), &["Name"]);
   let codes = ["DM", "TDM", "TDMNR", "CTF", "LMS"];
+  let maps = ["Grey map", "Dusk Valley"];
   let mut lobby = Lobby::default();
   lobby.point(&hall, [100.0, 140.0]);
   let parts = lobby.parts(&hall, width);
@@ -205,7 +209,7 @@ fn the_panel_shows_8_rows_each_with_its_name_clipped_its_mode_count_and_map_and_
         rect: [490.95, top, 80.000_000_000_000_06, 23.0],
         marks: vec![white(&count, [490.95, texts_at[row]], 12.0)],
       },
-      clipped(641.95, white("Grey map", [570.95, texts_at[row]], 12.0)),
+      clipped(641.95, white(maps[row % 2], [570.95, texts_at[row]], 12.0)),
     ]);
   }
   assert_eq!(parts[3..43], expected);

@@ -6,7 +6,7 @@
 //! did not predict plays it when its state comes.
 
 use arena_sim::clip::{Clip, Effect};
-use arena_sim::map::FIRST;
+use arena_sim::map::Map;
 use arena_sim::moves::{Flagged, Id, Seeded, Spawn, Start, Take, Taking, Team, World};
 
 use crate::hit::Counter;
@@ -57,8 +57,8 @@ impl Forecast {
   /// starts at once, but the drops of its hits, which the server alone decides, and a hit of its
   /// shots plays the counter, as [`Forecast::strike`] says. A kept start stays while it plays, and
   /// until `shown` passes its step, so that a pack that it took never shows again before the
-  /// shown state no longer holds it. The counter then plays a step.
-  pub(super) fn step(&mut self, step: u64, started: &[Start], shown: u64) {
+  /// shown state no longer holds it. The counter then plays a step. Each start plays on `map`.
+  pub(super) fn step(&mut self, step: u64, started: &[Start], shown: u64, map: Map) {
     for foreseen in &mut self.foreseen {
       foreseen.world.frame();
     }
@@ -69,25 +69,31 @@ impl Forecast {
       let Some(made) = made(start).filter(|made| made.by() == me && *made != Made::Hit(me)) else {
         continue;
       };
-      let mut world = World::new(FIRST, Seeded::new(0));
+      let mut world = World::new(map, Seeded::new(0));
       world.start(start);
       self.foreseen.push(Foreseen { step, made, world, kept: false });
     }
-    self.strike(struck(self.me, started).then_some(step));
+    self.strike(struck(self.me, started).then_some(step), map);
     self.hit.step();
   }
 
   /// Takes what a new state of the server gives: `starts`, what the server started at each step
   /// until the step `last` of the state, the oldest first, then `predicted`, what the predicted
   /// world from that state started at each of its steps, the oldest first, with its step. Its hits
-  /// play the counter as [`Forecast::strike`] says.
-  pub(super) fn hear(&mut self, last: u64, starts: &[Vec<Start>], predicted: &[(u64, Vec<Start>)]) {
+  /// play the counter as [`Forecast::strike`] says, each on `map`.
+  pub(super) fn hear(
+    &mut self,
+    last: u64,
+    starts: &[Vec<Start>],
+    predicted: &[(u64, Vec<Start>)],
+    map: Map,
+  ) {
     let me = self.me;
     let server = (0..=last).rev().zip(starts.iter().rev());
     let server = server.filter(|(_, started)| struck(me, started)).map(|(step, _)| step);
     let server: Vec<u64> = server.collect();
     let predicted = predicted.iter().filter(|(_, started)| struck(me, started));
-    self.strike(server.into_iter().chain(predicted.map(|&(step, _)| step)));
+    self.strike(server.into_iter().chain(predicted.map(|&(step, _)| step)), map);
   }
 
   /// Decides the predicted starts at the shown step `step` with what the server started at that
@@ -179,8 +185,8 @@ impl Forecast {
 
   /// Takes the steps `steps` of the predicted world or of the server at which a shot of the
   /// fighter of the player struck: each hit at a step where no hit waits plays the counter, and
-  /// waits for the decision of the server.
-  fn strike(&mut self, steps: impl IntoIterator<Item = u64>) {
+  /// waits for the decision of the server, on `map`.
+  fn strike(&mut self, steps: impl IntoIterator<Item = u64>, map: Map) {
     let hit = Made::Hit(self.me);
     for step in steps {
       let waits =
@@ -189,7 +195,7 @@ impl Forecast {
         continue;
       }
       self.hit.play();
-      let world = World::new(FIRST, Seeded::new(0));
+      let world = World::new(map, Seeded::new(0));
       self.foreseen.push(Foreseen { step, made: hit, world, kept: false });
     }
   }

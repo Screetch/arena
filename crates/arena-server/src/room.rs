@@ -225,7 +225,8 @@ impl Room {
   fn send(&mut self, done: &mut Vec<Do>) {
     let starts = mem::take(&mut self.starts);
     let names = self.players.iter().map(|player| (player.id, player.name.clone())).collect();
-    let shared = Shared { world: self.world.state().clone(), starts, names };
+    let shared =
+      Shared { map: self.settings.map, world: self.world.state().clone(), starts, names };
     let encoded = shared.encode();
     for player in &self.players {
       done.push(Do::Send(player.id, encoded.state(player.queue.applied)));

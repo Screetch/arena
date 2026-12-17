@@ -7,6 +7,7 @@
 pub mod cells;
 pub mod creation;
 mod down;
+mod earth;
 pub mod feed;
 pub mod font;
 #[cfg(test)]

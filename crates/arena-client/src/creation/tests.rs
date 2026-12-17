@@ -22,6 +22,7 @@ const START: [f64; 2] = [428.95, 28.0];
 const CANCEL: [f64; 2] = [601.95, 28.0];
 const PLAYERS: [f64; 2] = [200.0, 115.0];
 const MODE: [f64; 2] = [500.0, 115.0];
+const MAP: [f64; 2] = [500.0, 150.0];
 
 fn text(words: &str, at: [f64; 2], size: f64, colour: [u8; 3], anchor: Anchor) -> Mark {
   let font = Family::Arial.into();
@@ -231,15 +232,16 @@ const UP: (f64, [u8; 3]) = (1.0, EDGE);
 const OVER: (f64, [u8; 3]) = (1.5, [0x80, 0x55, 0x55]);
 const DOWN: (f64, [u8; 3]) = (1.5, [0x76, 0x34, 0x34]);
 
-/// The five lists with the values of the first four, in the looks of `looks`: the second is the
-/// list of the limit, which holds "None" alone and does not open in a mode with no limit.
+/// The five lists with the values of the first four, in the looks of `looks`, and the list of the
+/// maps on the first map: the second is the list of the limit, which holds "None" alone and does
+/// not open in a mode with no limit.
 fn lists(values: [&str; 4], looks: [(f64, [u8; 3]); 4]) -> Vec<Part> {
   [
     list([130.0, 104.0, 150.0, 22.0], values[0], false, looks[0]),
     list([130.0, 140.0, 150.0, 22.0], values[1], values[1] == "None", looks[1]),
     list([130.0, 176.0, 150.0, 22.0], values[2], false, looks[2]),
     list([475.0, 104.0, 200.0, 22.0], values[3], false, looks[3]),
-    list([475.0, 140.0, 200.0, 22.0], "Grey map", true, UP),
+    list([475.0, 140.0, 200.0, 22.0], "Grey map", false, UP),
   ]
   .concat()
 }
@@ -457,7 +459,9 @@ fn a_list_closes_on_escape_on_a_second_click_or_on_a_click_out_of_it_and_the_fix
   creation.press([200.0, 150.0]);
   creation.release([10.0, 480.0]);
   assert!(creation.open.is_none());
-  let fixed = [500.0, 150.0];
+  click(&mut creation, MODE);
+  click(&mut creation, [500.0, 176.0]);
+  let fixed = [200.0, 150.0];
   click(&mut creation, fixed);
   creation.point(fixed);
   assert_eq!((creation.open, creation.cursor()), (None, Cursor::Default));
@@ -564,7 +568,8 @@ fn a_refusal_shows_its_reason_in_place_of_the_help_until_a_setting_changes() {
   ] {
     creation.refuse(Declined::Full);
     assert_eq!(parts(&creation, &cibles())[15], reason);
-    click(&mut creation, [500.0, 150.0]);
+    click(&mut creation, MAP);
+    click(&mut creation, MAP);
     assert_eq!(parts(&creation, &cibles())[15], reason);
     change(&mut creation);
     assert_eq!(parts(&creation, &cibles())[15], alone(HELP_LINE, HELP, 12.0, NOTE));
@@ -588,7 +593,7 @@ fn the_values_of_the_lists_follow_the_doors_of_the_protocol_and_of_the_game() {
   assert_eq!(List::Score.values(), SCORES);
   assert_eq!(List::Unlimited.values(), ["None"]);
   assert_eq!(List::Mode.values(), MODES);
-  assert_eq!(List::Map.values(), ["Grey map"]);
+  assert_eq!(List::Map.values(), ["Grey map", "Dusk Valley"]);
   let settings = Settings {
     mode: Mode::DeathMatch,
     packs: false,
@@ -671,4 +676,20 @@ fn the_list_of_no_limit_opens_nothing() {
   assert_eq!(click(&mut creation, none), None);
   creation.point(none);
   assert_eq!((creation.open, creation.cursor()), (None, Cursor::Default));
+}
+
+/// The player chooses Dusk Valley in the list of the maps: the summary names it, and START asks
+/// the server for a room on it.
+#[test]
+fn the_list_of_the_maps_offers_dusk_valley_and_start_sends_it() {
+  let mut creation = Creation::default();
+  click(&mut creation, MAP);
+  assert_eq!(click(&mut creation, [500.0, 192.0]), None);
+  let summary =
+    "Players 10   ·   Kills 20   ·   Health packs yes   ·   DeathMatch   ·   Dusk Valley";
+  assert_eq!(parts(&creation, &cibles())[14], alone(summary, SUMMARY, 12.0, HEAD));
+  let Some(Choice::Ask(Asked::Create(settings))) = click(&mut creation, START) else {
+    panic!("START asks the server for the room");
+  };
+  assert_eq!(settings.map, MapId(1));
 }

@@ -11,6 +11,7 @@ use std::f64::consts::TAU;
 
 use arena_protocol::{Change, Declined, KILLS, Member, Mode, SCORES};
 use arena_sim::clip::Clip;
+use arena_sim::map::Map;
 use arena_sim::moves::{Id, Limits, Team};
 use winit::keyboard::{Key, KeyCode, NamedKey, PhysicalKey};
 
@@ -244,6 +245,8 @@ pub struct Roster<'a> {
   pub mode: Mode,
   /// The limits of the room, which the row of the limit shows.
   pub limits: Limits,
+  /// The map of the room, which the list of the maps shows until the creator chooses another.
+  pub map: Map,
 }
 
 impl Roster<'_> {
@@ -329,6 +332,9 @@ pub struct Menu {
   kills: Option<usize>,
   /// The index in [`SCORES`] of the limit of score that the creator chose, as for `kills`.
   score: Option<usize>,
+  /// The index in the maps of the game of the map that the creator chose in the list of the maps,
+  /// or none while he chose none, so that the list shows the map of the room.
+  map: Option<usize>,
   open: Option<(Drop, usize)>,
   hover: Option<Target>,
   pressed: Option<Target>,
@@ -339,10 +345,10 @@ pub struct Menu {
 
 impl Default for Menu {
   fn default() -> Self {
-    let (chosen, mode, kills, score, open) = (None, None, None, None, None);
+    let (chosen, mode, kills, score, map, open) = (None, None, None, None, None, None);
     let (hover, pressed, drag, note) = (None, None, None, None);
     let figures = [1, 2, 3].map(Posed::new);
-    Self { chosen, mode, kills, score, open, hover, pressed, drag, note, figures }
+    Self { chosen, mode, kills, score, map, open, hover, pressed, drag, note, figures }
   }
 }
 
@@ -372,6 +378,7 @@ enum Target {
 /// A list of the part of the room that opens.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Drop {
+  Map,
   Mode,
   /// The list of the limit of a mode, as it stood when it opened.
   Limit(Limit),
@@ -381,6 +388,7 @@ impl Drop {
   /// The box of the list, closed.
   fn rect(self) -> [f64; 4] {
     match self {
+      Self::Map => MAP,
       Self::Mode => MODE,
       Self::Limit(_) => LIMIT,
     }
@@ -389,6 +397,7 @@ impl Drop {
   /// The values of the list, as it shows them.
   fn values(self) -> Vec<String> {
     match self {
+      Self::Map => maps().into_iter().map(|(_, name)| name.to_owned()).collect(),
       Self::Mode => MODES.map(|mode| mode.name().to_owned()).to_vec(),
       Self::Limit(Limit::Kills) => KILLS.map(|kills| format!("{kills} kills")).to_vec(),
       Self::Limit(Limit::Score) => SCORES.map(|score| format!("{score} points")).to_vec(),
@@ -468,7 +477,8 @@ impl Menu {
     let target = self.target(at, roster);
     let pressed = self.pressed.take();
     self.hover = target;
-    if let Some((slider, _)) = self.drag.take() {
+    let off = self.drag.take().filter(|&(slider, _)| target != Some(Target::Slider(slider)));
+    if let Some((slider, _)) = off {
       slider.set(options, slider.value(at[0]));
       return None;
     }
@@ -488,7 +498,10 @@ impl Menu {
       Target::Exit => return Some(Picked::Exit),
       Target::Team => return roster.team.map(|team| Picked::Team(other(team))),
       Target::Kick => return roster.players.get(self.row(roster)).map(|row| Picked::Kick(row.id)),
-      Target::ChangeMap => return Some(Picked::Change(Change::Map(maps()[0].0))),
+      Target::ChangeMap => {
+        let held = self.held(Drop::Map, roster);
+        return maps().get(held).map(|&(map, _)| Picked::Change(Change::Map(map)));
+      }
       Target::ChangeMode => return Some(Picked::Change(Change::Mode(self.mode(roster)))),
       Target::ChangeLimit => {
         return Limit::of(roster.mode).map(|limit| Picked::Change(self.limit(limit, roster)));
@@ -496,16 +509,19 @@ impl Menu {
       Target::Card(role) => return Some(Picked::Role(role)),
       Target::Mute => options.volume = if options.volume == 0 { 100 } else { 0 },
       Target::Player(row) => self.chosen = roster.players.get(row).map(|player| player.id),
-      Target::ModeList | Target::LimitList => {
-        let drop = Limit::of(roster.mode)
-          .filter(|_| hit == Target::LimitList)
-          .map_or(Drop::Mode, Drop::Limit);
+      Target::MapList | Target::ModeList | Target::LimitList => {
+        let limit = Limit::of(roster.mode).filter(|_| hit == Target::LimitList);
+        let drop = match (hit, limit) {
+          (Target::MapList, _) => Drop::Map,
+          (_, Some(limit)) => Drop::Limit(limit),
+          _ => Drop::Mode,
+        };
         if was != Some(drop) {
           self.open = Some((drop, self.held(drop, roster)));
         }
       }
       Target::Value(drop, value) => self.pick(drop, value),
-      Target::Slider(_) | Target::MapList => {}
+      Target::Slider(slider) => slider.set(options, slider.value(at[0])),
     }
     None
   }
@@ -513,6 +529,7 @@ impl Menu {
   /// Chooses the value of the index `value` in the list `drop`.
   fn pick(&mut self, drop: Drop, value: usize) {
     match drop {
+      Drop::Map => self.map = Some(value),
       Drop::Mode => self.mode = Some(MODES[value]),
       Drop::Limit(Limit::Kills) => self.kills = Some(value),
       Drop::Limit(Limit::Score) => self.score = Some(value),
@@ -524,6 +541,9 @@ impl Menu {
   fn held(&self, drop: Drop, roster: Roster<'_>) -> usize {
     let Limits { kills, score } = roster.limits;
     let held = match drop {
+      Drop::Map => self.map.or_else(|| {
+        maps().iter().position(|(id, _)| id.map().is_some_and(|(_, map)| map == roster.map))
+      }),
       Drop::Mode => Some(rank(self.mode(roster))),
       Drop::Limit(Limit::Kills) => {
         self.kills.or_else(|| KILLS.iter().position(|&one| u32::from(one) == kills))
@@ -548,7 +568,7 @@ impl Menu {
   /// of `roster`, which then neither shows nor takes the pointer.
   fn opened(&self, roster: Roster<'_>) -> Option<(Drop, usize)> {
     let live = Limit::of(roster.mode).map(Drop::Limit);
-    self.open.filter(|&(drop, _)| drop == Drop::Mode || Some(drop) == live)
+    self.open.filter(|&(drop, _)| matches!(drop, Drop::Map | Drop::Mode) || Some(drop) == live)
   }
 
   /// The mode that the list of the modes shows: the one that the creator chose, else the mode of
@@ -664,8 +684,8 @@ impl Menu {
 
   /// The parts of the lists of the map, of the mode and of the limit of the mode that plays, each
   /// with its button, and of the open list over them. A list that a press does not change shows at
-  /// the opacity of a guest: each list for a player who is not the creator, the list of the map,
-  /// which holds one map, and the list of the limit, "None", in a mode with no limit.
+  /// the opacity of a guest: each list for a player who is not the creator, and the list of the
+  /// limit, "None", in a mode with no limit.
   fn lists(&self, roster: Roster<'_>) -> Vec<Part> {
     let host = roster.host();
     let opened = self.opened(roster);
@@ -683,7 +703,13 @@ impl Menu {
     let limited = host && limit.is_some();
     let limit_edge = limit.map_or((1.0, LIST_EDGE), |drop| edge(drop, Target::LimitList, limited));
     let lists = [
-      (MAP, maps()[0].1.to_owned(), (true, (1.0, LIST_EDGE)), host, Target::ChangeMap),
+      (
+        MAP,
+        self.shown(Drop::Map, roster),
+        (!host, edge(Drop::Map, Target::MapList, host)),
+        host,
+        Target::ChangeMap,
+      ),
       (
         MODE,
         self.shown(Drop::Mode, roster),

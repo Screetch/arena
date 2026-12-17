@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use arena_protocol::{STATE_EVERY, Server, Settings, Shared, State, Steps};
+use arena_protocol::{MapId, STATE_EVERY, Server, Settings, Shared, State, Steps};
 use arena_sim::map::FIRST;
 use arena_sim::moves::{Id, Intents, Placing, Seeded, Team, World};
 
@@ -56,7 +56,7 @@ fn each_player_of_the_room_gets_its_state_after_each_state_every_steps_in_the_or
   let done = ticked(&mut room, 1);
   let starts = vec![first, world.frame()];
   let names = BTreeMap::from([(Id(2), "Two".to_owned()), (Id(4), "Four".to_owned())]);
-  let shared = Shared { world: world.state().clone(), starts, names };
+  let shared = Shared { map: MapId(0), world: world.state().clone(), starts, names };
   let state = Server::State(Box::new(State { applied: 0, shared })).encode();
   assert_eq!(done, [Do::Send(Id(4), state.clone()), Do::Send(Id(2), state)]);
   for _ in 0..3 {

@@ -785,6 +785,11 @@ impl<C: Chance> World<C> {
     Self { map, state, effects, drops, takes, started }
   }
 
+  /// The map of the world, which [`World::change`] changes.
+  pub fn map(&self) -> Map {
+    self.map
+  }
+
   /// Places packs as `placing` says from now on. The world syncs its packs each 4 steps and checks
   /// them each 10 syncs, once a second: a spot that no pack holds gets a heal, and then waits 15
   /// checks after each take, and the air gets up to 10 packs at each check while fewer than 10

@@ -1169,6 +1169,7 @@ fn a_ceiling_pushes_the_fighter_down_and_to_neither_side() {
       Block { x: 0, y: 0, width: 400, height: 240 },
     ],
     ramps: &[],
+    ..FIRST
   };
   let mut world = World::new(SQUEEZE, Seeded::new(1));
   fighting(&mut world, ME, 1);

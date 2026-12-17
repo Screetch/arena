@@ -3,9 +3,10 @@
 
 use std::f64::consts::PI;
 
-use arena_sim::map::{Block, Map, Ramp};
+use arena_sim::map::{Block, Map, Ramp, Scenery};
 use libm::{pow, sin};
 
+use crate::earth::Earth;
 use crate::sample::Matrix;
 
 /// The characters of the cells, from the empty cell to the cell with the most light. A cell
@@ -274,6 +275,32 @@ pub struct Grid {
   scale: f64,
 }
 
+/// The solid parts of a map as a client draws them, which it paints once for each map.
+pub(crate) enum Ground {
+  /// Grey stone, with a light band at the top of each block.
+  Grey(Map),
+  /// Earth, as [`Earth`] paints it.
+  Earth(Box<Earth>),
+}
+
+impl Ground {
+  /// The ground of `map`, as its scenery says.
+  pub(crate) fn new(map: &Map) -> Self {
+    match map.scenery {
+      Scenery::Grey => Self::Grey(*map),
+      Scenery::Dusk => Self::Earth(Box::new(Earth::new(map))),
+    }
+  }
+
+  /// The map of the ground.
+  pub(crate) fn map(&self) -> &Map {
+    match self {
+      Self::Grey(map) => map,
+      Self::Earth(earth) => earth.map(),
+    }
+  }
+}
+
 /// The character of one cell, with its colours in sRGB.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Glyph {
@@ -310,8 +337,9 @@ impl Grid {
   }
 
   /// The glyph of each cell of the tile at (`column`, `row`) of the tiles that shows a character,
-  /// row by row.
-  pub fn tile(&self, map: &Map, column: u16, row: u16) -> Vec<Glyph> {
+  /// row by row. Each cell keeps the mean colour and the cover of 4 by 4 points of `ground`.
+  pub(crate) fn tile(&self, ground: &Ground, column: u16, row: u16) -> Vec<Glyph> {
+    let map = ground.map();
     let step = f64::from(self.cell) / self.scale / 4.0;
     let (left, top) = (f64::from(column) * self.span(), f64::from(row) * self.span());
     let near = |[x, y]: [i32; 2], [right, bottom]: [i32; 2]| {
@@ -331,6 +359,9 @@ impl Grid {
       })
       .copied()
       .collect();
+    if blocks.is_empty() && ramps.is_empty() {
+      return Vec::new();
+    }
     let mut cells = Vec::with_capacity(usize::from(TILE) * usize::from(TILE));
     for y in 0..TILE {
       for x in 0..TILE {
@@ -338,7 +369,11 @@ impl Grid {
         for point in 0..16 {
           let (i, j) = (f64::from(x * 4 + point % 4), f64::from(y * 4 + point / 4));
           let at = [left + (i + 0.5) * step, top + (j + 0.5) * step];
-          let Some(colour) = paint(&blocks, &ramps, at) else {
+          let colour = match ground {
+            Ground::Grey(_) => paint(&blocks, &ramps, at),
+            Ground::Earth(earth) => earth.at(at[0], at[1]),
+          };
+          let Some(colour) = colour else {
             continue;
           };
           for (sum, channel) in sum.iter_mut().zip(colour) {
@@ -401,12 +436,25 @@ fn whole(value: usize) -> f64 {
 
 #[cfg(test)]
 mod tests {
-  use super::{Glyph, Grid, Look, Patch, RAMP};
-  use arena_sim::map::FIRST;
+  use super::{Glyph, Grid, Ground, Look, Patch, RAMP};
+  use arena_sim::map::{DUSK, FIRST};
 
-  fn glyph(scale: f64, tile: (u16, u16), cell: (u16, u16)) -> Glyph {
-    let glyphs = Grid::new(scale).tile(&FIRST, tile.0, tile.1);
-    *glyphs.iter().find(|glyph| (glyph.column, glyph.row) == cell).expect("the cell shows a glyph")
+  /// A cell that shows a glyph: the scale of its grid, its tile, its cell in the tile, and its
+  /// character, ink, fill and opacity.
+  type Case = (f64, (u16, u16), (u16, u16), char, [u8; 3], [u8; 3], f64);
+
+  /// Checks that each cell of `cases` shows its glyph over `ground`.
+  fn shows(ground: &Ground, cases: &[Case]) {
+    for &(scale, tile, cell, character, ink, fill, opacity) in cases {
+      let glyphs = Grid::new(scale).tile(ground, tile.0, tile.1);
+      let found = glyphs.iter().find(|glyph| (glyph.column, glyph.row) == cell);
+      let got: Glyph = *found.expect("the cell shows a glyph");
+      assert_eq!(
+        (RAMP[usize::from(got.level)], got.ink, got.fill, got.opacity),
+        (character, ink, fill, opacity),
+        "the cell {cell:?} of the tile {tile:?} at the scale {scale}"
+      );
+    }
   }
 
   #[test]
@@ -420,21 +468,42 @@ mod tests {
       (2.0, (10, 4), (45, 10), '=', [153, 167, 206], [92, 100, 123], 0.75),
       (3.3, (10, 4), (2, 36), '*', [148, 161, 198], [89, 97, 119], 0.9375),
     ];
-    for (scale, tile, cell, character, ink, fill, opacity) in cases {
-      let got = glyph(scale, tile, cell);
-      assert_eq!(
-        (RAMP[usize::from(got.level)], got.ink, got.fill, got.opacity),
-        (character, ink, fill, opacity),
-        "the cell {cell:?} of the tile {tile:?} at the scale {scale}"
-      );
-    }
+    shows(&Ground::new(&FIRST), &cases);
+  }
+
+  /// Each cell of the earth of Dusk Valley, at several places and scales, as the drawing that the
+  /// expected values come from shows it: the light of the top, the spots, the stones and the roots
+  /// change the character and the colour of a cell of the body.
+  #[test]
+  fn each_cell_of_dusk_valley_shows_the_character_colours_and_opacity_of_its_earth() {
+    let (body, body_fill) = ([182, 126, 82], [109, 75, 49]);
+    let cases = [
+      (2.0, (2, 4), (0, 13), '#', [190, 133, 82], [114, 80, 49], 1.0),
+      (2.0, (2, 4), (8, 36), '%', [196, 151, 113], [118, 91, 68], 1.0),
+      (2.0, (2, 4), (5, 40), '*', body, body_fill, 1.0),
+      (2.0, (10, 4), (44, 10), '-', body, body_fill, 0.5625),
+      (2.0, (10, 4), (33, 33), '%', [184, 128, 80], [110, 77, 48], 1.0),
+      (1.0, (2, 2), (16, 22), '.', [255, 207, 122], [153, 124, 73], 0.1875),
+      (1.0, (2, 2), (31, 23), '#', [164, 112, 72], [98, 67, 43], 1.0),
+      (1.0, (2, 2), (47, 27), '+', body, body_fill, 1.0),
+      (3.3, (10, 4), (3, 37), '*', [173, 119, 77], [104, 71, 46], 1.0),
+      (3.3, (10, 4), (25, 42), '#', [174, 120, 78], [104, 72, 47], 1.0),
+      (1.37, (7, 4), (0, 32), '*', [193, 135, 83], [116, 81, 50], 1.0),
+    ];
+    shows(&Ground::new(&DUSK), &cases);
   }
 
   #[test]
   fn a_tile_shows_one_glyph_for_each_cell_that_a_solid_covers() {
-    let grid = Grid::new(2.0);
-    assert_eq!(grid.tile(&FIRST, 10, 4).len(), 1373);
-    assert_eq!(grid.tile(&FIRST, 5, 0), []);
+    let (grey, dusk) = (Ground::new(&FIRST), Ground::new(&DUSK));
+    assert_eq!(Grid::new(2.0).tile(&grey, 10, 4).len(), 1373);
+    assert_eq!(Grid::new(2.0).tile(&grey, 5, 0), []);
+    let tiles =
+      [(2.0, (2, 4), 756), (2.0, (10, 4), 1373), (1.0, (2, 2), 192), (3.3, (10, 4), 1048)];
+    for (scale, (column, row), count) in tiles {
+      assert_eq!(Grid::new(scale).tile(&dusk, column, row).len(), count, "{scale} {column} {row}");
+    }
+    assert_eq!(Grid::new(2.0).tile(&dusk, 5, 0), []);
   }
 
   #[test]

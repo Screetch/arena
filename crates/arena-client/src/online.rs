@@ -36,8 +36,8 @@ use std::collections::{BTreeMap, VecDeque};
 use std::mem;
 
 use arena_protocol::{
-  Answer, Change, Client, Declined, Error, Hello, Member, Mode, REPEATS, Refusal, Server, Settings,
-  State, Steps, VERSION, Welcome,
+  Answer, Change, Client, Declined, Error, Hello, MapId, Member, Mode, REPEATS, Refusal, Server,
+  Settings, State, Steps, VERSION, Welcome,
 };
 use arena_sim::clip::Clip;
 use arena_sim::map::{FIRST, Map};
@@ -171,9 +171,6 @@ enum Arrival {
 struct Playing {
   /// The settings of the room, as the server gave them when the player entered it.
   settings: Settings,
-  /// The map of the world of the room, from its settings, on which the client predicts and shows
-  /// the world.
-  map: Map,
   /// The sequence of the last step of intents.
   sequence: u32,
   /// The intents of the last steps, the oldest first.
@@ -447,10 +444,9 @@ impl<T: Transport> Session<T> {
     seen && self.me().is_none()
   }
 
-  /// The map of the room of the player, from the settings that the server gave when he entered it,
-  /// while he is in a room.
+  /// The map of the room of the player, while he is in a room, as [`Playing::map`] says.
   pub(crate) fn map(&self) -> Option<Map> {
-    self.room().map(|(_, playing)| playing.map)
+    self.room().map(|(_, playing)| playing.map())
   }
 
   /// Says once whether the player entered a room since the last call.
@@ -608,8 +604,15 @@ impl Playing {
   /// The play of a player who entered the room of `settings`, which waits for its first state.
   fn new(settings: Settings) -> Self {
     let (sequence, recent, pending) = (0, None, VecDeque::new());
-    let map = settings.map.map().map_or(FIRST, |(_, map)| map);
-    Self { settings, map, sequence, recent, pending, seen: None, roster: Vec::new() }
+    Self { settings, sequence, recent, pending, seen: None, roster: Vec::new() }
+  }
+
+  /// The map of the room: the map of the last state that the client shows as the server decided
+  /// it, which follows each change of the map, or of the settings of the room before its first
+  /// state.
+  fn map(&self) -> Map {
+    let shown = self.seen.as_ref().map(|seen| seen.timeline.state().map());
+    shown.unwrap_or_else(|| map_of(self.settings.map))
   }
 
   fn step(&mut self, me: Id, intents: Intents, transport: &mut impl Transport) {
@@ -642,7 +645,7 @@ impl Playing {
         seen.veil.step(started.iter().any(wounded));
       }
       seen.forecast.age(shown.len() - 1);
-      seen.forecast.step(step, &foreseen, at);
+      seen.forecast.step(step, &foreseen, at, seen.predicted.map());
       seen.mourn(me);
     }
   }
@@ -658,7 +661,7 @@ impl Playing {
       return;
     }
     self.pending.retain(|&(sequence, _)| sequence > applied);
-    let mut predicted = World::from_state(self.map, shared.world.clone());
+    let mut predicted = World::from_state(map_of(shared.map), shared.world.clone());
     let mut replayed = Vec::new();
     for &(_, intents) in &self.pending {
       predicted.intend(me, intents);
@@ -668,12 +671,11 @@ impl Playing {
     if let Some(seen) = &mut self.seen {
       seen.predicted = predicted;
       seen.names.extend(names);
-      seen.forecast.hear(shared.world.step(), &shared.starts, &replayed);
+      seen.forecast.hear(shared.world.step(), &shared.starts, &replayed, seen.predicted.map());
       seen.timeline.take(shared);
     } else {
       let first = shared.starts.clone();
-      let (timeline, feed, veil) =
-        (Timeline::new(self.map, shared), Feed::default(), Veil::default());
+      let (timeline, feed, veil) = (Timeline::new(shared), Feed::default(), Veil::default());
       let forecast = Forecast::new(me);
       let notes = Notes::default();
       let mut seen = Seen { predicted, forecast, timeline, names, feed, notes, veil, death: None };
@@ -683,6 +685,12 @@ impl Playing {
       self.seen = Some(seen);
     }
   }
+}
+
+/// The map of `id`, or the first map for an id that the game does not hold, which no server of
+/// this version sends.
+fn map_of(id: MapId) -> Map {
+  id.map().map_or(FIRST, |(_, map)| map)
 }
 
 impl Seen {

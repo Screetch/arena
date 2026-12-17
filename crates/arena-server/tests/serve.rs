@@ -440,7 +440,7 @@ async fn a_create_with_a_setting_out_of_its_rules_is_declined_and_the_player_sta
     (Settings { limit: 5, ..given("Mine") }, Declined::Limit),
     (Settings { kills: 30, ..given("Mine") }, Declined::Kills),
     (Settings { score: 300, ..given("Mine") }, Declined::Score),
-    (Settings { map: MapId(1), ..given("Mine") }, Declined::Map),
+    (Settings { map: MapId(2), ..given("Mine") }, Declined::Map),
   ] {
     send(&mut one, &Client::Create(settings)).await;
     assert_eq!(received(&mut one).await, Server::Declined(refused));
@@ -1164,11 +1164,11 @@ fn lines(state: &State) -> Vec<Line> {
 }
 
 /// The creator kills the other player, then changes the mode of the room to each mode, then its map
-/// to the one that it plays already. Both players see the same state of each change, whose step
-/// logs its line first, and the kill of the creator stays. A change of the mode ends no round, so
-/// no pause plays, and a change of the map ends the round with no winner and starts a pause of 20
-/// seconds. In a mode of teams, the creator, who entered first, is red, and the other player blue,
-/// and in another mode no fighter has a team.
+/// to Dusk Valley. Both players see the same state of each change, which gives the map of the
+/// room, and whose step logs its line first, and the kill of the creator stays. A change of the
+/// mode ends no round, so no pause plays, and a change of the map ends the round with no winner and
+/// starts a pause of 20 seconds. In a mode of teams, the creator, who entered first, is red, and
+/// the other player blue, and in another mode no fighter has a team.
 #[tokio::test]
 async fn a_change_of_the_mode_or_of_the_map_by_the_creator_keeps_the_kills_and_splits_the_teams() {
   let address = started().await;
@@ -1184,14 +1184,20 @@ async fn a_change_of_the_mode_or_of_the_map_by_the_creator_keeps_the_kills_and_s
   send(&mut one, &Client::Intents(Steps { sequence: 2, intents: [firing; REPEATS] })).await;
   until(&mut one, |state| fighters(&state.shared)[&creator].kills == 1).await;
   let changes = [
-    (Change::Mode(Mode::TeamDeathMatch), Line::ChangedMode(creator), [RED, BLUE], 0),
-    (Change::Mode(Mode::LastManStanding), Line::ChangedMode(creator), [None, None], 0),
-    (Change::Mode(Mode::TeamDeathMatchNoRespawn), Line::ChangedMode(creator), [RED, BLUE], 0),
-    (Change::Mode(Mode::CaptureTheFlag), Line::ChangedMode(creator), [RED, BLUE], 0),
-    (Change::Mode(Mode::DeathMatch), Line::ChangedMode(creator), [None, None], 0),
-    (Change::Map(MapId(0)), Line::ChangedMap(creator), [None, None], 20),
+    (Change::Mode(Mode::TeamDeathMatch), Line::ChangedMode(creator), [RED, BLUE], 0, MapId(0)),
+    (Change::Mode(Mode::LastManStanding), Line::ChangedMode(creator), [None, None], 0, MapId(0)),
+    (
+      Change::Mode(Mode::TeamDeathMatchNoRespawn),
+      Line::ChangedMode(creator),
+      [RED, BLUE],
+      0,
+      MapId(0),
+    ),
+    (Change::Mode(Mode::CaptureTheFlag), Line::ChangedMode(creator), [RED, BLUE], 0, MapId(0)),
+    (Change::Mode(Mode::DeathMatch), Line::ChangedMode(creator), [None, None], 0, MapId(0)),
+    (Change::Map(MapId(1)), Line::ChangedMap(creator), [None, None], 20, MapId(1)),
   ];
-  for (change, line, teams, seconds) in changes {
+  for (change, line, teams, seconds, map) in changes {
     send(&mut one, &Client::Change(change)).await;
     let logged = move |state: &State| lines(state).contains(&line);
     let (first, second) = tokio::join!(until(&mut one, logged), until(&mut two, logged));
@@ -1202,6 +1208,7 @@ async fn a_change_of_the_mode_or_of_the_map_by_the_creator_keeps_the_kills_and_s
     assert_eq!(all[&creator].kills, 1, "{change:?}");
     assert_eq!(all.values().map(|fighter| fighter.team).collect::<Vec<_>>(), teams, "{change:?}");
     assert_eq!(first.shared.world.seconds_left(), seconds, "{change:?}");
+    assert_eq!(first.shared.map, map, "{change:?}");
   }
 }
 
@@ -1288,7 +1295,7 @@ async fn a_change_from_another_player_or_to_a_map_out_of_the_game_is_declined() 
   entered(&mut two, &Client::Join(RoomId(1))).await;
   send(&mut two, &Client::Change(Change::Mode(Mode::DeathMatch))).await;
   assert_eq!(told(&mut two).await, Server::Declined(Declined::NotCreator));
-  send(&mut one, &Client::Change(Change::Map(MapId(1)))).await;
+  send(&mut one, &Client::Change(Change::Map(MapId(2)))).await;
   assert_eq!(told(&mut one).await, Server::Declined(Declined::Map));
   for _ in 0..5 {
     assert_eq!(lines(&state(&mut one).await), []);

@@ -5,7 +5,7 @@
 
 use arena_protocol::{Change, Declined};
 use arena_sim::clip::{Clip, FPS};
-use arena_sim::map::FIRST;
+use arena_sim::map::{FIRST, Map};
 use arena_sim::moves::{Id, Intents, Key as Move, Team};
 use winit::keyboard::{Key, KeyCode, NamedKey, PhysicalKey};
 
@@ -230,7 +230,8 @@ impl<T: Transport> Play<T> {
   }
 
   /// The players of the room of the player, its creator first, with the player, the role that he
-  /// asked last, the mode and the limits of the room, and in a mode of teams the team of the next
+  /// asked last, the mode, the limits and the map of the room, and in a mode of teams the team of
+  /// the next
   /// rise of his fighter: the team that the next step asks, else the one of the world that the
   /// client predicts, while he is in a room.
   pub fn roster(&self) -> Option<Roster<'_>> {
@@ -244,6 +245,7 @@ impl<T: Transport> Play<T> {
       team: rising.filter(|_| mode.teams()),
       mode,
       limits,
+      map: self.map(),
     })
   }
 
@@ -414,6 +416,7 @@ impl<T: Transport> Play<T> {
     }
     self.stepped = steps;
     self.last = Some(now);
+    self.view.show(self.map());
     self.view.follow(self.camera);
     let frame = Frame { screen: self.view.size().map(f64::from), time: now % 1000.0, quality };
     let pointer = if self.over && !self.watching() {
@@ -512,8 +515,14 @@ impl<T: Transport> Play<T> {
   /// The width and the height in units of the map of the room of the player, which bounds the
   /// camera, or of the first map while he is in no room.
   fn level(&self) -> [f64; 2] {
-    let map = self.session.map().unwrap_or(FIRST);
+    let map = self.map();
     [map.width, map.height].map(f64::from)
+  }
+
+  /// The map of the room of the player, which the view shows, or the first map while he is in no
+  /// room.
+  fn map(&self) -> Map {
+    self.session.map().unwrap_or(FIRST)
   }
 
   /// The feet of the killer of the fighter of the player, while the fighter is down and its killer

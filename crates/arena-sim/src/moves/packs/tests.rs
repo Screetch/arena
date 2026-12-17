@@ -103,6 +103,7 @@ fn a_map_with_no_spot_places_heals_in_the_air() {
     height: 2000,
     blocks: &[Block { x: 0, y: 1800, width: 600, height: 200 }],
     ramps: &[],
+    ..FIRST
   };
   let mut world = world(NARROW, Placing::Spots, 1, None);
   let got = seconds(&mut world, 1).remove(0);
@@ -177,7 +178,7 @@ fn ledge(spot: i32) -> Map {
     Block { x: 690, y: spot + 25, width: 20, height: 2000 - spot - 25 },
     Block { x: 720, y: 1600, width: 280, height: 400 },
   ];
-  Map { width: 1000, height: 2000, blocks: blocks.leak(), ramps: &[] }
+  Map { width: 1000, height: 2000, blocks: blocks.leak(), ramps: &[], ..FIRST }
 }
 
 /// A fighter takes a pack that stands less than 40 from its feet in x, and over its feet by less
