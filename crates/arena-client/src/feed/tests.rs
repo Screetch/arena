@@ -284,11 +284,9 @@ const SHOTS: [Shot; 6] = [
 fn texts(block: &Block) -> Vec<(String, f64, f64, String, String)> {
   let piece = |piece: &super::Piece| {
     let Font { family, bold } = piece.font;
-    let family = match family {
-      Family::Arial => "Arial",
-      Family::SansSerif => "sans-serif",
-      Family::Verdana => "Verdana",
-    };
+    let names =
+      [(Family::Arial, "Arial"), (Family::SansSerif, "sans-serif"), (Family::Verdana, "Verdana")];
+    let family = names.iter().find(|(named, _)| *named == family).map_or("", |&(_, name)| name);
     let [red, green, blue] = piece.colour;
     let font = format!("{}{}px {family}", if bold { "bold " } else { "" }, piece.size);
     let [x, y] = piece.at;

@@ -88,6 +88,7 @@ impl SystemFont {
 
   fn face(&self, font: Font) -> &Face {
     let faces = match font.family {
+      Family::Monospace => return &self.mono,
       Family::Arial => &self.arial,
       Family::Verdana => &self.verdana,
       Family::SansSerif => &self.sans,
@@ -386,5 +387,14 @@ mod tests {
     assert_eq!(fault(&gone).as_deref(), Some("the file of the font Menlo-Bold cannot be read"));
     let text = holding("Menlo", true, text());
     assert_eq!(fault(&text).as_deref(), Some("the font Menlo-Bold is not valid"));
+  }
+
+  /// The monospace family writes in the bold monospace face of the cells, bold or not.
+  #[test]
+  fn the_monospace_family_writes_in_the_face_of_the_cells() {
+    let font = SystemFont::find().expect("the system holds its fonts");
+    let mono = Font { family: Family::Monospace, bold: false };
+    assert_eq!(font.text(mono), font.name());
+    assert!(font.write("~", mono, 9.0).mask.iter().any(|&coverage| coverage > 0));
   }
 }

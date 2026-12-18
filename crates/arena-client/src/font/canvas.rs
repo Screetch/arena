@@ -127,11 +127,13 @@ impl Writing for CanvasFont {
 /// The font of `size` pixels as a canvas names it.
 fn css(font: Font, size: f64) -> String {
   let family = match font.family {
-    Family::Arial => "Arial, Helvetica, sans-serif",
-    Family::Verdana => "Verdana, sans-serif",
-    Family::SansSerif => "sans-serif",
+    Family::Arial => "Arial, Helvetica, sans-serif".to_owned(),
+    Family::Verdana => "Verdana, sans-serif".to_owned(),
+    Family::SansSerif => "sans-serif".to_owned(),
+    Family::Monospace => format!("{}, monospace", NAMED.join(", ")),
   };
-  format!("{}{size}px {family}", if font.bold { "bold " } else { "" })
+  let bold = font.bold || font.family == Family::Monospace;
+  format!("{}{size}px {family}", if bold { "bold " } else { "" })
 }
 
 #[expect(

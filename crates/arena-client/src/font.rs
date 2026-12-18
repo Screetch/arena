@@ -39,6 +39,8 @@ pub enum Family {
   Verdana,
   /// The sans-serif font of the system.
   SansSerif,
+  /// The monospace font of the cells, in bold whatever the font asks.
+  Monospace,
 }
 
 /// The font of a text: its family, in bold or not.

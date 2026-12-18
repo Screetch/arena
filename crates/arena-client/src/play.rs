@@ -5,7 +5,7 @@
 
 use arena_protocol::{Change, Declined};
 use arena_sim::clip::{Clip, FPS};
-use arena_sim::map::{FIRST, Map};
+use arena_sim::map::{FIRST, Map, Scenery};
 use arena_sim::moves::{Id, Intents, Key as Move, Team};
 use winit::keyboard::{Key, KeyCode, NamedKey, PhysicalKey};
 
@@ -13,6 +13,7 @@ use crate::feed::Feed;
 use crate::halo::Halo;
 use crate::hit;
 use crate::hud::{self, Pointer, health};
+use crate::living::Living;
 use crate::lobby::{Asked, Hall};
 use crate::menu::{Quality, Roster};
 use crate::notes::Notes;
@@ -75,6 +76,8 @@ pub struct Shown {
   /// The characters of the world and of the bar of the life of the player, in the order that they
   /// cover each other, each fighter and the bar at the opacity of its fighter, and under the
   /// figure of each fighter of a team the halo of its team, also at the opacity of its fighter.
+  /// On Dusk Valley, the scenery that lives on the map lies over the stuck shots and under the
+  /// stains.
   pub sprites: Vec<Sprite>,
   /// The name of each fighter that the server named.
   pub names: Vec<Named>,
@@ -137,6 +140,8 @@ pub struct Play<T> {
   stepped: u32,
   /// Says whether the player holds Tab, which opens the board of the scores.
   tab: bool,
+  /// The scenery that lives on Dusk Valley, from the first step of the player on that map.
+  living: Option<Living>,
 }
 
 impl<T: Transport> Play<T> {
@@ -158,6 +163,7 @@ impl<T: Transport> Play<T> {
       was: Was::Away,
       stepped: 0,
       tab: false,
+      living: None,
     }
   }
 
@@ -426,7 +432,7 @@ impl<T: Transport> Play<T> {
     } else {
       None
     };
-    let (sprites, names) = (self.sprites(frame), self.names());
+    let (sprites, names) = (self.sprites(frame, now), self.names());
     let scene = self.session.scene();
     let veil = scene.as_ref().map_or(0.0, |scene| scene.veil);
     let death = scene.as_ref().and_then(|scene| scene.death);
@@ -459,13 +465,41 @@ impl<T: Transport> Play<T> {
     })
   }
 
-  /// Plays one step, in which the fighter aims at the point of the map under the pointer, the
+  /// Plays one step: the intents and the camera, as [`Play::steer`] says, then the scenery that
+  /// lives on the map, as [`Play::grow`] says.
+  fn step(&mut self) {
+    self.steer();
+    self.grow();
+  }
+
+  /// Moves the scenery that lives on the map of the room for one step, with the fighters that the
+  /// client shows, under the camera. Dusk Valley alone has such a scenery, which the client places
+  /// at its first step on that map, and which waits while another map plays.
+  fn grow(&mut self) {
+    let map = self.map();
+    if map.scenery != Scenery::Dusk {
+      return;
+    }
+    let [width, height] = self.view.shown();
+    let view = [self.camera[0], self.camera[1], width, height];
+    let movers: Vec<(Id, [f64; 2])> = self.session.scene().map_or_else(Vec::new, |scene| {
+      scene.fighters.iter().map(|(&id, fighter)| (id, [fighter.x, fighter.y])).collect()
+    });
+    let living = match self.living.take() {
+      Some(living) if *living.map() == map => living,
+      _ => Living::new(&map),
+    };
+    self.living.insert(living).step(view, movers);
+  }
+
+  /// Plays the intents of one step, in which the fighter aims at the point of the map under the
+  /// pointer, the
   /// pointer of the game plays the step of the fighter, and the camera moves a quarter of the way
   /// to the fighter, or to its killer while it is down and its killer plays. A spectator has no
   /// fighter to follow: the keys of a move move his camera by [`WATCH`] units at each step, in the
   /// bounds that [`watched`] gives, and his camera starts at the top left corner of the world. His
   /// intents aim at no point, since his view is the client's alone.
-  fn step(&mut self) {
+  fn steer(&mut self) {
     let scale = self.view.scale();
     self.intents.aim = if self.session.watching() {
       [0.0; 2]
@@ -536,7 +570,9 @@ impl<T: Transport> Play<T> {
     })
   }
 
-  fn sprites(&self, frame: Frame) -> Vec<Sprite> {
+  /// The sprites of the scene at `frame`, whose scenery that lives on the map moves with the wind
+  /// at `time` seconds.
+  fn sprites(&self, frame: Frame, time: f64) -> Vec<Sprite> {
     let Some(scene) = self.session.scene() else { return Vec::new() };
     let matrix = self.view.matrix();
     let [left, top] = self.camera;
@@ -551,6 +587,10 @@ impl<T: Transport> Play<T> {
     for shot in scene.stuck.iter().filter(|shot| near(shot.clip.x, shot.clip.y)) {
       drawn.extend(effect(shot.effect(), &shot.clip, matrix, frame));
     }
+    let mut sprites: Vec<Sprite> = drawn.drain(..).map(Sprite::Cells).collect();
+    let living = self.living.as_ref().filter(|living| *living.map() == self.map());
+    let (view, detail) = ([left, top, width, height], frame.quality.detail());
+    sprites.extend(living.map(|living| Sprite::Living(living.marks(view, time, detail))));
     let stamps = scene.drops.stamps().iter();
     for stamp in stamps.filter(|stamp| near(stamp.clip.x, stamp.clip.y)) {
       drawn.extend(effect(stamp.effect, &stamp.clip, matrix, frame));
@@ -561,7 +601,7 @@ impl<T: Transport> Play<T> {
     for taking in scene.takes.iter().filter(|taking| near(taking.clip.x, taking.clip.y)) {
       drawn.extend(pack(taking.pack.kind, &taking.clip, matrix, frame));
     }
-    let mut sprites: Vec<Sprite> = drawn.drain(..).map(Sprite::Cells).collect();
+    sprites.extend(drawn.drain(..).map(Sprite::Cells));
     for fighter in scene.fighters.values() {
       let opacity = fighter.opacity();
       let halo = Halo::of(fighter.team, [fighter.x, fighter.y], opacity, matrix);

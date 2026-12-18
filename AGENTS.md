@@ -163,7 +163,8 @@ the graphics, High, Medium or Low, which the client keeps for the whole session:
 draws at the quality that the player chose, in the native and in the web client. High draws each part of a frame of
 play. Medium measures each cell of a figure, of an effect, of a drop, of a pack, of the bar of life and of the pointer
 at 3 by 3 points in place of 4 by 4, and the figures cast no shadow. Low measures each cell at 2 by 2 points, the
-figures cast no shadow, and the word "HIT!" has no glow. In a busy fight, a frame at Medium does about 60 percent of the
+figures cast no shadow, and the word "HIT!" has no glow. On Dusk Valley, Medium draws no mist, and Low draws no mist and
+the grass of one column in two. In a busy fight, a frame at Medium does about 60 percent of the
 work of a frame at High on the processor, and a frame at Low about 30 percent. The quality changes only what the client
 draws, and never what it sends. It shows the players of the room, its creator first, with "(you)" after the name of the
 player, and the map and the full name of the mode of the room, as the last state of its world that the client shows
@@ -204,7 +205,17 @@ generator places so that each client draws the same ground. Behind Dusk Valley, 
 farthest first: a sky at dusk with its sun and its stars, clouds that drift by 5 units at each second of the time of the
 window, mountains, hills and a near ground, each at its own parallax. It measures each tile of 48 by 48 cells of a layer
 once for each zoom, keeps the last 40 of each layer, and measures at most 12 new tiles in a frame. The grey map draws
-no layer, and the quality of the graphics changes neither the ground nor the layers.
+no layer, and the quality of the graphics changes neither the ground nor the layers. On Dusk Valley, it also draws the
+scenery that lives on the map, in bold characters of the monospace font of the cells, 9 units high, after the ground and
+the stuck shots and before the stains, the packs, the halos and the fighters: the fog over the floor in 12 bands and its
+mist, four ponds on the floor with their bank, their dark water, their rows of water, their reeds, their splashes and
+their ripples, a tuft of grass each 3 units on each top of a solid part, the bushes and the leaves. The wind bends the
+grass, the reeds, the bushes and the leaves at rest at the time of the window. At each step, each fighter that the client
+shows kicks up the leaves near its feet when it runs or lands, and splashes a pond when it lands in it or wades through
+it. These marks are the client's alone: the world does not change, and the server holds and sends none of them. A hash
+of the scenery takes the sine rounded to the nearest number, as a browser gives it, so each client places the same
+scenery. A frame writes on the processor only a character that the client does not hold yet, and the graphics adapter
+places each character and stretches each plain rectangle of one pixel. The grey map draws no such scenery.
 It draws the world of the server as characters, with the name of each
 fighter over its figure, under the figure of each fighter of a team, in the three modes of teams, a halo of the colour
 of its team, a disc that fades from its middle to its edge, at the opacity of its fighter, which the graphics adapter
