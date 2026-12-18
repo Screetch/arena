@@ -182,7 +182,7 @@ fn spread(cells: &[[f32; 4]], columns: u16, rows: usize, at: [usize; 2]) -> f64 
 }
 
 /// A noise from 0 to 1 at the point (x, y).
-fn hash(x: f64, y: f64) -> f64 {
+pub(crate) fn hash(x: f64, y: f64) -> f64 {
   let wave = sin(x * 12.9898 + y * 78.233) * 43758.5453;
   wave - wave.floor()
 }
@@ -331,6 +331,11 @@ impl Grid {
     self.cell
   }
 
+  /// The side of a cell, in units of the world.
+  pub fn unit(&self) -> f64 {
+    f64::from(self.cell) / self.scale
+  }
+
   /// The side of a tile, in units of the world.
   pub fn span(&self) -> f64 {
     f64::from(TILE) * f64::from(self.cell) / self.scale
@@ -340,7 +345,7 @@ impl Grid {
   /// row by row. Each cell keeps the mean colour and the cover of 4 by 4 points of `ground`.
   pub(crate) fn tile(&self, ground: &Ground, column: u16, row: u16) -> Vec<Glyph> {
     let map = ground.map();
-    let step = f64::from(self.cell) / self.scale / 4.0;
+    let step = self.unit() / 4.0;
     let (left, top) = (f64::from(column) * self.span(), f64::from(row) * self.span());
     let near = |[x, y]: [i32; 2], [right, bottom]: [i32; 2]| {
       f64::from(x) < left + self.span()
@@ -407,7 +412,7 @@ fn paint(blocks: &[Block], ramps: &[Ramp], [x, y]: [f64; 2]) -> Option<[u8; 3]> 
   reason = "a cell keeps its sums in f32, and a colour that falls on a half rounds as that precision \\
             gives it"
 )]
-fn single(value: f64) -> f32 {
+pub(crate) fn single(value: f64) -> f32 {
   value as f32
 }
 

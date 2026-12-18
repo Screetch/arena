@@ -56,6 +56,11 @@ impl View {
     self.map = map;
   }
 
+  /// The top left corner of the view, in units of the world.
+  pub fn corner(&self) -> [f64; 2] {
+    [self.left, self.top]
+  }
+
   /// The size of the window, in pixels.
   pub fn size(&self) -> [u32; 2] {
     self.size

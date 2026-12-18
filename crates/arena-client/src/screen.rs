@@ -2,6 +2,9 @@
 
 use std::collections::HashMap;
 
+use arena_sim::map::Scenery;
+
+use crate::backdrop::Behind;
 use crate::cells::{BACK, Glyph, Grid, Ground, TILE};
 use crate::creation::Creation;
 use crate::creation::alone;
@@ -38,6 +41,8 @@ pub struct Screen<G> {
   painter: Painter<G>,
   /// The ground of the map of the kept tiles.
   ground: Option<Ground>,
+  /// The tiles of the layers behind Dusk Valley.
+  behind: Behind,
   /// The grid of the kept tiles.
   grid: Option<Grid>,
   glyphs: HashMap<(u16, u16), Vec<Glyph>>,
@@ -159,6 +164,7 @@ impl<G: Glyphs + Writing> Screen<G> {
     Self {
       painter,
       ground: None,
+      behind: Behind::default(),
       grid,
       glyphs,
       kept,
@@ -275,6 +281,10 @@ impl<G: Glyphs + Writing> Screen<G> {
     over: &[(Tile, [i32; 2])],
     target: &wgpu::TextureView,
   ) {
+    let behind = match view.map().scenery {
+      Scenery::Grey => Vec::new(),
+      Scenery::Dusk => self.behind.tiles(&mut self.painter, view, shown.time),
+    };
     let spots = self.ground(view);
     let mut baked: Vec<(Tile, [i32; 2])> = Vec::new();
     for sprite in &shown.sprites {
@@ -306,6 +316,9 @@ impl<G: Glyphs + Writing> Screen<G> {
         kept.and_then(|kept| kept.tile.as_ref()).map(|tile| (tile, spot.origin))
       })
       .collect();
+    let behind = (behind.iter())
+      .filter_map(|&(layer, at, origin)| self.behind.tile(layer, at).map(|tile| (tile, origin)));
+    tiles.splice(0..0, behind);
     tiles.extend(baked.iter().chain(over).map(|(tile, origin)| (tile, *origin)));
     self.painter.paint(target, view.size(), BACK, &tiles);
     while self.kept.len() > 2 * spots.len() {
@@ -1805,6 +1818,27 @@ mod tests {
     view.show(EMPTY);
     let emptied = gpu.painted([320, 200], |target| screen.draw(&view, &Shown::default(), target));
     assert!(emptied.iter().all(|pixel| *pixel == BACK));
+  }
+
+  /// Dusk Valley draws its sky behind the map, so no cell over the solid parts shows the back,
+  /// while the grey map shows its plain back there.
+  #[test]
+  fn dusk_valley_draws_its_layers_behind_the_map_and_the_grey_map_draws_none() {
+    let gpu = Gpu::held();
+    let mut screen = Screen::new(gpu.painter());
+    let shown = Shown { time: 1.0, ..Shown::default() };
+    let open = |pixels: &[[u8; 4]]| -> Vec<[u8; 4]> {
+      (pixels.iter().enumerate())
+        .filter(|&(at, _)| at % 320 >= 16 && at / 320 < 180)
+        .map(|(_, pixel)| *pixel)
+        .collect()
+    };
+    let grey = View::new(&FIRST, [320, 200]);
+    let plain = gpu.painted([320, 200], |target| screen.draw(&grey, &shown, target));
+    assert!(open(&plain).iter().all(|pixel| *pixel == [43, 47, 58, 255]));
+    let dusk = View::new(&DUSK, [320, 200]);
+    let sky = gpu.painted([320, 200], |target| screen.draw(&dusk, &shown, target));
+    assert!(open(&sky).iter().all(|pixel| *pixel != [43, 47, 58, 255]));
   }
 
   #[test]
