@@ -13,7 +13,7 @@ use crate::feed::Feed;
 use crate::halo::Halo;
 use crate::hit;
 use crate::hud::{self, Pointer, health};
-use crate::living::Living;
+use crate::living::{Living, Piece};
 use crate::lobby::{Asked, Hall};
 use crate::menu::{Quality, Roster};
 use crate::notes::Notes;
@@ -570,6 +570,27 @@ impl<T: Transport> Play<T> {
     })
   }
 
+  /// The scenery that lives on the map, `living`, under the camera at `time` seconds and at the
+  /// quality of `frame`, with the figure of each fighter of `scene` that a pond reflects.
+  fn grown(&self, living: &Living, scene: &Scene<'_>, frame: Frame, time: f64) -> Sprite {
+    let [left, top] = self.camera;
+    let [width, height] = self.view.shown();
+    let fighters: Vec<_> = scene.fighters.values().collect();
+    let people: Vec<([f64; 2], f64)> =
+      fighters.iter().map(|fighter| ([fighter.x, fighter.y], fighter.opacity())).collect();
+    let pieces = living.marks([left, top, width, height], time, frame.quality.detail(), &people);
+    let matrix = self.view.matrix();
+    let figures = (fighters.iter().enumerate())
+      .map(|(at, fighter)| {
+        let shown =
+          pieces.iter().any(|piece| matches!(piece, Piece::Reflection(one) if one.person == at));
+        let feet = mul(matrix, [1.0, 0.0, 0.0, 1.0, fighter.x + FEET[0], fighter.y + FEET[1]]);
+        shown.then(|| figure(fighter.figure(), feet, frame)).flatten()
+      })
+      .collect();
+    Sprite::Living { pieces, figures }
+  }
+
   /// The sprites of the scene at `frame`, whose scenery that lives on the map moves with the wind
   /// at `time` seconds.
   fn sprites(&self, frame: Frame, time: f64) -> Vec<Sprite> {
@@ -589,8 +610,7 @@ impl<T: Transport> Play<T> {
     }
     let mut sprites: Vec<Sprite> = drawn.drain(..).map(Sprite::Cells).collect();
     let living = self.living.as_ref().filter(|living| *living.map() == self.map());
-    let (view, detail) = ([left, top, width, height], frame.quality.detail());
-    sprites.extend(living.map(|living| Sprite::Living(living.marks(view, time, detail))));
+    sprites.extend(living.map(|living| self.grown(living, &scene, frame, time)));
     let stamps = scene.drops.stamps().iter();
     for stamp in stamps.filter(|stamp| near(stamp.clip.x, stamp.clip.y)) {
       drawn.extend(effect(stamp.effect, &stamp.clip, matrix, frame));

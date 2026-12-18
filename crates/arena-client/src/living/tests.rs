@@ -127,6 +127,7 @@ fn line(piece: &Piece) -> String {
       let opacity = fill.opacity;
       format!("R {x:.6} {y:.6} {width:.6} {height:.6} {red} {green} {blue} {opacity:.6}")
     }
+    Piece::Reflection(one) => format!("M {} {:.6} {:.6}", one.person, one.opacity, one.sway),
   }
 }
 
@@ -138,6 +139,7 @@ fn summary(pieces: &[Piece]) -> (usize, String, String, Vec<(usize, String)>) {
     let [x, y] = match piece {
       Piece::Letter(letter) => letter.at,
       Piece::Fill(fill) => [fill.rect[0], fill.rect[1]],
+      Piece::Reflection(one) => one.edge[0],
     };
     (across, down) = (across + x, down + y);
   }
@@ -353,14 +355,14 @@ const MARKS: [([f64; 4], f64, u8, Summary<'static>); 7] = [
 fn the_marks_of_the_scenery_follow_the_view_the_time_and_the_quality() {
   let living = Living::new(&DUSK);
   for (view, time, level, want) in MARKS {
-    let pieces = living.marks(view, time, quality(level).detail());
+    let pieces = living.marks(view, time, quality(level).detail(), &[]);
     assert_summary(&pieces, want, &format!("{view:?} at {time} s, quality {level}"));
   }
 }
 
 /// The marks of the scenery after the steps of fighters under [`VIEW`], at 5 seconds and at High.
 fn marked(living: &Living) -> Vec<Piece> {
-  living.marks(VIEW, 5.0, Quality::High.detail())
+  living.marks(VIEW, 5.0, Quality::High.detail(), &[])
 }
 
 /// A fighter that runs kicks up the leaves near its feet, which fly, turn and land again.
@@ -649,10 +651,94 @@ fn a_pond_ends_at_a_gap_and_a_bush_stops_at_its_water() {
 #[test]
 fn a_ripple_out_of_the_view_shows_nothing() {
   let living = played(&DUSK, pond, 20);
-  let marks = living.marks([1000.0, 1700.0, 200.0, 200.0], 5.0, Quality::High.detail());
+  let marks = living.marks([1000.0, 1700.0, 200.0, 200.0], 5.0, Quality::High.detail(), &[]);
   let rings = marks.iter().filter(
     |piece| matches!(piece, Piece::Letter(letter) if ['(', ')', 'o'].contains(&letter.character)),
   );
   assert_eq!(rings.count(), 0);
   assert!(!living.ripples.is_empty());
+}
+
+/// The reflection of each fighter near a pond, as a line: its fighter, its opacity, its sway, the
+/// count of the points of its edge, and five of them.
+fn reflected(pieces: &[Piece]) -> Vec<String> {
+  let point = |[x, y]: [f64; 2]| format!("{x:.6},{y:.6}");
+  (pieces.iter())
+    .filter_map(|piece| match piece {
+      Piece::Reflection(one) => Some(one),
+      _ => None,
+    })
+    .map(|one| {
+      let (edge, count) = (&one.edge, one.edge.len());
+      let picked = [0, 1, count / 2, count - 2, count - 1].map(|at| point(edge[at]));
+      assert_eq!(one.floor.to_bits(), 1800.0_f64.to_bits());
+      format!("{} {:.6} {:.6} {count} {}", one.person, one.opacity, one.sway, picked.join(" "))
+    })
+    .collect()
+}
+
+/// A fighter near a pond shows its reflection there, fainter as it rises, up to 160 units over the
+/// floor and down to 8 units under it, and a pond out of the view or far from a fighter shows none.
+#[test]
+fn a_fighter_near_a_pond_shows_its_reflection_in_its_water() {
+  let living = Living::new(&DUSK);
+  let near = living.marks(
+    VIEW,
+    12.5,
+    Quality::High.detail(),
+    &[
+      ([550.0, 1800.0], 1.0),
+      ([500.0, 1700.0], 0.5),
+      ([380.0, 1650.0], 1.0),
+      ([690.0, 1808.0], 1.0),
+      ([690.0, 1809.0], 1.0),
+      ([900.0, 1800.0], 1.0),
+      ([1450.0, 1760.0], 1.0),
+      ([1600.0, 1641.0], 1.0),
+      ([1600.0, 1640.0], 1.0),
+      ([3000.0, 1800.0], 1.0),
+    ],
+  );
+  assert_eq!(
+    reflected(&near),
+    [
+      "0 0.500000 -0.441371 78 400.000000,1800.000000 400.000000,1800.000000 552.000000,1842.094543 700.000000,1800.000000 700.000000,1800.000000",
+      "1 0.093750 -0.504365 78 400.000000,1800.000000 400.000000,1800.000000 552.000000,1842.094543 700.000000,1800.000000 700.000000,1800.000000",
+      "2 0.031250 -0.878996 78 400.000000,1800.000000 400.000000,1800.000000 552.000000,1842.094543 700.000000,1800.000000 700.000000,1800.000000",
+      "3 0.500000 0.609102 78 400.000000,1800.000000 400.000000,1800.000000 552.000000,1842.094543 700.000000,1800.000000 700.000000,1800.000000",
+      "6 0.375000 0.987988 88 1400.000000,1800.000000 1400.000000,1800.000000 1572.000000,1837.535450 1740.000000,1800.000000 1740.000000,1800.000000",
+      "7 0.003125 1.401157 88 1400.000000,1800.000000 1400.000000,1800.000000 1572.000000,1837.535450 1740.000000,1800.000000 1740.000000,1800.000000",
+      "8 0.000000 1.401157 88 1400.000000,1800.000000 1400.000000,1800.000000 1572.000000,1837.535450 1740.000000,1800.000000 1740.000000,1800.000000",
+    ]
+  );
+  let view = [2400.0, 1100.0, 1600.0, 1000.0];
+  let far = living.marks(
+    view,
+    3.25,
+    Quality::Low.detail(),
+    &[([2700.0, 1790.0], 0.8), ([3300.0, 1800.0], 1.0)],
+  );
+  assert_eq!(
+    reflected(&far),
+    [
+      "0 0.375000 -1.339070 78 2620.000000,1800.000000 2620.000000,1800.000000 2772.000000,1839.108146 2920.000000,1800.000000 2920.000000,1800.000000",
+      "1 0.500000 0.461295 98 3240.000000,1800.000000 3240.000000,1800.000000 3432.000000,1836.657842 3620.000000,1800.000000 3620.000000,1800.000000",
+    ]
+  );
+  let away = living.marks(
+    [2000.0, 1100.0, 1600.0, 1000.0],
+    3.25,
+    Quality::High.detail(),
+    &[([1700.0, 1800.0], 1.0)],
+  );
+  assert_eq!(reflected(&away), Vec::<String>::new());
+  let first =
+    near.iter().find(|piece| matches!(piece, Piece::Reflection(_))).expect("a reflection");
+  let want = (
+    1,
+    "400.000000".to_owned(),
+    "1800.000000".to_owned(),
+    vec![(0, "M 0 0.500000 -0.441371".to_owned())],
+  );
+  assert_eq!(summary(std::slice::from_ref(first)), want);
 }

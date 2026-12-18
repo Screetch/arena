@@ -75,8 +75,13 @@ pub enum Sprite {
   Cells(Drawn),
   /// The halo of the team of a fighter.
   Halo(Halo),
-  /// The marks of the scenery that lives on the map, in units of the map, in their order.
-  Living(Vec<Piece>),
+  /// The scenery that lives on the map.
+  Living {
+    /// Its marks, in units of the map, in their order.
+    pieces: Vec<Piece>,
+    /// The figure of each fighter that the marks were given, when a reflection shows it.
+    figures: Vec<Option<Drawn>>,
+  },
 }
 
 /// The screen on which a frame draws characters: its size, its time and the quality of its
