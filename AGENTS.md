@@ -200,7 +200,11 @@ It draws the map that its room plays, from the settings of the room until its
 first state, then from each state of its world that it shows, so a change of the map draws the new map in the next
 frame after the server gives it, with no tile of the old one: the grey map in grey stone on a plain back of `#2b2f3a`,
 and Dusk Valley in earth, with its top, its band of humus, its spots, its stones and its roots, which a seeded
-generator places so that each client draws the same ground.
+generator places so that each client draws the same ground. Behind Dusk Valley, it draws five layers in characters, the
+farthest first: a sky at dusk with its sun and its stars, clouds that drift by 5 units at each second of the time of the
+window, mountains, hills and a near ground, each at its own parallax. It measures each tile of 48 by 48 cells of a layer
+once for each zoom, keeps the last 40 of each layer, and measures at most 12 new tiles in a frame. The grey map draws
+no layer, and the quality of the graphics changes neither the ground nor the layers.
 It draws the world of the server as characters, with the name of each
 fighter over its figure, under the figure of each fighter of a team, in the three modes of teams, a halo of the colour
 of its team, a disc that fades from its middle to its edge, at the opacity of its fighter, which the graphics adapter

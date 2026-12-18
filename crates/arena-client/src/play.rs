@@ -100,6 +100,8 @@ pub struct Shown {
   pub pointer: Option<Drawn>,
   /// The quality of the graphics of the frame, at which the screen draws the counter of the hits.
   pub quality: Quality,
+  /// The time of the window in seconds, at which the clouds behind Dusk Valley drift.
+  pub time: f64,
 }
 
 /// What the player was at a step.
@@ -437,7 +439,7 @@ impl<T: Transport> Play<T> {
     let scores = self.session.board().zip(self.session.tally()).map(|(board, tally)| {
       if open || board.pause > 0 { Scores::Open(board) } else { Scores::Shut(tally) }
     });
-    Shown { sprites, names, veil, down, hit, feed, scores, notes, pointer, quality }
+    Shown { sprites, names, veil, down, hit, feed, scores, notes, pointer, quality, time: now }
   }
 
   /// The steps of the world that the last frame played.

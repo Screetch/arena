@@ -4,6 +4,7 @@
 //! of the fighter and of its effects under it, and shows one character of [`cells::RAMP`], with
 //! its colour and its opacity.
 
+mod backdrop;
 pub mod cells;
 pub mod creation;
 mod down;
