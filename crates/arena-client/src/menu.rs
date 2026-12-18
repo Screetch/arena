@@ -197,12 +197,13 @@ impl Quality {
   /// What a frame draws at this quality. High draws each part, and measures each cell of a clip at
   /// 4 by 4 points. Medium measures each cell at 3 by 3 points and drops the shadows of the filters
   /// of the clips. Low measures each cell at 2 by 2 points, and drops these shadows and the glow of
-  /// the word of the counter of the hits.
+  /// the word of the counter of the hits. On Dusk Valley, High and Medium draw the grass of each
+  /// column and Low of one column in two, and only High draws the mist.
   pub(crate) const fn detail(self) -> Detail {
     match self {
-      Self::High => Detail { points: 4, shadows: true, glow: true },
-      Self::Medium => Detail { points: 3, shadows: false, glow: true },
-      Self::Low => Detail { points: 2, shadows: false, glow: false },
+      Self::High => Detail { points: 4, shadows: true, glow: true, grass: 1, mist: true },
+      Self::Medium => Detail { points: 3, shadows: false, glow: true, grass: 1, mist: false },
+      Self::Low => Detail { points: 2, shadows: false, glow: false, grass: 2, mist: false },
     }
   }
 }
@@ -216,6 +217,10 @@ pub(crate) struct Detail {
   pub(crate) shadows: bool,
   /// Says whether the word of the counter of the hits glows.
   pub(crate) glow: bool,
+  /// The columns of the grass of Dusk Valley for each column that shows.
+  pub(crate) grass: usize,
+  /// Says whether the mist of Dusk Valley shows over its fog.
+  pub(crate) mist: bool,
 }
 
 impl Default for Options {

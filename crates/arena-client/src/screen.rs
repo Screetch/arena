@@ -14,6 +14,7 @@ use crate::font::{Family, Font, Glyphs, PAD, Writing, Written};
 use crate::halo::Halo;
 use crate::hit;
 use crate::hud;
+use crate::living::{self, Baseline, Fill, Letter, Piece};
 use crate::lobby::{Hall, Lobby};
 use crate::login::{Login, placed};
 use crate::menu::{Figure, Menu, Options, Quality, Roster};
@@ -77,6 +78,12 @@ pub struct Screen<G> {
   /// The texture of the halo of each team at full opacity, drawn for the size of the halos that
   /// showed last.
   halos: Vec<(Halo, Tile)>,
+  /// The texture of each character of the scenery that lives on the map, by its character, its
+  /// colour and the bits of its size, with the character as its font wrote it, for the size of the
+  /// last frame.
+  letters: HashMap<(char, [u8; 3], u64), Writ>,
+  /// A texture of one pixel of each colour of the plain rectangles of that scenery.
+  fills: HashMap<[u8; 3], Tile>,
 }
 
 /// What the figure of a card of the menu is drawn for: its matrix from its units to pixels, the
@@ -181,6 +188,8 @@ impl<G: Glyphs + Writing> Screen<G> {
       names,
       figures,
       halos,
+      letters: HashMap::new(),
+      fills: HashMap::new(),
     }
   }
 
@@ -291,6 +300,7 @@ impl<G: Glyphs + Writing> Screen<G> {
       match sprite {
         Sprite::Cells(drawn) => baked.extend(self.sprite(drawn)),
         Sprite::Halo(halo) => baked.push(self.halo(halo)),
+        Sprite::Living(pieces) => baked.extend(self.living(view, pieces)),
       }
     }
     let mut names = HashMap::new();
@@ -508,6 +518,64 @@ impl<G: Glyphs + Writing> Screen<G> {
     });
     let corner = [halo.rect[0], halo.rect[1]].map(|at| pixel(at.round()));
     (self.halos[at].1.faded(halo.opacity), corner)
+  }
+
+  /// The textures of the marks of the scenery that lives on the map, `pieces`, on `view`, in their
+  /// order, each with the pixel of its top left corner. Each character is a texture that the
+  /// screen draws once for each size, and each plain rectangle a texture of one pixel that the
+  /// graphics adapter stretches, so a frame draws on the processor only a character that it does
+  /// not hold yet.
+  fn living(&mut self, view: &View, pieces: &[Piece]) -> Vec<(Tile, [i32; 2])> {
+    let (matrix, size) = (view.matrix(), living::CELL * view.scale());
+    self.letters.retain(|&(_, _, bits), _| bits == size.to_bits());
+    let mut tiles = Vec::with_capacity(pieces.len());
+    for piece in pieces {
+      match piece {
+        Piece::Fill(fill) => tiles.extend(self.fill(matrix, fill)),
+        Piece::Letter(letter) => tiles.push(self.letter(matrix, size, letter)),
+      }
+    }
+    tiles
+  }
+
+  /// The texture of `letter` in the bold monospace font of the cells of `size` pixels, at its
+  /// opacity, centred on its x, with the line of its em box that its baseline names at its y, as
+  /// `matrix` takes it to the pixels of the window, with the pixel of its top left corner.
+  fn letter(&mut self, matrix: [f64; 6], size: f64, letter: &Letter) -> (Tile, [i32; 2]) {
+    let painter = &self.painter;
+    let key = (letter.character, letter.colour, size.to_bits());
+    let (tile, written) = &*self.letters.entry(key).or_insert_with(|| {
+      let font = Font { family: Family::Monospace, bold: true };
+      let (text, at, anchor) = (letter.character.to_string(), [0.0; 2], Anchor::Top);
+      let line = Line { text, at, font, size, colour: letter.colour, anchor };
+      writ(painter, &line, size, None)
+    });
+    let [x, y] = [matrix[0] * letter.at[0] + matrix[4], matrix[3] * letter.at[1] + matrix[5]];
+    let top = match letter.baseline {
+      Baseline::Middle => y - size / 2.0,
+      Baseline::Bottom => y - size,
+    };
+    let corner = [x - written.width / 2.0 - written.origin[0], top - written.origin[1]];
+    (tile.faded(letter.opacity), corner.map(|at| pixel(at.round())))
+  }
+
+  /// The texture of `fill` at its opacity, as `matrix` takes it to whole pixels of the window, with
+  /// the pixel of its top left corner, or none when it covers no pixel.
+  fn fill(&mut self, matrix: [f64; 6], fill: &Fill) -> Option<(Tile, [i32; 2])> {
+    let [x, y, width, height] = fill.rect;
+    let [left, right] = [x, x + width].map(|at| (matrix[0] * at + matrix[4]).round());
+    let [top, bottom] = [y, y + height].map(|at| (matrix[3] * at + matrix[5]).round());
+    let size = [whole(right - left), whole(bottom - top)];
+    if size.contains(&0) {
+      return None;
+    }
+    let painter = &self.painter;
+    let tile = self.fills.entry(fill.colour).or_insert_with(|| {
+      let mut picture = Picture::new([1, 1], 1.0, [0.0; 2]);
+      picture.fill([0.0, 0.0, 1.0, 1.0], fill.colour);
+      painter.picture(&picture)
+    });
+    Some((tile.stretched(size).faded(fill.opacity), [pixel(left), pixel(top)]))
   }
 
   /// The textures of the characters of `drawn`, each with the pixel of its top left corner: its
@@ -2233,5 +2301,47 @@ mod tests {
     let (parts, pixels): (Vec<usize>, Vec<u32>) = counts.into_iter().unzip();
     assert_eq!(parts, [3, 0, 23, 0, 1, 5, 1, 1]);
     assert_eq!(pixels, [1_164, 0, 6_515, 0, 81, 2_215, 914, 914]);
+  }
+
+  /// The scenery that lives on the map draws each plain rectangle stretched from one pixel of its
+  /// colour at its opacity, and no rectangle that covers no pixel, and each character from a glyph
+  /// that the screen writes once for each character, colour and size, centred on its x, with the
+  /// middle or the bottom of its em box at its y.
+  #[test]
+  fn the_scenery_draws_its_fills_and_its_characters_from_the_glyphs_that_it_holds() {
+    use crate::living::{Baseline, Fill, Letter, Piece};
+    let gpu = Gpu::held();
+    let mut screen = Screen::new(gpu.painter());
+    let (colour, green) = ([200, 100, 0], [0, 255, 0]);
+    let fill = |rect, opacity| Piece::Fill(Fill { rect, colour, opacity });
+    let letter = |at, baseline| {
+      Piece::Letter(Letter { character: '~', at, colour: green, opacity: 1.0, baseline })
+    };
+    let pieces = vec![
+      fill([10.0, 20.0, 30.6, 9.6], 0.5),
+      fill([60.0, 20.0, 0.2, 5.0], 1.0),
+      letter([100.0, 50.0], Baseline::Middle),
+      letter([120.0, 50.0], Baseline::Bottom),
+    ];
+    let shown = Shown { sprites: vec![Sprite::Living(pieces)], ..Shown::default() };
+    let view = View::new(&EMPTY, [1600, 1000]);
+    let pixels = gpu.painted([1600, 1000], |target| screen.draw(&view, &shown, target));
+    let at = |x: usize, y: usize| pixels[y * 1600 + x];
+    let back = [43, 47, 58, 255];
+    let half = at(10, 20);
+    assert!((121..=122).contains(&half[0]) && (73..=74).contains(&half[1]), "{half:?}");
+    assert_eq!((at(40, 29), at(41, 20), at(10, 30), at(60, 20)), (half, back, back, back));
+    assert_eq!((at(98, 46), at(118, 41), at(99, 46)), ([0, 255, 0, 255], [0, 255, 0, 255], back));
+    assert_eq!(
+      screen.letters.keys().copied().collect::<Vec<_>>(),
+      [('~', green, 9.0_f64.to_bits())]
+    );
+    let wide = View::new(&EMPTY, [3200, 2000]);
+    gpu.painted([3200, 2000], |target| screen.draw(&wide, &shown, target));
+    assert_eq!(
+      screen.letters.keys().copied().collect::<Vec<_>>(),
+      [('~', green, 18.0_f64.to_bits())]
+    );
+    assert_eq!(screen.fills.len(), 1);
   }
 }

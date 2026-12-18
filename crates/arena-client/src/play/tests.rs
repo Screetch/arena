@@ -113,7 +113,7 @@ impl Transport for Tape {
 fn a_play_shows_the_map_alone_until_the_server_gives_its_fighter() {
   let (mut play, net) = online([1600, 1000]);
   play_steps(&mut play, &net, 2);
-  assert_eq!((play.sprites(HIGH), play.names()), (vec![], vec![]));
+  assert_eq!((play.sprites(HIGH, 0.0), play.names()), (vec![], vec![]));
   assert_eq!((play.connected(), play.title().as_str()), (true, "arena: connected"));
   play_steps(&mut play, &net, 1);
   let (mine, theirs) = (fighter(&play), net.borrow_mut().world().fighters()[&Id(1)].clone());
@@ -752,7 +752,7 @@ fn measured(shown: &Shown) -> u64 {
 fn characters<'a>(sprites: &'a [Sprite]) -> Vec<&'a Drawn> {
   let drawn = |sprite: &'a Sprite| match sprite {
     Sprite::Cells(drawn) => Some(drawn),
-    Sprite::Halo(_) => None,
+    Sprite::Halo(_) | Sprite::Living(_) => None,
   };
   sprites.iter().filter_map(drawn).collect()
 }
@@ -1142,7 +1142,7 @@ fn the_line_of_the_score_follows_the_server_and_the_win_of_a_team_shows_its_note
 fn halos(shown: &Shown) -> Vec<(Team, f64)> {
   let halo = |sprite: &Sprite| match sprite {
     Sprite::Halo(halo) => Some((halo.team, halo.opacity)),
-    Sprite::Cells(_) => None,
+    Sprite::Cells(_) | Sprite::Living(_) => None,
   };
   shown.sprites.iter().filter_map(halo).collect()
 }
@@ -1174,7 +1174,8 @@ fn the_halo_of_each_fighter_follows_its_team_under_its_figure_in_a_mode_of_teams
   assert_eq!(halos(&teams), [(Team::Red, 1.0), (Team::Blue, 1.0)]);
   let kind = |sprite: &Sprite| match sprite {
     Sprite::Halo(_) => Some("halo"),
-    Sprite::Cells(drawn) => (drawn.look == FIGURE).then_some("figure"),
+    Sprite::Cells(drawn) if drawn.look == FIGURE => Some("figure"),
+    _ => None,
   };
   let kinds: Vec<_> = teams.sprites.iter().filter_map(kind).collect();
   assert_eq!(kinds, ["halo", "figure", "halo", "figure"]);
@@ -1449,4 +1450,23 @@ fn a_spectator_sees_no_veil_no_hit_no_death_and_no_kill_and_zooms_and_opens_the_
   assert!(give(&mut play, &tab, false));
   seen.push(opened(&mut play));
   assert_eq!(seen, [Some(false), Some(true), Some(false), Some(true), Some(false)]);
+}
+
+/// On Dusk Valley, a frame shows the scenery that lives on the map first, over the stuck shots,
+/// which the client places at its first step on that map and keeps while another map plays, and
+/// the grey map shows none.
+#[test]
+fn a_frame_on_dusk_valley_shows_the_scenery_that_lives_on_the_map() {
+  let (mut play, net) = joined([1600, 1000]);
+  let living = |play: &Play<End>| {
+    let sprites = play.sprites(HIGH, 0.0);
+    matches!(sprites.first(), Some(Sprite::Living(pieces)) if !pieces.is_empty())
+  };
+  assert!(!living(&play) && play.living.is_none());
+  for (id, map) in [(1, arena_sim::map::DUSK), (0, FIRST), (1, arena_sim::map::DUSK)] {
+    play.change(arena_protocol::Change::Map(arena_protocol::MapId(id)));
+    play_steps(&mut play, &net, 30);
+    assert_eq!((play.map(), living(&play)), (map, map != FIRST), "{map:?}");
+    assert!(play.living.is_some());
+  }
 }

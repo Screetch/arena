@@ -9,6 +9,7 @@ use libm::{cos, sin};
 
 use crate::cells::{Glyph, Look, Patch};
 use crate::halo::Halo;
+use crate::living::Piece;
 use crate::menu::Quality;
 use crate::sample::{Matrix, mul, sample};
 use crate::shapes::shapes;
@@ -74,6 +75,8 @@ pub enum Sprite {
   Cells(Drawn),
   /// The halo of the team of a fighter.
   Halo(Halo),
+  /// The marks of the scenery that lives on the map, in units of the map, in their order.
+  Living(Vec<Piece>),
 }
 
 /// The screen on which a frame draws characters: its size, its time and the quality of its

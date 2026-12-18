@@ -292,8 +292,8 @@ fn ramp(from: f64, to: f64, value: f64) -> f64 {
 }
 
 /// A noise from 0 to 1 at `x`.
-fn hash(x: f64) -> f64 {
-  let wave = libm::sin(x * 127.1 + 311.7) * 43758.5453;
+pub(crate) fn hash(x: f64) -> f64 {
+  let wave = crate::sine::sin(x * 127.1 + 311.7) * 43758.5453;
   wave - wave.floor()
 }
 
