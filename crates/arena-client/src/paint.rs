@@ -35,6 +35,7 @@ pub struct Painter<G> {
   bake: wgpu::RenderPipeline,
   blur: wgpu::RenderPipeline,
   radial: wgpu::RenderPipeline,
+  mirror: wgpu::RenderPipeline,
   show: wgpu::RenderPipeline,
   atlases: HashMap<[u32; 2], wgpu::TextureView>,
   screen: wgpu::Buffer,
@@ -60,6 +61,24 @@ struct Spot {
   opacity: f32,
   shown: [u32; 2],
 }
+
+/// A mirror on the floor, in pixels of the window: a figure turns upside down about the line of the
+/// floor, keeps `squash` of its height, moves by `sway` to the right, and shows only between the
+/// floor and the points of `edge`, from left to right.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Mirror {
+  /// The y of the floor.
+  pub floor: f64,
+  /// The part of its height that the figure keeps.
+  pub squash: f64,
+  /// The pixels that the figure moves to the right.
+  pub sway: f64,
+  /// The points of the edge under the floor, at most [`POINTS`], from left to right.
+  pub edge: Vec<[f64; 2]>,
+}
+
+/// The most points of the edge of a [`Mirror`].
+pub const POINTS: usize = 128;
 
 /// A patch of cells to draw: its cells in a row and its rows, the size of a cell in pixels, a
 /// margin of pixels about the cells, and the pixels that its texture cuts off at each side.
@@ -90,6 +109,7 @@ impl<G: Glyphs> Painter<G> {
     let bake = pipeline(&device, include_str!("bake.wgsl"), texture, &[MARKS], blend);
     let blur = pipeline(&device, include_str!("blur.wgsl"), texture, &[], None);
     let radial = pipeline(&device, include_str!("radial.wgsl"), texture, &[], None);
+    let mirror = pipeline(&device, include_str!("reflect.wgsl"), texture, &[], None);
     let show = pipeline(&device, include_str!("show.wgsl"), format, &[SPOTS], blend);
     let screen = device.create_buffer(&wgpu::BufferDescriptor {
       label: Some("screen"),
@@ -103,7 +123,7 @@ impl<G: Glyphs> Painter<G> {
       entries: &[wgpu::BindGroupEntry { binding: 0, resource: screen.as_entire_binding() }],
     });
     let atlases = HashMap::new();
-    Self { device, queue, glyphs, bake, blur, radial, show, atlases, screen, screen_group }
+    Self { device, queue, glyphs, bake, blur, radial, mirror, show, atlases, screen, screen_group }
   }
 
   /// Draws the glyphs of a patch of `plan` into a texture.
@@ -211,6 +231,63 @@ impl<G: Glyphs> Painter<G> {
     }
     self.queue.submit([encoder.finish()]);
     self.tile(view, size)
+  }
+
+  /// The texture of `source`, whose top left corner stands at the pixel `origin` of the window, in
+  /// `mirror`, with the pixel of its top left corner, or none when the mirror covers no pixel. The
+  /// graphics adapter turns, squashes and cuts the source.
+  pub fn reflect(
+    &self,
+    source: &Tile,
+    origin: [i32; 2],
+    mirror: &Mirror,
+  ) -> Option<(Tile, [i32; 2])> {
+    let edge = &mirror.edge[..mirror.edge.len().min(POINTS)];
+    let left = edge.iter().map(|point| point[0]).fold(f64::INFINITY, f64::min).floor();
+    let right = edge.iter().map(|point| point[0]).fold(f64::NEG_INFINITY, f64::max).ceil();
+    let top = mirror.floor.floor();
+    let bottom = edge.iter().map(|point| point[1]).fold(mirror.floor, f64::max).ceil();
+    let size = [right - left, bottom - top].map(side);
+    if size.contains(&0) {
+      return None;
+    }
+    let count = u32::try_from(edge.len()).unwrap_or(0);
+    let head = [f64::from(origin[0]), f64::from(origin[1]), left, top];
+    let line = [mirror.floor, mirror.squash, mirror.sway, f64::from(count)];
+    let mut values: Vec<f32> = head.into_iter().chain(line).map(single).collect();
+    values.extend(edge.iter().flatten().map(|&at| single(at)));
+    values.resize(8 + 2 * POINTS, 0.0);
+    let values = self.device.create_buffer_init(&BufferInitDescriptor {
+      label: Some("mirror"),
+      contents: bytemuck::cast_slice(&values),
+      usage: wgpu::BufferUsages::UNIFORM,
+    });
+    let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+      label: Some("mirror"),
+      layout: &self.mirror.get_bind_group_layout(0),
+      entries: &[
+        wgpu::BindGroupEntry { binding: 0, resource: values.as_entire_binding() },
+        wgpu::BindGroupEntry {
+          binding: 1,
+          resource: wgpu::BindingResource::TextureView(&source.view),
+        },
+      ],
+    });
+    let view = self.texture(size);
+    let mut encoder =
+      self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    {
+      let attachments = cleared(&view, wgpu::Color::TRANSPARENT);
+      let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+        color_attachments: &attachments,
+        ..wgpu::RenderPassDescriptor::default()
+      });
+      pass.set_pipeline(&self.mirror);
+      pass.set_bind_group(0, &group, &[]);
+      pass.draw(0..4, 0..1);
+    }
+    self.queue.submit([encoder.finish()]);
+    Some((self.tile(view, size), [corner(left), corner(top)]))
   }
 
   /// The texture of `picture`, whose colours are premultiplied, as the colours of a tile are.
@@ -504,11 +581,28 @@ fn float(pixels: u32) -> f32 {
   pixels as f32
 }
 
+#[expect(
+  clippy::cast_possible_truncation,
+  clippy::cast_sign_loss,
+  reason = "a side of a mirror is a whole number of pixels from 0, far under 2^32"
+)]
+fn side(pixels: f64) -> u32 {
+  pixels as u32
+}
+
+#[expect(
+  clippy::cast_possible_truncation,
+  reason = "a corner of a mirror is a whole pixel of a window, far under 2^31"
+)]
+fn corner(pixel: f64) -> i32 {
+  pixel as i32
+}
+
 #[cfg(test)]
 mod tests {
   use arena_sim::map::FIRST;
 
-  use super::Plan;
+  use super::{Mirror, Plan};
   use crate::cells::Ground;
   use crate::cells::{BACK, Grid, TILE};
   use crate::gpu::Gpu;
@@ -588,5 +682,33 @@ mod tests {
       back
     );
     assert_eq!(gpu.painted([16, 16], |target| painter.paint(target, [16, 16], BACK, &[])), back);
+  }
+
+  /// A mirror turns its source upside down about the floor, squashes it, moves it by its sway, and
+  /// shows it only between the floor and its edge, and a mirror with no depth covers no pixel.
+  #[test]
+  fn a_mirror_turns_squashes_and_cuts_its_source() {
+    let gpu = Gpu::held();
+    let painter = gpu.painter();
+    let mut picture = Picture::new([4, 8], 1.0, [0.0, 0.0]);
+    picture.fill([0.0, 0.0, 4.0, 4.0], [255, 0, 0]);
+    picture.fill([0.0, 4.0, 4.0, 4.0], [0, 0, 255]);
+    let source = painter.picture(&picture);
+    let edge = vec![[2.0, 10.0], [2.0, 10.0], [6.0, 16.0], [10.0, 10.0]];
+    let mirror = Mirror { floor: 10.0, squash: 0.5, sway: 1.0, edge };
+    let (tile, corner) =
+      painter.reflect(&source, [1, 2], &mirror).expect("the mirror covers pixels");
+    assert_eq!(corner, [2, 10]);
+    let pixels = gpu
+      .painted([12, 20], |target| painter.paint(target, [12, 20], [0, 0, 0], &[(&tile, corner)]));
+    let at = |x: usize, y: usize| pixels[y * 12 + x];
+    let (blue, red, black) = ([0, 0, 255, 255], [255, 0, 0, 255], [0, 0, 0, 255]);
+    assert_eq!((at(3, 10), at(4, 11), at(5, 12), at(5, 13)), (blue, blue, red, red));
+    assert_eq!(
+      (at(6, 14), at(1, 10), at(2, 16), at(9, 13), at(6, 9)),
+      (black, black, black, black, black)
+    );
+    let flat = Mirror { edge: vec![[2.0, 10.0], [10.0, 10.0]], ..mirror };
+    assert!(painter.reflect(&source, [1, 2], &flat).is_none());
   }
 }

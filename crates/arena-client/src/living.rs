@@ -1,7 +1,8 @@
 //! The scenery that lives on the floor of Dusk Valley, in characters: the grass and the bushes on
 //! the top of each solid part, which the wind bends, the leaves that a fighter kicks up when it
 //! runs or lands near them, the ponds of the floor with their bank, their water, their reeds,
-//! their splashes and their ripples, and the fog with its mist over the floor.
+//! their splashes, their ripples and the reflection of each fighter near them, and the fog with
+//! its mist over the floor.
 //!
 //! These are marks of the client alone. The fighters that the client shows move them, and no rule
 //! of the world, no intent and nothing that the server holds reads them.
@@ -88,6 +89,12 @@ const LEAF_SPIN: f64 = 0.35;
 const STIR: f64 = 60.0;
 /// The units about the view in which a mark shows.
 const MARGIN: f64 = 40.0;
+/// The opacity of the reflection of a fighter that stands on the floor.
+const REFLECT: f64 = 0.5;
+/// The most units over the floor at which a fighter shows a reflection.
+const REFLECT_REACH: f64 = 160.0;
+/// The part of the height of a figure that its reflection keeps.
+pub const REFLECT_SQUASH: f64 = 0.85;
 
 const ROOTS: [char; 5] = [',', ';', '\'', ',', '.'];
 const TIPS: [char; 6] = ['\'', '"', 'v', 'w', ';', ','];
@@ -98,12 +105,14 @@ const LEAF_REST: [char; 5] = ['~', ',', '-', 'c', '~'];
 const LEAF_TURN: [char; 4] = ['-', '/', '|', '\\'];
 
 /// A mark of the scenery, in units of the map.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Piece {
   /// A plain rectangle.
   Fill(Fill),
   /// A character.
   Letter(Letter),
+  /// The reflection of a fighter in a pond.
+  Reflection(Reflection),
 }
 
 /// A plain rectangle of the scenery.
@@ -139,6 +148,23 @@ pub enum Baseline {
   Middle,
   /// The bottom of the em box.
   Bottom,
+}
+
+/// The reflection of a fighter in a pond: its figure turned upside down about the floor, squashed
+/// to [`REFLECT_SQUASH`] of its height, moved by its sway, and cut to the water of the pond.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Reflection {
+  /// The index of the fighter in the people that the marks were given.
+  pub person: usize,
+  /// Its opacity, from 0 to 1.
+  pub opacity: f64,
+  /// The units that it moves to the right.
+  pub sway: f64,
+  /// The y of the floor, about which the figure turns, in units of the map.
+  pub floor: f64,
+  /// The points of the edge that cuts it, in units of the map: from the left end of the pond on
+  /// the floor, along the bottom of the water each 4 units, to its right end on the floor.
+  pub edge: Vec<[f64; 2]>,
 }
 
 /// The characters of one colour, each with its place, in the order that they come.
@@ -432,13 +458,21 @@ impl Living {
   /// The marks of the scenery under a view of `[left, top, width, height]` units, at `time`
   /// seconds and at `detail`, in the order that they cover each other: the fog and its mist, the
   /// bank and the dark water of each pond, the characters of the water, its splashes and its
-  /// ripples, the reeds and the grass, the bushes, and the leaves.
-  pub(crate) fn marks(&self, view: [f64; 4], time: f64, detail: Detail) -> Vec<Piece> {
+  /// ripples, the reeds and the grass, the bushes, and the leaves. The reflections of `people`,
+  /// each with its feet and its opacity, lie over the dark water and under its characters.
+  pub(crate) fn marks(
+    &self,
+    view: [f64; 4],
+    time: f64,
+    detail: Detail,
+    people: &[([f64; 2], f64)],
+  ) -> Vec<Piece> {
     let near = [view[0] - MARGIN, view[0] + view[2] + MARGIN, view[1] - MARGIN];
     let near = [near[0], near[1], near[2], view[1] + view[3] + MARGIN];
     let mut pieces = self.fog(view, time, detail.mist);
     let mut inks = Inks::default();
     self.water(&mut pieces, &mut inks, time, near);
+    pieces.extend(self.reflections(time, near, people));
     self.splashes(&mut inks.water, near);
     let Inks { deep, water, mut grass, mut leaf } = inks;
     flush(&mut pieces, deep, [(DEEP_INK, 1.0)], Baseline::Middle);
@@ -515,6 +549,39 @@ impl Living {
       pond.rows(inks, time);
       pond.reeds(inks, time);
     }
+  }
+
+  /// The reflections of `people`, each with its feet and its opacity, in the ponds near the view
+  /// `[left, right, top, bottom]` at `time` seconds: a fighter at most [`REFLECT_REACH`] units over
+  /// the floor and at most 8 under it, near a pond, shows its reflection there, fainter as it
+  /// rises.
+  fn reflections(&self, time: f64, near: [f64; 4], people: &[([f64; 2], f64)]) -> Vec<Piece> {
+    let floor = f64::from(FLOOR);
+    let mut pieces = Vec::new();
+    for (person, &([x, y], alpha)) in people.iter().enumerate() {
+      let high = floor - y;
+      if !(-8.0..=REFLECT_REACH).contains(&high) {
+        continue;
+      }
+      let Some(pond) = self.ponds.iter().find(|pond| x > pond.left - 30.0 && x < pond.right + 30.0)
+      else {
+        continue;
+      };
+      if pond.right < near[0] || pond.left > near[1] {
+        continue;
+      }
+      let mut edge = vec![[pond.left, floor]];
+      let mut at = pond.left;
+      while at <= pond.right {
+        edge.push([at, floor + (pond.depth(at) - 2.0).max(0.0)]);
+        at += 4.0;
+      }
+      edge.push([pond.right, floor]);
+      let opacity = REFLECT * (1.0 - high.max(0.0) / REFLECT_REACH) * alpha;
+      let sway = sin(time * 2.3 + x * 0.05) * 1.5;
+      pieces.push(Piece::Reflection(Reflection { person, opacity, sway, floor, edge }));
+    }
+    pieces
   }
 
   /// The characters of the drops and of the ripples near the view `[left, right, top, bottom]`.

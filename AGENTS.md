@@ -208,8 +208,10 @@ once for each zoom, keeps the last 40 of each layer, and measures at most 12 new
 no layer, and the quality of the graphics changes neither the ground nor the layers. On Dusk Valley, it also draws the
 scenery that lives on the map, in bold characters of the monospace font of the cells, 9 units high, after the ground and
 the stuck shots and before the stains, the packs, the halos and the fighters: the fog over the floor in 12 bands and its
-mist, four ponds on the floor with their bank, their dark water, their rows of water, their reeds, their splashes and
-their ripples, a tuft of grass each 3 units on each top of a solid part, the bushes and the leaves. The wind bends the
+mist, four ponds on the floor with their bank, their dark water, their rows of water, their reeds, their splashes, their
+ripples and the reflection of each fighter near them, which the graphics adapter turns upside down about the floor,
+squashes to 85 percent of its height and cuts to the water, a tuft of grass each 3 units on each top of a solid part,
+the bushes and the leaves. The wind bends the
 grass, the reeds, the bushes and the leaves at rest at the time of the window. At each step, each fighter that the client
 shows kicks up the leaves near its feet when it runs or lands, and splashes a pond when it lands in it or wades through
 it. These marks are the client's alone: the world does not change, and the server holds and sends none of them. A hash

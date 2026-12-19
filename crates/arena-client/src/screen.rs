@@ -14,12 +14,12 @@ use crate::font::{Family, Font, Glyphs, PAD, Writing, Written};
 use crate::halo::Halo;
 use crate::hit;
 use crate::hud;
-use crate::living::{self, Baseline, Fill, Letter, Piece};
+use crate::living::{self, Baseline, Fill, Letter, Piece, Reflection};
 use crate::lobby::{Hall, Lobby};
 use crate::login::{Login, placed};
 use crate::menu::{Figure, Menu, Options, Quality, Roster};
 use crate::notes::{self, Cut, Letters, Notes};
-use crate::paint::{Painter, Plan, Tile};
+use crate::paint::{Mirror, Painter, Plan, Tile};
 use crate::picture::{self, Anchor, Line, Mark, Picture};
 use crate::play::{Hit, Named, Shown};
 use crate::scores::{self, Scores};
@@ -300,7 +300,7 @@ impl<G: Glyphs + Writing> Screen<G> {
       match sprite {
         Sprite::Cells(drawn) => baked.extend(self.sprite(drawn)),
         Sprite::Halo(halo) => baked.push(self.halo(halo)),
-        Sprite::Living(pieces) => baked.extend(self.living(view, pieces)),
+        Sprite::Living { pieces, figures } => baked.extend(self.living(view, pieces, figures)),
       }
     }
     let mut names = HashMap::new();
@@ -525,7 +525,12 @@ impl<G: Glyphs + Writing> Screen<G> {
   /// screen draws once for each size, and each plain rectangle a texture of one pixel that the
   /// graphics adapter stretches, so a frame draws on the processor only a character that it does
   /// not hold yet.
-  fn living(&mut self, view: &View, pieces: &[Piece]) -> Vec<(Tile, [i32; 2])> {
+  fn living(
+    &mut self,
+    view: &View,
+    pieces: &[Piece],
+    figures: &[Option<Drawn>],
+  ) -> Vec<(Tile, [i32; 2])> {
     let (matrix, size) = (view.matrix(), living::CELL * view.scale());
     self.letters.retain(|&(_, _, bits), _| bits == size.to_bits());
     let mut tiles = Vec::with_capacity(pieces.len());
@@ -533,9 +538,38 @@ impl<G: Glyphs + Writing> Screen<G> {
       match piece {
         Piece::Fill(fill) => tiles.extend(self.fill(matrix, fill)),
         Piece::Letter(letter) => tiles.push(self.letter(matrix, size, letter)),
+        Piece::Reflection(reflection) => {
+          let figure = figures.get(reflection.person).and_then(Option::as_ref);
+          tiles.extend(figure.and_then(|drawn| self.reflection(matrix, drawn, reflection)));
+        }
       }
     }
     tiles
+  }
+
+  /// The texture of the reflection of the figure of `drawn` in a pond, as `reflection` places it
+  /// and `matrix` takes it to the pixels of the window, at its opacity, with the pixel of its top
+  /// left corner. The graphics adapter turns, squashes and cuts the figure.
+  fn reflection(
+    &mut self,
+    matrix: [f64; 6],
+    drawn: &Drawn,
+    reflection: &Reflection,
+  ) -> Option<(Tile, [i32; 2])> {
+    let patch = drawn.patch;
+    let cells = [patch.columns, patch.rows].map(u32::from);
+    let plan = Plan { cells, cell: [patch.width, patch.height], margin: 0, trim: [0; 4] };
+    let figure = self.painter.bake(plan, &drawn.glyphs);
+    let at = |[x, y]: [f64; 2]| [matrix[0] * x + matrix[4], matrix[3] * y + matrix[5]];
+    let mirror = Mirror {
+      floor: at([0.0, reflection.floor])[1],
+      squash: living::REFLECT_SQUASH,
+      sway: reflection.sway * matrix[0],
+      edge: reflection.edge.iter().map(|&point| at(point)).collect(),
+    };
+    let origin = [pixel(patch.x0), pixel(patch.y0)];
+    let (tile, corner) = self.painter.reflect(&figure, origin, &mirror)?;
+    Some((tile.faded(reflection.opacity), corner))
   }
 
   /// The texture of `letter` in the bold monospace font of the cells of `size` pixels, at its
@@ -2323,7 +2357,8 @@ mod tests {
       letter([100.0, 50.0], Baseline::Middle),
       letter([120.0, 50.0], Baseline::Bottom),
     ];
-    let shown = Shown { sprites: vec![Sprite::Living(pieces)], ..Shown::default() };
+    let shown =
+      Shown { sprites: vec![Sprite::Living { pieces, figures: vec![] }], ..Shown::default() };
     let view = View::new(&EMPTY, [1600, 1000]);
     let pixels = gpu.painted([1600, 1000], |target| screen.draw(&view, &shown, target));
     let at = |x: usize, y: usize| pixels[y * 1600 + x];
@@ -2343,5 +2378,41 @@ mod tests {
       [('~', green, 18.0_f64.to_bits())]
     );
     assert_eq!(screen.fills.len(), 1);
+  }
+
+  /// The reflection of a figure in a pond turns it upside down about the floor, squashes it and
+  /// cuts it to the water, and a reflection with no figure draws nothing.
+  #[test]
+  fn the_scenery_draws_the_reflection_of_a_figure_in_its_pond() {
+    use crate::cells::{Glyph, Patch};
+    use crate::living::{Piece, Reflection};
+    use crate::sprites::{Drawn, FIGURE};
+    let gpu = Gpu::held();
+    let mut screen = Screen::new(gpu.painter());
+    let green = [0, 255, 0];
+    let glyph = Glyph {
+      column: 0,
+      row: 0,
+      level: 9,
+      ink: green,
+      fill: green,
+      opacity: 1.0,
+      fill_opacity: 1.0,
+    };
+    let patch = Patch { x0: 50.0, y0: 70.0, columns: 1, rows: 1, width: 8, height: 8, points: 4 };
+    let figure = Drawn { patch, glyphs: vec![glyph], look: FIGURE };
+    let edge = vec![[40.0, 100.0], [40.0, 100.0], [60.0, 130.0], [80.0, 100.0]];
+    let one = Reflection { person: 0, opacity: 1.0, sway: 0.0, floor: 100.0, edge };
+    let none = Reflection { person: 1, ..one.clone() };
+    let flat = Reflection { edge: vec![[40.0, 100.0], [80.0, 100.0]], ..one };
+    let pieces = vec![Piece::Reflection(one), Piece::Reflection(none), Piece::Reflection(flat)];
+    let living = Sprite::Living { pieces, figures: vec![Some(figure), None] };
+    let shown = Shown { sprites: vec![living], ..Shown::default() };
+    let view = View::new(&EMPTY, [1600, 1000]);
+    let pixels = gpu.painted([1600, 1000], |target| screen.draw(&view, &shown, target));
+    let at = |x: usize, y: usize| pixels[y * 1600 + x];
+    let back = [43, 47, 58, 255];
+    assert_eq!((at(55, 120), at(57, 121)), ([0, 255, 0, 255], [0, 255, 0, 255]));
+    assert_eq!((at(55, 124), at(55, 118), at(55, 74), at(70, 120)), (back, back, back, back));
   }
 }

@@ -752,7 +752,7 @@ fn measured(shown: &Shown) -> u64 {
 fn characters<'a>(sprites: &'a [Sprite]) -> Vec<&'a Drawn> {
   let drawn = |sprite: &'a Sprite| match sprite {
     Sprite::Cells(drawn) => Some(drawn),
-    Sprite::Halo(_) | Sprite::Living(_) => None,
+    Sprite::Halo(_) | Sprite::Living { .. } => None,
   };
   sprites.iter().filter_map(drawn).collect()
 }
@@ -1142,7 +1142,7 @@ fn the_line_of_the_score_follows_the_server_and_the_win_of_a_team_shows_its_note
 fn halos(shown: &Shown) -> Vec<(Team, f64)> {
   let halo = |sprite: &Sprite| match sprite {
     Sprite::Halo(halo) => Some((halo.team, halo.opacity)),
-    Sprite::Cells(_) | Sprite::Living(_) => None,
+    Sprite::Cells(_) | Sprite::Living { .. } => None,
   };
   shown.sprites.iter().filter_map(halo).collect()
 }
@@ -1460,7 +1460,7 @@ fn a_frame_on_dusk_valley_shows_the_scenery_that_lives_on_the_map() {
   let (mut play, net) = joined([1600, 1000]);
   let living = |play: &Play<End>| {
     let sprites = play.sprites(HIGH, 0.0);
-    matches!(sprites.first(), Some(Sprite::Living(pieces)) if !pieces.is_empty())
+    matches!(sprites.first(), Some(Sprite::Living { pieces, .. }) if !pieces.is_empty())
   };
   assert!(!living(&play) && play.living.is_none());
   for (id, map) in [(1, arena_sim::map::DUSK), (0, FIRST), (1, arena_sim::map::DUSK)] {
@@ -1469,4 +1469,22 @@ fn a_frame_on_dusk_valley_shows_the_scenery_that_lives_on_the_map() {
     assert_eq!((play.map(), living(&play)), (map, map != FIRST), "{map:?}");
     assert!(play.living.is_some());
   }
+}
+
+/// A fighter that stands at a pond of Dusk Valley shows its figure in the scenery that lives on the
+/// map, which its reflection takes.
+#[test]
+fn a_fighter_at_a_pond_of_dusk_valley_gives_its_figure_to_its_reflection() {
+  let (mut play, net) = joined([1600, 1000]);
+  net.borrow_mut().rise_at(Id(1), 1, SPAWNS[7]);
+  play.change(arena_protocol::Change::Map(arena_protocol::MapId(1)));
+  play_steps(&mut play, &net, 60);
+  let sprites = play.sprites(HIGH, 0.0);
+  let Some(Sprite::Living { pieces, figures }) = sprites.first() else {
+    panic!("the scenery that lives on the map shows first");
+  };
+  let reflected =
+    pieces.iter().filter(|piece| matches!(piece, crate::living::Piece::Reflection(_)));
+  assert_eq!(reflected.count(), 1);
+  assert_eq!(figures.iter().map(Option::is_some).collect::<Vec<_>>(), [true]);
 }
