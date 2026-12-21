@@ -7,10 +7,10 @@ use std::collections::VecDeque;
 use std::mem;
 
 use arena_protocol::{
-  self as protocol, Change, Declined, Member, RoomId, STATE_EVERY, Server, Settings, Shared, Steps,
-  settled,
+  self as protocol, Change, Channel, Declined, Heard, Member, RoomId, STATE_EVERY, Server,
+  Settings, Shared, Steps, Talk, settled, talked,
 };
-use arena_sim::moves::{self, Id, Intents, Placing, Seeded, Start, World};
+use arena_sim::moves::{self, Id, Intents, Placing, Seeded, Start, Team, World};
 
 use crate::hall::Do;
 
@@ -164,6 +164,33 @@ impl Room {
     } else {
       Err(Declined::NotCreator)
     }
+  }
+
+  /// Sends the line of `talk` of the player `by` to each player of its channel, with his name and
+  /// the team of his fighter at this step, unless [`talked`] declines the line, or its channel is
+  /// [`Channel::Team`] and his fighter holds no team, and else gives why not and sends nothing.
+  ///
+  /// [`talked`]: arena_protocol::talked
+  #[expect(clippy::expect_used, reason = "the hall gives the line of a player to his room alone")]
+  pub(crate) fn talk(&self, by: Id, talk: Talk, done: &mut Vec<Do>) -> Result<(), Declined> {
+    talked(&talk.line)?;
+    let team = self.team(by);
+    let hears = match talk.channel {
+      Channel::All => None,
+      Channel::Team => Some(team.ok_or(Declined::NoTeam)?),
+    };
+    let speaker = self.players.iter().find(|player| player.id == by);
+    let name = speaker.expect("a player of the room").name.clone();
+    let bytes = Server::Heard(Heard { name, team, talk }).encode();
+    let to = self.players.iter().filter(|player| hears.is_none() || self.team(player.id) == hears);
+    done.extend(to.map(|player| Do::Send(player.id, bytes.clone())));
+    Ok(())
+  }
+
+  /// The team of the fighter of the player `id` at this step, or none while he has no fighter or
+  /// his fighter holds no team.
+  fn team(&self, id: Id) -> Option<Team> {
+    self.world.fighters().get(&id).and_then(|fighter| fighter.team)
   }
 
   /// Sends each player of the room its players, in the order in which they entered it.

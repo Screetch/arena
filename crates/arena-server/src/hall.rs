@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use arena_protocol::{
   Answer, Change, Client, Declined, Error, Hello, Lobby, Refusal, RoomId, Said, Server, Settings,
-  VERSION, Welcome, named, settled, spoken,
+  Talk, VERSION, Welcome, named, settled, spoken,
 };
 use arena_sim::moves::{Chance, Id, Placing, Seeded};
 
@@ -116,10 +116,10 @@ impl Hall {
   }
 
   /// Hears a message of the client of the link `id`: first its hello, then the requests of its
-  /// player in the lobby, or the intents, the leave, the kicks and the changes of its player in a
-  /// room. A
-  /// request of a room from a player in the lobby does nothing, since the client of a player whom
-  /// the creator kicked plays on until it learns of the kick. Any other message ends the link.
+  /// player in the lobby, or the intents, the leave, the kicks, the changes and the lines of its
+  /// player in a room. A request of a room from a player in the lobby does nothing, since the
+  /// client of a player whom the creator kicked plays on until it learns of the kick. Any other
+  /// message ends the link.
   pub(crate) fn hear(&mut self, id: Id, bytes: &[u8]) -> Vec<Do> {
     let message = Client::decode(bytes);
     let mut done = Vec::new();
@@ -143,9 +143,16 @@ impl Hall {
         (Place::Room(room), Ok(Client::Change(change))) => {
           self.change(id, room, change, &mut done);
         }
+        (Place::Room(room), Ok(Client::Talk(talk))) => self.talk(id, room, talk, &mut done),
         (
           Place::Lobby(_),
-          Ok(Client::Intents(_) | Client::Leave | Client::Kick(_) | Client::Change(_)),
+          Ok(
+            Client::Intents(_)
+            | Client::Leave
+            | Client::Kick(_)
+            | Client::Change(_)
+            | Client::Talk(_),
+          ),
         ) => return done,
         (Place::Lobby(_), Ok(Client::Create(settings))) => self.create(id, settings, &mut done),
         (Place::Lobby(_), Ok(Client::Join(room))) => self.join(id, room, &mut done),
@@ -333,6 +340,15 @@ impl Hall {
         done.push(Do::Say(said));
       }
       Err(refused) => done.push(declined(id, refused)),
+    }
+  }
+
+  /// Lets the player `id`, in the room `room`, say the line of `talk` to the players of its
+  /// channel, unless [`Room::talk`] declines it.
+  fn talk(&self, id: Id, room: RoomId, talk: Talk, done: &mut Vec<Do>) {
+    let held = self.rooms.get(&room).expect("a room of a player");
+    if let Err(refused) = held.talk(id, talk, done) {
+      done.push(declined(id, refused));
     }
   }
 

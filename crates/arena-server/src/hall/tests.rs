@@ -1,10 +1,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use arena_protocol::{
-  Answer, Change, Client, Declined, Hello, Lobby, MapId, Misnamed, Mode, Refusal, RoomId,
-  STATE_EVERY, Said, Server, Settings, Steps, VERSION, Welcome,
+  Answer, Change, Channel, Client, Declined, Heard, Hello, Lobby, MapId, Misnamed, Mode, Refusal,
+  RoomId, STATE_EVERY, Said, Server, Settings, Steps, Talk, VERSION, Welcome,
 };
-use arena_sim::moves::{Id, Intents, Placing};
+use arena_sim::moves::{Id, Intents, Placing, Team};
 
 use super::{Do, FIRST, Hall, SECOND};
 
@@ -295,16 +295,18 @@ fn a_create_says_the_name_and_the_settings_of_the_room() {
   assert_eq!(said, [Do::Say(created.to_owned()), Do::Say(entered.to_owned())]);
 }
 
-/// The intents, the leave, the kick and the change of a player in the lobby, which the client of a
-/// kicked player sends until it learns of the kick, change nothing and end no link.
+/// The intents, the leave, the kick, the change and the line of a room of a player in the lobby,
+/// which the client of a kicked player sends until it learns of the kick, change nothing and end no
+/// link.
 #[test]
 fn a_request_of_a_room_from_a_player_in_the_lobby_does_nothing() {
   let mut hall = Hall::new(Placing::Spots);
   let id = signed(&mut hall, "One");
   let change = |change| Client::Change(change).encode();
   let (mode, kills) = (change(Change::Mode(Mode::DeathMatch)), change(Change::Kills(40)));
-  let score = change(Change::Score(600));
-  for bytes in [still(), Client::Leave.encode(), Client::Kick(id).encode(), mode, kills, score] {
+  let (score, said) = (change(Change::Score(600)), talk(Channel::All, "Hi"));
+  let left = [Client::Leave.encode(), Client::Kick(id).encode()];
+  for bytes in [still(), mode, kills, score, said].into_iter().chain(left) {
     assert_eq!(hall.hear(id, &bytes), []);
   }
   assert!(hall.players.contains_key(&id));
@@ -342,4 +344,119 @@ fn a_change_says_the_names_of_the_creator_and_of_the_room_and_the_new_setting() 
   assert_eq!(said(Change::Kills(40)), [Do::Say(kills.to_owned())]);
   let score = "player 1 One changes the room Mine to the limit of 600 points";
   assert_eq!(said(Change::Score(600)), [Do::Say(score.to_owned())]);
+}
+
+/// A line of `line` on `channel`.
+fn talk(channel: Channel, line: &str) -> Vec<u8> {
+  Client::Talk(Talk { channel, line: line.to_owned() }).encode()
+}
+
+/// What each player of the channel gets of the line of `talk` of `name`, whose fighter holds
+/// `team`.
+fn heard(name: &str, team: Option<Team>, channel: Channel, line: &str) -> Vec<u8> {
+  let talk = Talk { channel, line: line.to_owned() };
+  Server::Heard(Heard { name: name.to_owned(), team, talk }).encode()
+}
+
+/// The intents of a spectator who asks the first role in `team`.
+fn fighting(team: Team) -> Vec<u8> {
+  let intents = Intents {
+    keys: [false; 5],
+    aim: [0.0, 0.0],
+    button: false,
+    slot: 1,
+    role: 1,
+    team: Some(team),
+  };
+  Client::Intents(Steps { sequence: 1, intents: [intents; 3] }).encode()
+}
+
+/// A line on All goes at once to each player of the room of its speaker, a fighter or a spectator,
+/// and to no player of the lobby or of another room. A player who enters the room later gets no
+/// line said before, and a player who left it gets none said after.
+#[test]
+fn a_line_on_all_goes_to_each_player_of_the_room_and_to_no_other() {
+  let mut hall = Hall::new(Placing::Spots);
+  let [one, two, waiting, other] = ["One", "Two", "Waiting", "Other"].map(|n| signed(&mut hall, n));
+  hall.hear(one, &create());
+  hall.hear(two, &Client::Join(RoomId(1)).encode());
+  hall.hear(other, &create());
+  hall.hear(one, &still());
+  hall.tick(1);
+  assert!(hall.players.contains_key(&waiting));
+  let line = heard("Two", None, Channel::All, "Hi");
+  assert_eq!(
+    hall.hear(two, &talk(Channel::All, "Hi")),
+    [Do::Send(one, line.clone()), Do::Send(two, line)]
+  );
+  let late = signed(&mut hall, "Late");
+  let said = |message: &Server| matches!(message, Server::Heard(_));
+  assert_eq!(sent(&hall.hear(late, &Client::Join(RoomId(1)).encode()), said), []);
+  hall.hear(two, &Client::Leave.encode());
+  let line = heard("One", None, Channel::All, "Bye");
+  assert_eq!(
+    hall.hear(one, &talk(Channel::All, "Bye")),
+    [Do::Send(one, line.clone()), Do::Send(late, line)]
+  );
+}
+
+/// A line on Team goes to each player whose fighter holds the team of the fighter of its speaker
+/// at the step where the server takes it, and the line carries that team. A line on All carries
+/// it too.
+#[test]
+fn a_line_on_team_goes_to_the_fighters_of_the_team_of_its_speaker_at_that_step_alone() {
+  let mut hall = Hall::new(Placing::Spots);
+  let names = ["One", "Two", "Three", "Four", "Five"];
+  let [one, two, three, four, five] = names.map(|name| signed(&mut hall, name));
+  let settings = Settings { mode: Mode::TeamDeathMatch, ..Settings::new("Mine".to_owned()) };
+  hall.hear(one, &Client::Create(settings).encode());
+  for id in [two, three, four, five] {
+    hall.hear(id, &Client::Join(RoomId(1)).encode());
+  }
+  for (id, team) in [(one, Team::Blue), (two, Team::Blue), (three, Team::Red), (four, Team::Red)] {
+    hall.hear(id, &fighting(team));
+  }
+  hall.tick(1);
+  let red = heard("Three", Some(Team::Red), Channel::Team, "Go");
+  assert_eq!(
+    hall.hear(three, &talk(Channel::Team, "Go")),
+    [Do::Send(three, red.clone()), Do::Send(four, red)]
+  );
+  let blue = heard("One", Some(Team::Blue), Channel::Team, "Go");
+  assert_eq!(
+    hall.hear(one, &talk(Channel::Team, "Go")),
+    [Do::Send(one, blue.clone()), Do::Send(two, blue)]
+  );
+  let all = heard("Four", Some(Team::Red), Channel::All, "Hi");
+  let done = hall.hear(four, &talk(Channel::All, "Hi"));
+  assert_eq!(done, [one, two, three, four, five].map(|id| Do::Send(id, all.clone())));
+  hall.hear(one, &Client::Change(Change::Mode(Mode::TeamDeathMatch)).encode());
+  let split = heard("One", Some(Team::Red), Channel::Team, "Again");
+  assert_eq!(
+    hall.hear(one, &talk(Channel::Team, "Again")),
+    [Do::Send(one, split.clone()), Do::Send(two, split)]
+  );
+  let alone = Server::Declined(Declined::NoTeam).encode();
+  assert_eq!(hall.hear(five, &talk(Channel::Team, "Me")), [Do::Send(five, alone.clone())]);
+  hall.hear(one, &Client::Change(Change::Mode(Mode::DeathMatch)).encode());
+  assert_eq!(hall.hear(one, &talk(Channel::Team, "Go")), [Do::Send(one, alone)]);
+}
+
+/// The server declines an empty line, a line of more than 150 characters and a line with a
+/// control character, each with its reason, and sends it to nobody.
+#[test]
+fn a_line_of_a_room_out_of_its_rules_goes_back_to_its_speaker_as_its_reason() {
+  let mut hall = Hall::new(Placing::Spots);
+  let [one, two] = ["One", "Two"].map(|name| signed(&mut hall, name));
+  hall.hear(one, &create());
+  hall.hear(two, &Client::Join(RoomId(1)).encode());
+  let long = "é".repeat(151);
+  for (line, why) in [
+    ("", Declined::EmptyLine),
+    (long.as_str(), Declined::LongTalk),
+    ("Hi\u{7}", Declined::TalkControl),
+  ] {
+    let declined = Server::Declined(why).encode();
+    assert_eq!(hall.hear(two, &talk(Channel::All, line)), [Do::Send(two, declined)]);
+  }
 }

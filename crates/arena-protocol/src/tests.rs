@@ -7,9 +7,9 @@ use arena_sim::moves::{
 };
 
 use super::{
-  Answer, Change, Client, Declined, Error, Hello, KILLS, Lobby, MapId, Member, Misnamed, Mode,
-  Refusal, Room, RoomId, SCORES, STATE_EVERY, Said, Server, Settings, Shared, State, Steps,
-  VERSION, Welcome, named, settled, spoken,
+  Answer, Change, Channel, Client, Declined, Error, Heard, Hello, KILLS, Lobby, MapId, Member,
+  Misnamed, Mode, Refusal, Room, RoomId, SCORES, STATE_EVERY, Said, Server, Settings, Shared,
+  State, Steps, Talk, VERSION, Welcome, named, settled, spoken, talked,
 };
 
 /// The fighters of a brawl.
@@ -166,6 +166,25 @@ fn messages() -> (Vec<Client>, Vec<Server>) {
       Member { id: Id(u32::MAX), name: "Other".to_owned() },
     ]),
   ];
+  talking(clients, servers)
+}
+
+/// `clients` and `servers`, with a line of the chat of a room on each channel, the lines that its
+/// players hear, with a team and with none, and each refusal of a line of a room.
+fn talking(mut clients: Vec<Client>, mut servers: Vec<Server>) -> (Vec<Client>, Vec<Server>) {
+  let talk = |channel, line: &str| Talk { channel, line: line.to_owned() };
+  let long = "é".repeat(150);
+  clients.extend([Channel::All, Channel::Team].map(|channel| Client::Talk(talk(channel, &long))));
+  let heard = |name: &str, team, channel| {
+    Server::Heard(Heard { name: name.to_owned(), team, talk: talk(channel, "Hi") })
+  };
+  servers.extend([
+    heard("Hello", None, Channel::All),
+    heard("Other", Some(Team::Red), Channel::Team),
+    heard("Hello", Some(Team::Blue), Channel::All),
+  ]);
+  let refused = [Declined::LongTalk, Declined::TalkControl, Declined::NoTeam];
+  servers.extend(refused.map(Server::Declined));
   (clients, servers)
 }
 
@@ -337,7 +356,7 @@ fn the_format_of_this_version_keeps_its_bytes() {
   let (clients, servers) = messages();
   bytes.extend(clients.iter().flat_map(Client::encode));
   bytes.extend(servers.iter().filter(|m| !matches!(m, Server::State(_))).flat_map(Server::encode));
-  assert_eq!((VERSION, digest(&bytes)), (28, 0xc27b_e5fe_3d3a_036f));
+  assert_eq!((VERSION, digest(&bytes)), (29, 0x22f6_849d_72ba_ce90));
 }
 
 #[test]
@@ -481,6 +500,31 @@ fn a_line_of_the_chat_holds_1_to_200_characters() {
     ]
   );
 }
+#[test]
+fn a_line_of_the_chat_of_a_room_holds_1_to_150_characters_and_no_control_character() {
+  let most = "é".repeat(150);
+  assert_eq!((talked("Hi all !"), talked(&most)), (Ok(()), Ok(())));
+  assert_eq!(
+    [talked(""), talked(&format!("{most}a")), talked("Hi\tall"), talked("Hi\n"), talked("\u{7f}")],
+    [
+      Err(Declined::EmptyLine),
+      Err(Declined::LongTalk),
+      Err(Declined::TalkControl),
+      Err(Declined::TalkControl),
+      Err(Declined::TalkControl),
+    ]
+  );
+  let said = [Declined::LongTalk, Declined::TalkControl, Declined::NoTeam].map(|f| f.to_string());
+  assert_eq!(
+    said,
+    [
+      "the line holds more than 150 characters",
+      "the line holds a control character",
+      "only a fighter of a team says a line to his team",
+    ]
+  );
+}
+
 #[test]
 fn the_settings_of_a_room_hold_a_name_of_1_to_50_characters_and_values_of_their_lists() {
   let given = |name: &str| Settings::new(name.to_owned());

@@ -132,7 +132,15 @@ list, and puts him back in the lobby, where his client learns that the creator k
 which he can join that room again, as any room. The server refuses a kick from a player who is not the creator, of the
 creator himself and of an id that is not in the room, each with its reason, and changes nothing. A request of a room
 from a player in the lobby, as the intents that the client of a kicked player sends before it learns of the kick, does
-nothing. The client keeps the last of these lists until its player goes back to the lobby, and no screen shows it yet.
+nothing. A player of a room says lines of 1 to 150 characters with no control character, as `talked` and
+`ROOM_LINE_MOST` of `crates/arena-protocol` say, beside `spoken` and `LINE_MOST` of the lobby, on one of the two
+channels of `Channel`: All, to each player of the room, the spectators too, or Team, to each player whose fighter holds
+the team of his own fighter, him too. A player has a team while his fighter holds one in the world, and never as a
+spectator. The server sends each line that it takes at once to the players of its channel, with the name of its speaker,
+the team of his fighter at the step where it takes the line, or none, and its channel, and to no player of the lobby or
+of another room, as a line of the lobby goes to no player of a room. It keeps no line of a room, so a player gets only
+the lines said after he entered it. It refuses a line out of these rules, and a line on Team from a player whose fighter
+holds no team at that step, each with its reason. The client keeps the last of these lists until its player goes back to the lobby, and no screen shows it yet.
 The server keeps the link of a client for as long as its connection lives: it sends the client a ping of WebSocket each
 second, counts each frame of the client as a sign of life, a pong too, and ends the link of a connection that sends
 nothing for 5 seconds, so a player who sends no intents stays on the server; and `crates/arena-client`, the client,
@@ -196,7 +204,7 @@ its rise, and a spectator stays one. The keys of a move count by their place on 
 D of a QWERTY keyboard, which are Z, Q, S and D on an AZERTY keyboard, move the fighter, as the arrows do. Space, Shift
 and 0 of the numpad play the special. 1, 2 and 3 of the row and of the numpad take a weapon, by their place too, and the
 wheel takes the next or the last weapon. + and - zoom, by their character. C does nothing, since the class changes only
-on the menu. The web client takes the same keys.
+on the menu, and Enter does nothing yet. The web client takes the same keys.
 It draws the map that its room plays, from the settings of the room until its
 first state, then from each state of its world that it shows, so a change of the map draws the new map in the next
 frame after the server gives it, with no tile of the old one: the grey map in grey stone on a plain back of `#2b2f3a`,
@@ -297,7 +305,8 @@ of the red team and `Red` in red, with under them the name of the mode and its g
 Team DeathMatch, `rounds won` in Team DeathMatch w/ no respawn and `captures` in Capture The Flag; in DeathMatch, the
 name of the mode and `first to` the limit of kills and `kills`, each limit as the client keeps it last, so the line
 follows a change at once; and in Last Man Standing, the name of the mode and
-the count of the fighters alive. Notes show over the view and over the board. In Capture The Flag, each take, return and
+the count of the fighters alive. Notes show over the view and over the board. No line of the chat of the room shows yet: the
+client drops each line that the server sends, and keeps none. In Capture The Flag, each take, return and
 capture of a flag shows a note near the top of the view: `You have the enemy flag !` to its carrier, `The enemy has your
 flag !` to the team of a flag that another fighter took, `Flag returned to its place` to each player, and at a capture
 `They stole your flag =(` to the team of the flag and `+1 for your team !` to the other team, while a player with no
