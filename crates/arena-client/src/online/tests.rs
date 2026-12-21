@@ -5,8 +5,8 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use arena_protocol::{
-  Answer, Client, Declined, Hello, Lobby, MapId, Member, Misnamed, Mode, Refusal, Room, RoomId,
-  STATE_EVERY, Said, Server, Settings, Shared, Steps, VERSION, Welcome,
+  Answer, Channel, Client, Declined, Hello, Lobby, MapId, Member, Misnamed, Mode, Refusal, Room,
+  RoomId, STATE_EVERY, Said, Server, Settings, Shared, Steps, Talk, VERSION, Welcome,
 };
 use arena_sim::clip::{Clip, Effect};
 use arena_sim::map::FIRST;
@@ -341,17 +341,24 @@ fn a_kick_and_a_change_go_to_the_server_from_a_room_and_a_refusal_waits_for_the_
   assert_eq!((sent(&session), session.refusal()), (vec![], Some(Declined::Absent)));
 }
 
-/// A roster that comes while the leave waits for the server still counts, and the lobby drops it.
+/// A roster that comes while the leave waits for the server still counts, and the lobby drops it. A
+/// line of the chat of the room changes nothing, in the room and while the leave waits.
 #[test]
 fn a_session_keeps_the_last_players_of_its_room_and_drops_them_in_the_lobby() {
   let mut session = welcomed(true);
   assert_eq!(session.roster().map(|(_, players)| players), Some(&[][..]));
   let member = |id: u32, name: &str| Member { id: Id(id), name: name.to_owned() };
   let both = vec![member(2, "Bob"), member(4, "Hello")];
+  let talk = Talk { channel: Channel::Team, line: "Hi".to_owned() };
+  let line = Server::Heard(arena_protocol::Heard { name: "Bob".to_owned(), team: None, talk });
   hear(&mut session, message(&Server::Roster(vec![member(4, "Hello")])));
   hear(&mut session, message(&Server::Roster(both.clone())));
+  hear(&mut session, message(&line));
   assert_eq!(session.roster().map(|(_, players)| players), Some(both.as_slice()));
+  assert_eq!((session.playing(), session.ended(), session.refusal()), (true, None, None));
   session.back();
+  hear(&mut session, message(&line));
+  assert_eq!((session.ended(), session.refusal()), (None, None));
   let three = vec![member(2, "Bob"), member(4, "Hello"), member(5, "Ann")];
   hear(&mut session, message(&Server::Roster(three.clone())));
   assert_eq!(session.roster().map(|(_, players)| players), Some(three.as_slice()));

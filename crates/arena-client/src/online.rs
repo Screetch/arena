@@ -563,6 +563,7 @@ impl Joined {
       (Place::Lobby | Place::Asking | Place::Creating, Server::Chat(said)) => {
         self.hall.hear(said, arrival == Arrival::Chat);
       }
+      (Place::Room(_) | Place::Leaving(_), Server::Heard(_)) => {}
       (Place::Room(playing) | Place::Leaving(playing), Server::Roster(roster)) => {
         playing.roster = roster;
       }

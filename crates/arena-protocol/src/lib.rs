@@ -23,7 +23,7 @@ use std::collections::BTreeMap;
 
 use arena_sim::map::{MAPS, Map};
 pub use arena_sim::moves::Mode;
-use arena_sim::moves::{self, Id, Intents, Limits, Seeded, Start};
+use arena_sim::moves::{self, Id, Intents, Limits, Seeded, Start, Team};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
@@ -32,7 +32,7 @@ use serde::{Deserialize, Serialize};
 /// a field, so each change of the format of a message, also of a type of `arena-sim` that a state
 /// holds, raises it: the test `the_format_of_this_version_keeps_its_bytes` pins it with a digest of
 /// the format, and fails when the format changes while it stays.
-pub const VERSION: u16 = 28;
+pub const VERSION: u16 = 29;
 
 /// The most characters of a name.
 pub const NAME_MOST: usize = 12;
@@ -51,6 +51,9 @@ pub const SCORES: [u16; 6] = [100, 200, 400, 600, 800, 1000];
 
 /// The most characters of a line of the chat.
 pub const LINE_MOST: usize = 200;
+
+/// The most characters of a line of the chat of a room.
+pub const ROOM_LINE_MOST: usize = 150;
 
 /// The port on which the server listens.
 pub const PORT: u16 = 7800;
@@ -103,6 +106,11 @@ pub enum Client {
   /// for a limit out of [`KILLS`] or of [`SCORES`]. A player in the lobby, as one whom the creator
   /// kicked while his client still played, gets nothing for it.
   Change(Change),
+  /// The player in a room says a line in its chat, on its channel, which [`talked`] checks. The
+  /// server declines a line on [`Channel::Team`] from a player whose fighter holds no team at the
+  /// step where it takes the line. A player in the lobby, as one whom the creator of his room
+  /// kicked while his client still played, gets nothing for it.
+  Talk(Talk),
 }
 
 /// What the creator of a room changes. Each variant is one setting of the room, so a change
@@ -166,6 +174,9 @@ pub enum Server {
   /// as the lobby lists it after the kick. The lobby and its last lines of the chat come next, as
   /// after a leave.
   Kicked(Room),
+  /// A line of the chat of the room of the player, which the server sends at once to the players
+  /// of its channel alone, and keeps for no player who enters the room later.
+  Heard(Heard),
 }
 
 /// The answer of the server to a hello: the version of its protocol, then its answer.
@@ -236,6 +247,20 @@ pub fn spoken(line: &str) -> Result<(), Declined> {
     Err(Declined::EmptyLine)
   } else if line.chars().count() > LINE_MOST {
     Err(Declined::LongLine)
+  } else {
+    Ok(())
+  }
+}
+
+/// Checks the rules of a line of the chat of a room: 1 to [`ROOM_LINE_MOST`] characters, with no
+/// control character.
+pub fn talked(line: &str) -> Result<(), Declined> {
+  if line.is_empty() {
+    Err(Declined::EmptyLine)
+  } else if line.chars().count() > ROOM_LINE_MOST {
+    Err(Declined::LongTalk)
+  } else if line.chars().any(char::is_control) {
+    Err(Declined::TalkControl)
   } else {
     Ok(())
   }
@@ -357,6 +382,37 @@ pub struct Said {
   pub line: String,
 }
 
+/// The channel of a line of the chat of a room, which says who hears it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Channel {
+  /// Each player of the room, each spectator too.
+  All,
+  /// Each player of the room whose fighter holds the team of the fighter of the speaker, him
+  /// too. A player has a team while his fighter holds one in the world, as in a mode of teams,
+  /// and never as a spectator.
+  Team,
+}
+
+/// A line that a player says in the chat of his room.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Talk {
+  /// The players who hear the line.
+  pub channel: Channel,
+  /// The line, which [`talked`] checks.
+  pub line: String,
+}
+
+/// A line of the chat of a room, as its players hear it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Heard {
+  /// The name of the player who said it.
+  pub name: String,
+  /// The team of his fighter at the step where the server took the line, or none.
+  pub team: Option<Team>,
+  /// The line and its channel.
+  pub talk: Talk,
+}
+
 /// Why the server refuses a request of a player.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, thiserror::Error)]
 pub enum Declined {
@@ -372,6 +428,15 @@ pub enum Declined {
   /// The line of the chat holds more than [`LINE_MOST`] characters.
   #[error("the line holds more than {LINE_MOST} characters")]
   LongLine,
+  /// The line of the chat of a room holds more than [`ROOM_LINE_MOST`] characters.
+  #[error("the line holds more than {ROOM_LINE_MOST} characters")]
+  LongTalk,
+  /// The line of the chat of a room holds a control character.
+  #[error("the line holds a control character")]
+  TalkControl,
+  /// The fighter of the player who says a line on [`Channel::Team`] holds no team.
+  #[error("only a fighter of a team says a line to his team")]
+  NoTeam,
   /// The name of the room to create holds no character, or only spaces.
   #[error("the name of the room is empty")]
   EmptyRoomName,
