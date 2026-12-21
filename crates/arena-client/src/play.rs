@@ -7,8 +7,9 @@ use arena_protocol::{Change, Declined};
 use arena_sim::clip::{Clip, FPS};
 use arena_sim::map::{FIRST, Map, Scenery};
 use arena_sim::moves::{Id, Intents, Key as Move, Team};
-use winit::keyboard::{Key, KeyCode, NamedKey, PhysicalKey};
+use winit::keyboard::{Key, KeyCode, ModifiersState, NamedKey, PhysicalKey};
 
+use crate::chat::{Chat, Keyed};
 use crate::feed::Feed;
 use crate::halo::Halo;
 use crate::hit;
@@ -91,6 +92,8 @@ pub struct Shown {
   pub hit: Option<Hit>,
   /// The log of the fights and the message of the last kill of the player.
   pub feed: Feed,
+  /// The chat of the room, over the log of the fights and under the scores.
+  pub chat: Chat,
   /// The scores of the room, from the first state that the client got in it: the button, and the
   /// board while the pointer of the window stands over the button, while the player holds Tab, and
   /// during the pause at the end of a round, else the line of the score. They lie over the log and
@@ -142,6 +145,8 @@ pub struct Play<T> {
   tab: bool,
   /// The scenery that lives on Dusk Valley, from the first step of the player on that map.
   living: Option<Living>,
+  /// The chat of the room of the player, which is empty while he is in no room.
+  chat: Chat,
 }
 
 impl<T: Transport> Play<T> {
@@ -164,6 +169,7 @@ impl<T: Transport> Play<T> {
       stepped: 0,
       tab: false,
       living: None,
+      chat: Chat::default(),
     }
   }
 
@@ -340,6 +346,25 @@ impl<T: Transport> Play<T> {
     true
   }
 
+  /// Gives `key`, held with `held`, to the chat of the room, and says whether the chat took it, as
+  /// [`Chat::key`] says. Enter that opens the field lets go each key and the button, and sends
+  /// these intents at once, as [`Play::away`] does, and the line that Enter sends goes to the
+  /// server.
+  pub fn talk(&mut self, key: &Key, held: ModifiersState) -> bool {
+    match self.chat.key(key, held) {
+      Keyed::Passed => false,
+      Keyed::Opened => {
+        self.away();
+        true
+      }
+      Keyed::Taken => true,
+      Keyed::Said(talk) => {
+        self.session.talk(talk);
+        true
+      }
+    }
+  }
+
   /// Asks `role` for the next rise of the fighter of the player, after its death or at the start
   /// of the next round: from 1 to 3, the fighter rises in that role with its first weapon, and 0,
   /// the spectator, makes the player a spectator in place of that rise. Until then, the fighter
@@ -370,8 +395,12 @@ impl<T: Transport> Play<T> {
   }
 
   /// Holds or lets go the button of the shots. The pointer of the game shows its first frame at
-  /// once when the button that the fighter held is let go.
+  /// once when the button that the fighter held is let go. While the field of the chat is open, a
+  /// press fires no shot.
   pub fn button(&mut self, pressed: bool) {
+    if pressed && self.chat.open() {
+      return;
+    }
     if !pressed && self.session.me().is_some_and(|fighter| fighter.pressed) {
       self.pointer.release();
     }
@@ -410,6 +439,12 @@ impl<T: Transport> Play<T> {
   /// pointer alone.
   pub fn frame(&mut self, now: f64, quality: Quality) -> Shown {
     self.session.hear();
+    if self.playing() {
+      self.chat.hear(self.session.talked());
+      self.chat.hold(self.session.team());
+    } else {
+      self.chat = Chat::default();
+    }
     if let Some(last) = self.last {
       self.owed += (now - last) * f64::from(FPS);
     }
@@ -445,7 +480,21 @@ impl<T: Transport> Play<T> {
     let scores = self.session.board().zip(self.session.tally()).map(|(board, tally)| {
       if open || board.pause > 0 { Scores::Open(board) } else { Scores::Shut(tally) }
     });
-    Shown { sprites, names, veil, down, hit, feed, scores, notes, pointer, quality, time: now }
+    let chat = self.chat.clone();
+    Shown {
+      sprites,
+      names,
+      veil,
+      down,
+      hit,
+      feed,
+      chat,
+      scores,
+      notes,
+      pointer,
+      quality,
+      time: now,
+    }
   }
 
   /// The steps of the world that the last frame played.
@@ -466,10 +515,11 @@ impl<T: Transport> Play<T> {
   }
 
   /// Plays one step: the intents and the camera, as [`Play::steer`] says, then the scenery that
-  /// lives on the map, as [`Play::grow`] says.
+  /// lives on the map, as [`Play::grow`] says, and the blink of the caret of the chat.
   fn step(&mut self) {
     self.steer();
     self.grow();
+    self.chat.step();
   }
 
   /// Moves the scenery that lives on the map of the room for one step, with the fighters that the

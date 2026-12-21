@@ -29,10 +29,11 @@ use arena_client::screen::Screen;
 use arena_client::stage::{Showing, Stage};
 use winit::application::ApplicationHandler;
 use winit::dpi::PhysicalSize;
-use winit::event::{ElementState, Modifiers, MouseButton, MouseScrollDelta, WindowEvent};
+use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{
   ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy, OwnedDisplayHandle,
 };
+use winit::keyboard::ModifiersState;
 use winit::window::{CursorIcon, Window, WindowAttributes, WindowId};
 
 /// The longest time between two frames of the play, while the window draws none.
@@ -92,8 +93,8 @@ struct Open {
   config: wgpu::SurfaceConfiguration,
   screen: Screen<Font>,
   stage: Stage<Socket>,
-  /// Says whether the keys of the keyboard are held with no modifier.
-  plain: bool,
+  /// The modifiers that the keys of the keyboard are held with.
+  held: ModifiersState,
   /// The pointer of the system that the window shows, which the pointer of the game replaces
   /// over the play.
   cursor: Option<Cursor>,
@@ -216,10 +217,10 @@ impl ApplicationHandler<Opened> for Client {
       WindowEvent::CloseRequested => events.exit(),
       WindowEvent::Resized(size) => open.resize(size),
       WindowEvent::Focused(false) | WindowEvent::Occluded(true) => open.stage.away(),
-      WindowEvent::ModifiersChanged(modifiers) => open.plain = plain(modifiers),
+      WindowEvent::ModifiersChanged(modifiers) => open.held = modifiers.state(),
       WindowEvent::KeyboardInput { event, .. } => {
         let pressed = event.state == ElementState::Pressed;
-        open.stage.key(event.physical_key, &event.logical_key, pressed, open.plain);
+        open.stage.key(event.physical_key, &event.logical_key, pressed, open.held);
       }
       WindowEvent::CursorMoved { position, .. } => open.stage.point([position.x, position.y]),
       WindowEvent::CursorLeft { .. } => open.stage.leave_window(),
@@ -274,13 +275,6 @@ fn icon(cursor: Cursor) -> CursorIcon {
     Cursor::Text => CursorIcon::Text,
     Cursor::Hand => CursorIcon::Pointer,
   }
-}
-
-/// Says whether `modifiers` hold no Control, no Alt and no Super, so that a key types its
-/// character.
-fn plain(modifiers: Modifiers) -> bool {
-  let held = modifiers.state();
-  !(held.control_key() || held.alt_key() || held.super_key())
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -361,7 +355,8 @@ impl Open {
     surface.configure(&device, &config);
     let screen = Screen::new(Painter::new(device.clone(), queue.clone(), config.format, font));
     let stage = Stage::new([config.width, config.height], link, name.as_deref());
-    let (title, plain, cursor, clock) = (String::new(), true, Some(Cursor::Default), Clock::new());
+    let (title, held, cursor, clock) =
+      (String::new(), ModifiersState::empty(), Some(Cursor::Default), Clock::new());
     let played = clock.seconds();
     window.focus_window();
     Ok(Self {
@@ -372,7 +367,7 @@ impl Open {
       config,
       screen,
       stage,
-      plain,
+      held,
       cursor,
       title,
       clock,

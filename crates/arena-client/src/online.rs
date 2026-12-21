@@ -37,7 +37,7 @@ use std::mem;
 
 use arena_protocol::{
   Answer, Change, Client, Declined, Error, Hello, MapId, Member, Mode, REPEATS, Refusal, Server,
-  Settings, State, Steps, VERSION, Welcome,
+  Settings, State, Steps, Talk, VERSION, Welcome,
 };
 use arena_sim::clip::Clip;
 use arena_sim::map::{FIRST, Map};
@@ -52,6 +52,7 @@ pub use page::Socket;
 pub use socket::Socket;
 use timeline::Timeline;
 
+use crate::chat::Talked;
 use crate::feed::Feed;
 use crate::lobby::{Asked, Hall};
 use crate::notes::{Notes, Tally};
@@ -181,6 +182,9 @@ struct Playing {
   seen: Option<Seen>,
   /// The players of the room, its creator first, as the server said them last.
   roster: Vec<Member>,
+  /// The lines of the chat of the room that the server sent, and its refusals of the lines of the
+  /// player, in their order, until the play takes them.
+  talked: Vec<Talked>,
 }
 
 struct Seen {
@@ -353,7 +357,31 @@ impl<T: Transport> Session<T> {
     self.rule(&Client::Change(change));
   }
 
-  /// Sends `ruling`, a kick or a change, while the player is in a room and asked no leave.
+  /// Sends `talk`, a line of the chat of the room of the player, while he is in it.
+  pub(crate) fn talk(&mut self, talk: Talk) {
+    self.rule(&Client::Talk(talk));
+  }
+
+  /// Takes the lines of the chat of the room of the player that the server sent since the last
+  /// call, and its refusals of his lines, in their order, while he is in a room.
+  pub(crate) fn talked(&mut self) -> Vec<Talked> {
+    let Link::Joined(joined) = &mut self.link else { return Vec::new() };
+    let (Place::Room(playing) | Place::Leaving(playing)) = &mut joined.place else {
+      return Vec::new();
+    };
+    mem::take(&mut playing.talked)
+  }
+
+  /// The team of the fighter of the player in the last state that the client shows as the server
+  /// decided it, while he is in a room, never as the client predicts it: none for a spectator and
+  /// in a mode with no team.
+  pub(crate) fn team(&self) -> Option<Team> {
+    let (me, playing) = self.room()?;
+    playing.seen.as_ref()?.timeline.state().fighters().get(&me)?.team
+  }
+
+  /// Sends `ruling`, a kick, a change or a line of the chat, while the player is in a room and
+  /// asked no leave.
   fn rule(&mut self, ruling: &Client) {
     if let Link::Joined(joined) = &self.link
       && let Place::Room(_) = joined.place
@@ -563,7 +591,14 @@ impl Joined {
       (Place::Lobby | Place::Asking | Place::Creating, Server::Chat(said)) => {
         self.hall.hear(said, arrival == Arrival::Chat);
       }
-      (Place::Room(_) | Place::Leaving(_), Server::Heard(_)) => {}
+      (Place::Room(playing) | Place::Leaving(playing), Server::Heard(heard)) => {
+        playing.talked.push(Talked::Heard(heard));
+      }
+      (Place::Room(playing) | Place::Leaving(playing), Server::Declined(declined))
+        if Talked::refused(declined) =>
+      {
+        playing.talked.push(Talked::Declined(declined));
+      }
       (Place::Room(playing) | Place::Leaving(playing), Server::Roster(roster)) => {
         playing.roster = roster;
       }
@@ -605,7 +640,8 @@ impl Playing {
   /// The play of a player who entered the room of `settings`, which waits for its first state.
   fn new(settings: Settings) -> Self {
     let (sequence, recent, pending) = (0, None, VecDeque::new());
-    Self { settings, sequence, recent, pending, seen: None, roster: Vec::new() }
+    let (seen, roster, talked) = (None, Vec::new(), Vec::new());
+    Self { settings, sequence, recent, pending, seen, roster, talked }
   }
 
   /// The map of the room: the map of the last state that the client shows as the server decided

@@ -17,6 +17,7 @@ use arena_sim::moves::{
 
 use super::fake::{End, Faults, Net, Script};
 use super::{Heard, Session};
+use crate::chat::Talked;
 use crate::lobby::Asked;
 
 /// The fighter of the client of a [`Net`].
@@ -341,30 +342,45 @@ fn a_kick_and_a_change_go_to_the_server_from_a_room_and_a_refusal_waits_for_the_
   assert_eq!((sent(&session), session.refusal()), (vec![], Some(Declined::Absent)));
 }
 
-/// A roster that comes while the leave waits for the server still counts, and the lobby drops it. A
-/// line of the chat of the room changes nothing, in the room and while the leave waits.
+/// A roster that comes while the leave waits for the server still counts, and the lobby drops it.
+/// The lines of the chat of the room and the refusals of the lines of the player wait for the
+/// play, in the room and while the leave waits, and the lobby drops them. A line of the player
+/// goes to the server only from the room, and he has no team before the first state.
 #[test]
 fn a_session_keeps_the_last_players_of_its_room_and_drops_them_in_the_lobby() {
+  let mut idle = Session::new(Script::new());
+  assert_eq!((idle.talked(), idle.team()), (vec![], None));
   let mut session = welcomed(true);
   assert_eq!(session.roster().map(|(_, players)| players), Some(&[][..]));
   let member = |id: u32, name: &str| Member { id: Id(id), name: name.to_owned() };
   let both = vec![member(2, "Bob"), member(4, "Hello")];
   let talk = Talk { channel: Channel::Team, line: "Hi".to_owned() };
-  let line = Server::Heard(arena_protocol::Heard { name: "Bob".to_owned(), team: None, talk });
+  let said = arena_protocol::Heard { name: "Bob".to_owned(), team: None, talk: talk.clone() };
+  let line = Server::Heard(said.clone());
   hear(&mut session, message(&Server::Roster(vec![member(4, "Hello")])));
   hear(&mut session, message(&Server::Roster(both.clone())));
   hear(&mut session, message(&line));
+  hear(&mut session, message(&Server::Declined(Declined::NoTeam)));
   assert_eq!(session.roster().map(|(_, players)| players), Some(both.as_slice()));
   assert_eq!((session.playing(), session.ended(), session.refusal()), (true, None, None));
+  let talked = vec![Talked::Heard(said.clone()), Talked::Declined(Declined::NoTeam)];
+  assert_eq!((session.talked(), session.talked(), session.team()), (talked, vec![], None));
+  sent(&session);
+  session.talk(talk.clone());
+  assert_eq!(sent(&session), vec![Client::Talk(talk.clone())]);
   session.back();
+  sent(&session);
+  session.talk(talk);
   hear(&mut session, message(&line));
-  assert_eq!((session.ended(), session.refusal()), (None, None));
+  assert_eq!((sent(&session), session.ended(), session.refusal()), (vec![], None, None));
+  assert_eq!(session.talked(), vec![Talked::Heard(said)]);
+  hear(&mut session, message(&line));
   let three = vec![member(2, "Bob"), member(4, "Hello"), member(5, "Ann")];
   hear(&mut session, message(&Server::Roster(three.clone())));
   assert_eq!(session.roster().map(|(_, players)| players), Some(three.as_slice()));
   hear(&mut session, message(&Server::Lobby(Lobby::default())));
   assert_eq!(session.roster().map(|(_, players)| players), None);
-  assert_eq!(session.ended(), None);
+  assert_eq!((session.ended(), session.talked(), session.team()), (None, vec![], None));
   session.ask(Asked::Quick);
   hear(&mut session, message(&Server::Entered(room())));
   assert_eq!(session.roster().map(|(_, players)| players), Some(&[][..]));
@@ -605,13 +621,14 @@ fn the_predicted_fighter_of_the_player_shows_at_the_point_where_the_server_raise
 /// In [`Mode::TeamDeathMatch`], the player of the blue fighter asks the red team during the pause
 /// that a change of the map starts, on a link with a delay. The client shows his fighter red at
 /// the end of the pause from its own prediction, before the server, which raises it red later at
-/// the same point, as the client predicted.
+/// the same point, as the client predicted. The team of the player stays the team of the state that
+/// the client shows as the server decided it, never of its prediction.
 #[test]
 fn the_client_predicts_the_rise_of_its_fighter_in_the_team_that_its_player_asked() {
   let net = Net::new(Faults { delay: 6, spread: 0, loss: 0.0 });
   net.borrow_mut().world().play(Mode::TeamDeathMatch);
   let mut session = seen(&net, 20);
-  assert_eq!(server(&net, ME).team, Some(Team::Blue));
+  assert_eq!((server(&net, ME).team, session.team()), (Some(Team::Blue), Some(Team::Blue)));
   net.borrow_mut().world().change(ME, Change::Map(FIRST));
   play(&mut session, &net, Intents { team: Some(Team::Red), ..idle() });
   let mut predicted = None;
@@ -619,6 +636,7 @@ fn the_client_predicts_the_rise_of_its_fighter_in_the_team_that_its_player_asked
     play(&mut session, &net, idle());
     let mine = session.me().expect("the fighter of the client");
     if mine.team == Some(Team::Red) && predicted.is_none() {
+      assert_eq!(session.team(), Some(Team::Blue));
       predicted = Some((step, [mine.x, mine.y], server(&net, ME).team));
     }
     let theirs = server(&net, ME);

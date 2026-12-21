@@ -216,18 +216,12 @@ impl Lobby {
         let said = mem::take(&mut self.value).trim().to_owned();
         (!said.is_empty()).then_some(Asked::Say(said))
       }
-      Key::Named(NamedKey::Space) if plain => {
-        self.typed(' ');
-        None
-      }
-      Key::Character(text) if plain => {
-        let mut characters = text.chars();
-        if let (Some(character), None) = (characters.next(), characters.next()) {
-          self.typed(character);
+      _ => {
+        if let Some(typed) = character(key, plain) {
+          self.typed(typed);
         }
         None
       }
-      _ => None,
     }
   }
 
@@ -536,6 +530,20 @@ fn wrapped(said: &str, fits: impl Fn(&str) -> bool) -> Vec<String> {
     lines.push(line);
   }
   lines
+}
+
+/// The character that `key` types, held with no modifier when `plain`: a space for Space, else the
+/// one character of the key, as each field of the lobby, of the screen that creates a room and of
+/// the chat of a room takes it.
+pub(crate) fn character(key: &Key, plain: bool) -> Option<char> {
+  match key {
+    Key::Named(NamedKey::Space) if plain => Some(' '),
+    Key::Character(text) if plain => {
+      let mut characters = text.chars();
+      characters.next().filter(|_| characters.next().is_none())
+    }
+    _ => None,
+  }
 }
 
 /// The short name of a mode in a row of a room.
