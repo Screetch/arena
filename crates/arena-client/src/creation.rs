@@ -9,7 +9,7 @@ use winit::keyboard::{Key, NamedKey};
 
 use crate::font::{Family, Font};
 use crate::lobby::{
-  Asked, BUTTONS, Cursor, GREEN, Hall, ROW, ROW_STEP, backdrop, dim, glowing, row, text,
+  Asked, BUTTONS, Cursor, GREEN, Hall, ROW, ROW_STEP, backdrop, character, dim, glowing, row, text,
 };
 use crate::login::{GREY, look};
 use crate::picture::{Anchor, Line, Mark, outline};
@@ -205,14 +205,11 @@ impl Creation {
         self.name.pop();
         self.edited();
       }
-      Key::Named(NamedKey::Space) if plain => self.typed(' '),
-      Key::Character(text) if plain => {
-        let mut characters = text.chars();
-        if let (Some(character), None) = (characters.next(), characters.next()) {
-          self.typed(character);
+      _ => {
+        if let Some(typed) = character(key, plain) {
+          self.typed(typed);
         }
       }
-      _ => {}
     }
     None
   }

@@ -4,12 +4,12 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 
 use arena_protocol::{
-  Answer, Change, Client, Declined, Hello, Lobby, MapId, Member, Mode, Refusal, Room, RoomId, Said,
-  Server, Settings, Shared as Sent, VERSION, Welcome,
+  Answer, Change, Channel, Client, Declined, Hello, Lobby, MapId, Member, Mode, Refusal, Room,
+  RoomId, Said, Server, Settings, Shared as Sent, Talk, VERSION, Welcome,
 };
 use arena_sim::map::FIRST;
 use arena_sim::moves::{Id, Intents, Key as Move, Seeded, Team, World};
-use winit::keyboard::{Key, KeyCode, NamedKey, PhysicalKey};
+use winit::keyboard::{Key, KeyCode, ModifiersState, NamedKey, PhysicalKey};
 
 use super::{Showing, Stage};
 use crate::font::Font;
@@ -18,6 +18,7 @@ use crate::login::Fault;
 use crate::online::fake::{End, Faults, Net, Script};
 use crate::online::{Heard, Transport};
 use crate::picture::Mark;
+use crate::play::Shown;
 use crate::scores::Scores;
 
 /// A key as the window gives it: its place on the keyboard, and the key that the layout gives
@@ -38,7 +39,7 @@ fn enter() -> Pressed {
 
 /// Holds or lets go `key` on `stage`, with no modifier.
 fn give<T: Transport>(stage: &mut Stage<T>, (place, key): &Pressed, pressed: bool) {
-  stage.key(*place, key, pressed, true);
+  stage.key(*place, key, pressed, ModifiersState::empty());
 }
 
 fn welcome(answer: Answer) -> Heard {
@@ -962,4 +963,70 @@ fn a_click_on_the_button_of_the_team_sends_the_ask_in_the_intents_of_one_step() 
     sent.push(intents(&script.borrow()).map(|(sequence, intents)| (sequence, intents.team)));
   }
   assert_eq!(sent, [Some((2, Some(Team::Red))), Some((3, None))]);
+}
+
+/// In a room, Enter opens the field of the chat, unless the menu shows, and sends at once the
+/// intents with each key and the button let go. The field takes each key: a press fires no shot,
+/// Escape closes it with no menu, and Enter sends its line on All, since the player has no team.
+/// A line that the server sends and its refusal of a line show in the chat, and the chat forgets
+/// them when the player stands in the lobby again, and stays empty in the next room.
+#[test]
+fn enter_opens_the_chat_of_a_room_whose_field_takes_each_key() {
+  let script = Script::new();
+  script.borrow_mut().heard.push_back(vec![Heard::Opened, joined(), entered()]);
+  let mut stage = Stage::new([1600, 1000], Rc::clone(&script), Some("Hello"));
+  stage.frame(0.0);
+  continued(&mut stage);
+  let escape = named(KeyCode::Escape, NamedKey::Escape);
+  press(&mut stage, &escape);
+  press(&mut stage, &enter());
+  assert!(!stage.frame(0.0).chat.open());
+  if matches!(stage.showing(), Showing::Menu(..)) {
+    press(&mut stage, &escape);
+  }
+  stage.point([800.0, 500.0]);
+  give(&mut stage, &letter(KeyCode::KeyW, "w"), true);
+  stage.button(true);
+  stage.frame(6.0 / 40.0);
+  let (sequence, held) = intents(&script.borrow()).expect("the client sent a step");
+  assert!(held.button && held.keys[Move::Up as usize]);
+  press(&mut stage, &enter());
+  let released = Intents { keys: [false; 5], button: false, ..held };
+  assert_eq!(intents(&script.borrow()), Some((sequence + 1, released)));
+  give(&mut stage, &letter(KeyCode::KeyW, "w"), false);
+  stage.button(false);
+  stage.button(true);
+  press(&mut stage, &letter(KeyCode::KeyH, "h"));
+  press(&mut stage, &letter(KeyCode::KeyI, "i"));
+  assert!(stage.frame(8.0 / 40.0).chat.open());
+  assert_eq!(intents(&script.borrow()).map(|(_, intents)| intents.button), Some(false));
+  press(&mut stage, &escape);
+  assert!(matches!(stage.showing(), Showing::Play));
+  assert!(!stage.frame(9.0 / 40.0).chat.open());
+  let from = script.borrow().sent.len();
+  for key in [enter(), letter(KeyCode::KeyH, "h"), letter(KeyCode::KeyI, "i"), enter()] {
+    press(&mut stage, &key);
+  }
+  let talk = Talk { channel: Channel::All, line: "hi".to_owned() };
+  assert_eq!(ruled(&script, from), [Client::Talk(talk.clone())]);
+  let said = arena_protocol::Heard { name: "Hello".to_owned(), team: None, talk };
+  let declined = Server::Declined(Declined::LongTalk);
+  let talked = [Server::Heard(said), declined].map(|one| Heard::Message(one.encode()));
+  script.borrow_mut().heard.push_back(talked.into());
+  let width = |text: &str, _: Font, _: f64| f64::from(u16::try_from(text.len()).unwrap_or(0));
+  let lines = |shown: &Shown| -> Vec<String> {
+    let marks = shown.chat.log(width).into_iter().flat_map(|part| part.marks);
+    marks
+      .filter_map(|mark| if let Mark::Text(line) = mark { Some(line.text) } else { None })
+      .collect()
+  };
+  let shown = stage.frame(10.0 / 40.0);
+  assert_eq!(lines(&shown), ["The line holds more than 150 characters.", "Hello : hi"]);
+  let settings = Settings::new("Quiet Harbor".to_owned());
+  let room = Room { id: RoomId(1), settings, creator: String::new(), players: 1 };
+  script.borrow_mut().heard.push_back(vec![Heard::Message(Server::Kicked(room).encode())]);
+  assert!(lines(&stage.frame(11.0 / 40.0)).is_empty());
+  click(&mut stage, [428.95, 28.0]);
+  script.borrow_mut().heard.push_back(vec![entered()]);
+  assert!(lines(&stage.frame(16.0 / 40.0)).is_empty());
 }

@@ -42,7 +42,7 @@ use wasm_bindgen_test::{wasm_bindgen_test, wasm_bindgen_test_configure};
 use winit::application::ApplicationHandler;
 use winit::event::WindowEvent;
 use winit::event_loop::{ActiveEventLoop, EventLoop};
-use winit::keyboard::{Key, KeyCode, NamedKey, PhysicalKey};
+use winit::keyboard::{Key, KeyCode, ModifiersState, NamedKey, PhysicalKey};
 use winit::platform::web::{EventLoopExtWebSys, WindowAttributesExtWebSys, WindowExtWebSys};
 use winit::window::{Window, WindowId};
 
@@ -393,13 +393,14 @@ fn keydown(key: &str, code: &str) -> web_sys::KeyboardEvent {
     .expect("the page makes a key event")
 }
 
-/// Tab on the canvas of the window reaches the client, which opens the board of the scores with
-/// it, and the canvas keeps the focus: the window cancels what the browser does with Tab, which
-/// is to move the focus out of the canvas. C reaches the client at its place and with its
-/// character, as on a system, and the play takes it as no key of its own, so it asks no role. A
-/// page holds one loop of the events of winit, so one test hears both keys.
+/// Tab and Enter on the canvas of the window reach the client, which opens the board of the scores
+/// with Tab and the field of the chat of a room with Enter, and the canvas keeps the focus: the
+/// window cancels what the browser does with each, as Tab moves the focus out of the canvas. C
+/// reaches the client at its place and with its character, as on a system, and the play takes it
+/// as no key of its own, so it asks no role, while the open field of the chat takes it. A page
+/// holds one loop of the events of winit, so one test hears the three keys.
 #[wasm_bindgen_test]
-async fn tab_and_c_on_the_canvas_reach_the_client_and_tab_keeps_the_focus_in_the_canvas() {
+async fn tab_enter_and_c_on_the_canvas_reach_the_client_and_keep_the_focus_in_the_canvas() {
   let clock = web_sys::window().and_then(|window| window.performance()).expect("a clock");
   let end = clock.now() + LIMIT;
   let (window, keys) = (Rc::new(RefCell::new(None)), Rc::new(RefCell::new(Vec::new())));
@@ -413,23 +414,28 @@ async fn tab_and_c_on_the_canvas_reach_the_client_and_tab_keeps_the_focus_in_the
     later().await;
   };
   canvas.focus().expect("the canvas takes the focus");
-  let tab = keydown("Tab", "Tab");
-  let went = canvas.dispatch_event(&tab).expect("the canvas takes the key");
-  assert!(!went && tab.default_prevented(), "the window cancels what Tab does");
   let document = web_sys::window().and_then(|window| window.document()).expect("a document");
-  let focused = document.active_element().expect("an element holds the focus");
-  assert!(focused.is_same_node(Some(&canvas)), "the canvas keeps the focus");
+  for (key, code) in [("Tab", "Tab"), ("Enter", "Enter")] {
+    let pressed = keydown(key, code);
+    let went = canvas.dispatch_event(&pressed).expect("the canvas takes the key");
+    assert!(!went && pressed.default_prevented(), "the window cancels what {key} does");
+    let focused = document.active_element().expect("an element holds the focus");
+    assert!(focused.is_same_node(Some(&canvas)), "the canvas keeps the focus after {key}");
+  }
   canvas.dispatch_event(&keydown("c", "KeyC")).expect("the canvas takes the key");
-  while keys.borrow().len() < 2 {
+  while keys.borrow().len() < 3 {
     assert!(clock.now() < end, "the client hears the keys in time");
     later().await;
   }
   let heard = keys.borrow().clone();
   assert_eq!(heard[0], (PhysicalKey::Code(KeyCode::Tab), Key::Named(NamedKey::Tab)));
-  let (place, c) = &heard[1];
+  let (enter, held) = (Key::Named(NamedKey::Enter), ModifiersState::empty());
+  assert_eq!(heard[1], (PhysicalKey::Code(KeyCode::Enter), enter.clone()));
+  let (place, c) = &heard[2];
   assert_eq!((place, c), (&PhysicalKey::Code(KeyCode::KeyC), &Key::Character("c".into())));
   let mut play = Play::new([700, 500], Unplugged);
   assert!(!play.key(*place, c, true) && !play.key(*place, c, false));
+  assert!(!play.talk(c, held) && play.talk(&enter, held) && play.talk(c, held));
 }
 
 /// A player signs in on the server of the page, and enters a room as a spectator: the menu opens
@@ -695,7 +701,7 @@ async fn played(stage: &mut Stage<Socket>, steps: u32) -> u32 {
 
 /// Holds or lets go the key at the place `place` of the keyboard, which the layout gives as `key`.
 fn pressed(stage: &mut Stage<Socket>, place: KeyCode, key: &Key, down: bool) {
-  stage.key(PhysicalKey::Code(place), key, down, true);
+  stage.key(PhysicalKey::Code(place), key, down, ModifiersState::empty());
 }
 
 /// The top left corner of the world that the view of the stage shows, in units.

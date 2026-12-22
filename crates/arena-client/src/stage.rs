@@ -5,7 +5,7 @@
 use std::mem;
 
 use arena_protocol::Change;
-use winit::keyboard::{Key, KeyCode, NamedKey, PhysicalKey};
+use winit::keyboard::{Key, KeyCode, ModifiersState, NamedKey, PhysicalKey};
 
 use crate::creation::Creation;
 use crate::lobby::{Asked, Cursor, Hall, Lobby};
@@ -93,7 +93,8 @@ impl<T: Transport> Stage<T> {
     let mut stage =
       Self { login, lobby, creation, play, menu, options, size, pointer, signing, quick };
     if name.is_some() {
-      stage.key(PhysicalKey::Code(KeyCode::Enter), &Key::Named(NamedKey::Enter), true, true);
+      let enter = Key::Named(NamedKey::Enter);
+      stage.key(PhysicalKey::Code(KeyCode::Enter), &enter, true, ModifiersState::empty());
     }
     stage
   }
@@ -148,18 +149,19 @@ impl<T: Transport> Stage<T> {
     self.play.resize(size);
   }
 
-  /// Holds or lets go a key that the window gives at `place` on the keyboard as `key`, held with
-  /// no modifier when `plain`. The play takes it by its place or by its key, and the other screens
-  /// by its key, but for Escape, which opens the menu, and each key that the player presses while
-  /// it shows. The play lets go each key that the player lets go, so that no key stays held in it
-  /// while the lobby or the menu shows.
-  pub fn key(&mut self, place: PhysicalKey, key: &Key, pressed: bool, plain: bool) {
+  /// Holds or lets go a key that the window gives at `place` on the keyboard as `key`, with the
+  /// modifiers `held`. The play takes it by its place or by its key, and the other screens by its
+  /// key, but for Escape, which opens the menu, each key that the player presses while it shows,
+  /// and each key that the chat of the room takes. The play lets go each key that the player lets
+  /// go, so that no key stays held in it while the lobby, the menu or the field of the chat shows.
+  pub fn key(&mut self, place: PhysicalKey, key: &Key, pressed: bool, held: ModifiersState) {
+    let plain = plain(held);
     if self.signing {
       if pressed {
         self.sign(key, plain);
       }
     } else if self.play.lobby().is_none() {
-      self.room_key(place, key, pressed);
+      self.room_key(place, key, pressed, held);
     } else if !pressed {
       self.play.key(place, key, pressed);
     } else if let Some(creation) = &mut self.creation {
@@ -293,14 +295,18 @@ impl<T: Transport> Stage<T> {
   }
 
   /// Takes a key in a room: while the menu shows, it takes each key that the player presses, and
-  /// Escape closes it, else Escape opens it and lets go each key and the button of the play.
-  fn room_key(&mut self, place: PhysicalKey, key: &Key, pressed: bool) {
+  /// Escape closes it, else the chat takes each key that it uses, as [`Play::talk`] says, then
+  /// Escape opens the menu and lets go each key and the button of the play.
+  fn room_key(&mut self, place: PhysicalKey, key: &Key, pressed: bool, held: ModifiersState) {
     if let Some(menu) = &mut self.menu {
       if !pressed {
         self.play.key(place, key, false);
       } else if let Some(picked) = menu.key(place, key) {
         self.picked(Some(picked));
       }
+      return;
+    }
+    if pressed && self.play.playing() && self.play.talk(key, held) {
       return;
     }
     if pressed && *key == Key::Named(NamedKey::Escape) && self.play.playing() {
@@ -391,6 +397,11 @@ pub fn fit(window: [u32; 2]) -> (f64, [f64; 2]) {
 /// The unit under the pixel `at` of a window on which units of `scale` pixels start at `corner`.
 fn within((scale, corner): (f64, [f64; 2]), at: [f64; 2]) -> [f64; 2] {
   [(at[0] - corner[0]) / scale, (at[1] - corner[1]) / scale]
+}
+
+/// Says whether `held` holds no Control, no Alt and no Super, so that a key types its character.
+pub(crate) fn plain(held: ModifiersState) -> bool {
+  !(held.control_key() || held.alt_key() || held.super_key())
 }
 
 /// `why` as a sentence: its first letter in capital, and a full stop at its end.

@@ -204,7 +204,13 @@ its rise, and a spectator stays one. The keys of a move count by their place on 
 D of a QWERTY keyboard, which are Z, Q, S and D on an AZERTY keyboard, move the fighter, as the arrows do. Space, Shift
 and 0 of the numpad play the special. 1, 2 and 3 of the row and of the numpad take a weapon, by their place too, and the
 wheel takes the next or the last weapon. + and - zoom, by their character. C does nothing, since the class changes only
-on the menu, and Enter does nothing yet. The web client takes the same keys.
+on the menu. Enter opens the field of the chat of the room, unless Shift, Command or Control is held, and the client then
+lets go each key and the button of its player and sends these intents at once. While the field is open, it takes each
+key: a character adds to its text while it holds fewer than 150 characters, Backspace takes off the last one, Tab
+switches between the channels All and Team while the player has a team and shows no board, Enter sends a line that
+holds a character on its channel and closes the field, or closes it with no line, and Escape closes it with no line
+and opens no menu. A press of the button then fires no shot, and the aim follows the pointer. While the menu shows,
+the chat takes no key. The web client takes the same keys.
 It draws the map that its room plays, from the settings of the room until its
 first state, then from each state of its world that it shows, so a change of the map draws the new map in the next
 frame after the server gives it, with no tile of the old one: the grey map in grey stone on a plain back of `#2b2f3a`,
@@ -297,7 +303,7 @@ room. A press on the button plays as anywhere else in the view. During the pause
 ended, and the seconds left of the pause take the place of the time. A pointer that leaves the button or the window, a
 release of Tab, and a window or a tab that loses the focus shut the board in the next frame, unless the pause holds it,
 and the board shuts at the next round unless the pointer or Tab holds it. While the menu shows, neither the button nor
-the board shows, and Tab does nothing. In a browser, Tab keeps the focus in the canvas. The quality of the graphics
+the board shows, and Tab does nothing. In a browser, Tab and Enter keep the focus in the canvas. The quality of the graphics
 changes nothing of the button and of the board, and a frame draws on the processor only the parts of the board that
 change. The line of the score stands at the top of the view, in its middle, at the scale of the interface of the player,
 while the board does not show: in a mode of teams, `Blue` and the points of the blue team in blue, a dot, and the points
@@ -305,8 +311,21 @@ of the red team and `Red` in red, with under them the name of the mode and its g
 Team DeathMatch, `rounds won` in Team DeathMatch w/ no respawn and `captures` in Capture The Flag; in DeathMatch, the
 name of the mode and `first to` the limit of kills and `kills`, each limit as the client keeps it last, so the line
 follows a change at once; and in Last Man Standing, the name of the mode and
-the count of the fighters alive. Notes show over the view and over the board. No line of the chat of the room shows yet: the
-client drops each line that the server sends, and keeps none. In Capture The Flag, each take, return and
+the count of the fighters alive. Notes show over the view and over the board. At the top left of the view, over the log
+of the fights and under the board, the chat of the room shows each line that the server sends to the player, his own
+lines too, and each refusal of one of his lines, on a stage of 700 by 500 units that fits the view as the log of the
+fights does. A line reads `<name> : <text>`, with `[team] ` before the name on the channel Team: the name and
+`[team]` in the colour of the team of the speaker, `#89adfe` for blue, `#fe8989` for red and white with no team, and
+the rest in white, each part with a black shadow, in the sans-serif font of the system at 11 units, wrapped to the
+width of the log. The client keeps the last 100 lines, and the chat is empty each time the player enters a room.
+Closed, the chat shows its 5 newest rows, the newest at the top, and never fades. Open, it shows its 13 newest rows
+under the two tabs, All and Team, and the field, with the text of the player, its caret that blinks each 21 steps, and
+the hint `Tab: switch · Enter: send · Esc: cancel` while the text leaves it room. The tab of the channel and the edge
+of the field take the colour of the team of the player while the channel is Team. While the player has no team, as a
+spectator or in a mode with no teams, the tab Team shows at 40 percent and each opening of the field sets the channel
+to All, else the channel stays from one opening to the next. The team of the player comes from the last state of the
+world that the client shows as the server decided it. A frame draws on the processor only a line, a tab or a field
+whose marks change, and the quality of the graphics changes nothing of the chat. In Capture The Flag, each take, return and
 capture of a flag shows a note near the top of the view: `You have the enemy flag !` to its carrier, `The enemy has your
 flag !` to the team of a flag that another fighter took, `Flag returned to its place` to each player, and at a capture
 `They stole your flag =(` to the team of the flag and `+1 for your team !` to the other team, while a player with no

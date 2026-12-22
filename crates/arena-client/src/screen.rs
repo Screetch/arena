@@ -6,6 +6,7 @@ use arena_sim::map::Scenery;
 
 use crate::backdrop::Behind;
 use crate::cells::{BACK, Glyph, Grid, Ground, TILE};
+use crate::chat::{self, Chat};
 use crate::creation::Creation;
 use crate::creation::alone;
 use crate::down;
@@ -67,6 +68,10 @@ pub struct Screen<G> {
   button: Layer,
   /// The texts of the line of the score that showed last.
   line: Layer,
+  /// The lines of the chat of the room that showed last, with their shadow.
+  talk: Layer,
+  /// The tabs and the field of the chat of the room that showed last.
+  field: Layer,
   /// The textures of the notes that showed last.
   notes: Vec<Inked>,
   /// The textures of the names that the last frame showed, by their text and the bits of their
@@ -184,6 +189,8 @@ impl<G: Glyphs + Writing> Screen<G> {
       board,
       button,
       line,
+      talk: Layer::default(),
+      field: Layer::default(),
       notes: Vec::new(),
       names,
       figures,
@@ -196,7 +203,8 @@ impl<G: Glyphs + Writing> Screen<G> {
   /// Draws on `target` the part of the map that `view` shows, and over it what the play shows: the
   /// characters of its sprites in their order, the name of each fighter over them, the veil, the
   /// screen of a death, the counter of the hits, the log of the fights, the message of a kill, the
-  /// scores of the room or the line of the score, the notes, and the pointer of the game over all.
+  /// chat of the room, the scores of the room or the line of the score, the notes, and the pointer
+  /// of the game over all.
   pub fn draw(&mut self, view: &View, shown: &Shown, target: &wgpu::TextureView) {
     self.world(view, shown, &[], target);
   }
@@ -314,6 +322,7 @@ impl<G: Glyphs + Writing> Screen<G> {
     }
     baked.extend(shown.hit.iter().map(|hit| self.hit(hit, shown.quality)));
     baked.extend(self.feed(view.size(), &shown.feed));
+    baked.extend(self.chat(view.size(), &shown.chat));
     if let Some(scores) = &shown.scores {
       baked.extend(self.scores(view.size(), scores));
     }
@@ -459,6 +468,19 @@ impl<G: Glyphs + Writing> Screen<G> {
     let message = said.and_then(|said| kept(&self.painter, &mut self.said, said));
     drawn.extend(message.map(|(tile, corner)| (tile.faded(feed.opacity()), corner)));
     drawn
+  }
+
+  /// The textures of `chat` on a view of `size` pixels, each with the pixel of its top left corner,
+  /// on the stage at the top left of the view that [`feed::scale`] fits: its lines, each with its
+  /// shadow, then its tabs and its field. Each layer keeps its parts as [`Layer::parted`] says, so
+  /// a frame draws again only a line, a tab or a field whose marks change.
+  fn chat(&mut self, size: [u32; 2], chat: &Chat) -> Vec<(Tile, [i32; 2])> {
+    let placed = (feed::scale(size), [0.0; 2]);
+    let width = units(self.painter.font(), placed.0);
+    self.talk.shadow = Some(chat::shadow(placed.0));
+    let mut tiles = self.talk.parted(&self.painter, chat.log(&width), placed);
+    tiles.extend(self.field.parted(&self.painter, chat.field(&width), placed));
+    tiles
   }
 
   /// The textures of `notes` on a view of `size` pixels, each at the opacity of its note, with the
@@ -916,13 +938,14 @@ mod tests {
   use arena_sim::clip::Clip;
   use arena_sim::map::{DUSK, FIRST, Map};
   use arena_sim::moves::{Id, Line};
-  use winit::keyboard::{Key, KeyCode, NamedKey, PhysicalKey};
+  use winit::keyboard::{Key, KeyCode, ModifiersState, NamedKey, PhysicalKey};
 
   use super::{Layer, Pen, Placed, Pose, Screen, Tile, marked, units};
 
   /// A map with no solid part, which draws nothing.
   const EMPTY: Map = Map { blocks: &[], ramps: &[], ..FIRST };
   use crate::cells::{Glyph, Look, Patch};
+  use crate::chat::{Chat, Talked};
   use crate::creation::Creation;
   use crate::feed::Feed;
   use crate::font::SystemFont;
@@ -1102,8 +1125,8 @@ mod tests {
   /// keep them, with the pixels of their textures. A layer that `draw` draws at a new place draws
   /// each of its parts again.
   fn redrawn(screen: &mut Screen<Halves>, draw: impl FnOnce(&mut Screen<Halves>)) -> (usize, u32) {
-    fn layers(screen: &Screen<Halves>) -> [&Layer; 4] {
-      [&screen.stage, &screen.board, &screen.button, &screen.line]
+    fn layers(screen: &Screen<Halves>) -> [&Layer; 6] {
+      [&screen.stage, &screen.board, &screen.button, &screen.line, &screen.talk, &screen.field]
     }
     let before: Vec<(Option<Placed>, Vec<Part>, Vec<Pen>)> = layers(screen)
       .into_iter()
@@ -2291,6 +2314,52 @@ mod tests {
     let (parts, pixels): (Vec<usize>, Vec<u32>) = counts.into_iter().unzip();
     assert_eq!(parts, [3, 0, 4, 1, 1, 0, 0, 1]);
     assert_eq!(pixels, [1_164, 0, 676, 169, 14_281, 0, 0, 14_026]);
+  }
+
+  /// Each event of the chat of a room on a window of 1440 by 900 points at a density of 2 draws on
+  /// the processor only what it changes, as the parts and the texts alone that the screen keeps
+  /// count them, each with the pixels of its textures: the first line; nothing for a frame with no
+  /// change; the new line alone, since the line before it keeps its texture where it moves; the two
+  /// tabs, the field, the hint and the caret when the field opens, under which the lines move and
+  /// keep their textures; nothing when the caret blinks off; the text and the caret, which shows
+  /// again, for a key; and the two tabs and the field when a player of a team switches to the
+  /// channel Team.
+  #[test]
+  fn each_event_of_the_chat_of_a_room_draws_only_what_it_changes() {
+    let gpu = Gpu::held();
+    let mut screen = Screen::new(gpu.painter());
+    let size = [2880, 1800];
+    let view = View::new(&FIRST, size);
+    let said = |line: &str| {
+      let talk =
+        arena_protocol::Talk { channel: arena_protocol::Channel::All, line: line.to_owned() };
+      Talked::Heard(arena_protocol::Heard { name: "Name".to_owned(), team: None, talk })
+    };
+    let key = |chat: &mut Chat, key: Key| chat.key(&key, ModifiersState::empty());
+    let mut chat = Chat::default();
+    chat.hear([said("one")]);
+    let mut events = vec![chat.clone(), chat.clone()];
+    chat.hear([said("two")]);
+    events.push(chat.clone());
+    key(&mut chat, Key::Named(NamedKey::Enter));
+    events.push(chat.clone());
+    (0..21).for_each(|_| chat.step());
+    events.push(chat.clone());
+    key(&mut chat, Key::Character("a".into()));
+    events.push(chat.clone());
+    chat.hold(Some(Team::Blue));
+    key(&mut chat, Key::Named(NamedKey::Tab));
+    events.push(chat);
+    let mut counts = Vec::new();
+    for chat in events {
+      let shown = Shown { chat, ..Shown::default() };
+      counts.push(redrawn(&mut screen, |screen| {
+        gpu.painted(size, |target| screen.draw(&view, &shown, target));
+      }));
+    }
+    let (parts, pixels): (Vec<usize>, Vec<u32>) = counts.into_iter().unzip();
+    assert_eq!(parts, [1, 0, 1, 5, 0, 2, 3]);
+    assert_eq!(pixels, [289, 0, 289, 14_164, 0, 162, 14_002]);
   }
 
   /// Each event of the scores on a window of 1440 by 900 points at a density of 2, where the board

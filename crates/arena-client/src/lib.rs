@@ -6,6 +6,7 @@
 
 mod backdrop;
 pub mod cells;
+pub mod chat;
 pub mod creation;
 mod down;
 mod earth;
