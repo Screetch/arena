@@ -197,7 +197,7 @@ struct Seen {
   /// The name of each fighter of each state that the client got, which stays when the fighter
   /// leaves, so that each line of the log and each death keep it.
   names: BTreeMap<Id, String>,
-  /// The log of the fights, and the message of the last kill of the player.
+  /// The log of the fights, and the message of the last kill of the player or of the last streak.
   feed: Feed,
   /// The notes of the flags and of the end of a round.
   notes: Notes,
@@ -255,7 +255,7 @@ pub(crate) struct Scene<'a> {
   pub(crate) drops: &'a Drops,
   /// The name of each fighter of each state that the client got.
   pub(crate) names: &'a BTreeMap<Id, String>,
-  /// The log of the fights, and the message of the last kill of the player.
+  /// The log of the fights, and the message of the last kill of the player or of the last streak.
   pub(crate) feed: &'a Feed,
   /// The notes of the flags and of the end of a round.
   pub(crate) notes: &'a Notes,
@@ -777,7 +777,8 @@ impl Seen {
     });
   }
 
-  /// Adds to the log each line that `started` holds, and shows the note of each end of a round
+  /// Adds to the log each line that `started` holds, shows the phrase of each level of a kill that
+  /// it holds, and shows the note of each end of a round
   /// and, in [`Mode::CaptureTheFlag`], of each event of a flag that it holds, as the player of the
   /// fighter `me` sees it, with the team of that fighter in the shown world, or as a spectator
   /// when that world holds no fighter of his. It then ages the message of a kill and the notes by
@@ -794,6 +795,7 @@ impl Seen {
           self.notes.line(*line, (me, watching), &self.names);
         }
         Start::Flag(flagged) if flags => self.notes.flag(*flagged, me, team),
+        Start::Streak { by, level } => self.feed.streak(*by, *level, &self.names),
         _ => {}
       }
     }

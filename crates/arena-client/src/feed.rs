@@ -1,18 +1,20 @@
 //! The log of the fights at the top right of the view of the player, and the message of his last
-//! kill at the top of the view, in its middle, which fades.
+//! kill or of the last streak of any fighter at the top of the view, in its middle, which fades.
 //!
 //! The server decides each line, and the log keeps the last 4 lines, each with the names that its
 //! fighters had at its step and the colour that it has for the player: yellow when his fighter
 //! killed another, won the round or changed the map or the mode of the room, or when his team won
 //! the round, red when his fighter is the second fighter of the line, or the first with no second,
-//! and grey else, as for a round that another team won or that ended with no winner. The log and
-//! the message stand on stages of 700 by 500 units at one scale, the least of the two stretches of
-//! the view: the stage of the log at the top right of the view, and the stage of the message at its
-//! top, in its middle.
+//! and grey else, as for a round that another team won or that ended with no winner. A level of a
+//! kill that the server sends with a phrase takes the place of the message, for each player and
+//! for each spectator, and a later kill of the player or a later phrase takes its place. The log
+//! and the message stand on stages of 700 by 500 units at one scale, the least of the two
+//! stretches of the view: the stage of the log at the top right of the view, and the stage of the
+//! message at its top, in its middle.
 
 use std::collections::{BTreeMap, VecDeque};
 
-use arena_sim::moves::{Id, Line, Team};
+use arena_sim::moves::{Id, Level, Line, Team};
 
 use crate::font::{Family, Font};
 use crate::veil::STAGE;
@@ -40,6 +42,9 @@ const OTHER: [u8; 3] = [0xcc; 3];
 
 /// The colour of the words of the message of a kill before the name.
 const WHITE: [u8; 3] = [0xff; 3];
+
+/// The colour of the phrase of a streak.
+const PHRASE: [u8; 3] = [0xff, 0x00, 0x00];
 
 /// The words of the message of a kill before the name.
 const YOU_KILLED: &str = "You killed ";
@@ -71,7 +76,8 @@ const SAID_SIZE: f64 = 19.0;
 const SAID_AT: [f64; 2] =
   [7.0 + f64::midpoint(-2.0, 689.95), 66.75 + -2.0 + 2.0 + SAID_SIZE * ASCENT];
 
-/// The log of the fights that the player sees, and the message of his last kill.
+/// The log of the fights that the player sees, and the message of his last kill or of the last
+/// streak of any fighter.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Feed {
   lines: VecDeque<Logged>,
@@ -90,11 +96,13 @@ pub(crate) struct Logged {
   pub(crate) colour: [u8; 3],
 }
 
-/// The message of the last kill of the player: the name of the fighter that he killed, and the
-/// steps since the kill.
+/// The message of a kill: the name of the fighter that the player killed, or the name of the
+/// killer of a streak with its phrase, and the steps since the kill.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Said {
   pub(crate) name: String,
+  /// The phrase of the level of a streak, which follows the name of its killer, if any.
+  pub(crate) phrase: Option<&'static str>,
   pub(crate) age: u32,
 }
 
@@ -151,7 +159,7 @@ impl Feed {
     let colour = match (line, object) {
       (Line::TeamWon(won), _) if team == Some(won) => MINE,
       (_, Some(object)) if subject == Some(me) => {
-        self.said = Some(Said { name: name(object), age: 0 });
+        self.said = Some(Said { name: name(object), phrase: None, age: 0 });
         MINE
       }
       _ if subject == Some(me) && line.fallen().is_none() => MINE,
@@ -166,6 +174,16 @@ impl Feed {
     self.lines.push_back(Logged { subject, verb, object, colour });
     if self.lines.len() > SHOWN {
       self.lines.pop_front();
+    }
+  }
+
+  /// Takes the level `level` of a kill by the fighter `by`, with the names of `names`: a level
+  /// with a phrase starts the message again with the name of `by` and that phrase, in place of
+  /// the message before it, whoever the player is.
+  pub(crate) fn streak(&mut self, by: Id, level: Level, names: &BTreeMap<Id, String>) {
+    if let Some(phrase) = level.phrase() {
+      let name = names.get(&by).cloned().unwrap_or_default();
+      self.said = Some(Said { name, phrase: Some(phrase), age: 0 });
     }
   }
 
@@ -225,9 +243,10 @@ impl Feed {
     Block { origin: [left, 0.0], scale, pieces: pieces.collect(), shadow: Some(shadow) }
   }
 
-  /// The message of the last kill of the player on a view of `size` pixels, while it shows, on the
-  /// stage at the top of the view, in its middle: `You killed ` in white, then the name in bold in
-  /// [`MINE`], in the sans-serif font at 19 units, centred, with no shadow. `width` measures as for
+  /// The message of a kill on a view of `size` pixels, while it shows, on the stage at the top of
+  /// the view, in its middle: `You killed ` in white, then the name in bold in [`MINE`], or the
+  /// name of the killer of a streak and its phrase as one text in [`PHRASE`], not bold, in the
+  /// sans-serif font at 19 units, centred, with no shadow. `width` measures as for
   /// [`Feed::log`].
   pub(crate) fn message(
     &self,
@@ -235,7 +254,10 @@ impl Feed {
     width: impl Fn(&str, Font, f64) -> f64,
   ) -> Option<Block> {
     let said = self.said.as_ref()?;
-    let parts = vec![(YOU_KILLED.to_owned(), false, WHITE), (said.name.clone(), true, MINE)];
+    let parts = match said.phrase {
+      Some(phrase) => vec![(format!("{}{phrase}", said.name), false, PHRASE)],
+      None => vec![(YOU_KILLED.to_owned(), false, WHITE), (said.name.clone(), true, MINE)],
+    };
     let row = Row { parts, at: SAID_AT, centred: true, size: SAID_SIZE, family: Family::SansSerif };
     let [_, middle] = corners(size);
     let pieces = placed(row, &width);
