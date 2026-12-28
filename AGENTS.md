@@ -11,7 +11,12 @@ deaths and the points of each fighter, the points of each team, the end of a rou
 at the death that leaves the last team or the last fighter standing, or at a change of its map, the pause of 20 or 10
 seconds at each end of a round, the pause of 20 seconds at a change of the map, and the lines of the log of the fights,
 which a step makes for each kill, each leave of the world, each take of a pack of death, each end of a round and each
-change of the map or of the mode; `crates/arena-protocol`, the messages between a client and the server and their codec;
+change of the map or of the mode, the streak of each fighter, its kills since its last death, which each new round sets
+to 0, and the level of a kill, which a step starts right after the line of that kill, with its killer: 1 for the first
+kill of a round, in each mode and whoever makes it, else 2, 3, 4, 5, 6 or 7 when the streak of its killer, with that
+kill, passes 3, 6, 9, 13, 16 or 18, and none at 3 or less. Each level from 2 has a phrase that follows the name of the
+killer, and `Level` of `crates/arena-sim` is the one home of the steps and of the phrases; `crates/arena-protocol`, the
+messages between a client and the server and their codec;
 `crates/arena-server`, the server, which holds a lobby and rooms. A player who signs in enters the lobby, and the server
 tells each player there the rooms, each with its settings, the names of the players of the lobby and the last lines of
 its chat when he enters it, and the rooms and the players again each time they change. From the lobby, a player creates
@@ -120,11 +125,12 @@ lobby lists at once, and its world takes it from the next kill. A change of a li
 line, moves no fighter and sets nothing to 0, and during the pause it holds for the next round. The server refuses a
 change from a player who is not the creator, a map out of `MAPS` and a limit out of `KILLS` or of `SCORES`, each with
 its reason, and changes nothing. The room sends the state of its world, which gives the map of the room,
-the kills, the deaths and the points
-of each fighter, the
+the kills, the deaths, the points and the streak
+of each fighter, whether the round had its first kill, the
 points of each team, the seconds left of a pause and the step of the world, which counts from the start of the world and
 goes on across the rounds, to its own players alone, goes to the player who entered it first after its creator when the
-creator leaves, and ends with its last player. It tells each of its players who plays in it, each player with his id and
+creator leaves, and ends with its last player. Each level of a kill reaches each client of the room with the step that
+made it, as the lines of the log do. It tells each of its players who plays in it, each player with his id and
 his name, in the order in which they entered it, its creator first, when he enters it and each time a player enters it
 or leaves it, and a player finds himself there by the id of his sign-in. Its creator kicks a player of the room by his
 id: the server takes that player and his fighter out of the room as a leave does, tells the other players their new
@@ -251,7 +257,8 @@ names of the fighters and of the teams in bold, in yellow when the fighter of th
 changed the map or the mode, or when his team won the round, in red when it died, and in grey else, as for a round that
 another team won or that ended with no winner. The lines of the first state that the client gets in a room enter the log
 at once, as a change of the map before that state. When the fighter of the player kills another, `You killed` and the
-name of that fighter show at the top of the view, in its middle, for 3 seconds, then fade in 4 seconds. A spectator is a
+name of that fighter show at the top of the view, in its middle, for 3 seconds, then fade in 4 seconds. The client
+takes the level of each kill and shows nothing for it yet. A spectator is a
 player of a room with no fighter in its world, the role 0. Each player enters a room as one, and Escape on the menu that
 opens then leaves him one. A spectator has no figure, no name over it, no bar of life, no shot, no special, no weapon
 and no wheel of weapons. He takes no hit and no pack, falls out of nothing, counts no kill, no death and no point, has

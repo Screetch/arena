@@ -2,8 +2,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use arena_sim::map::FIRST;
 use arena_sim::moves::{
-  Burst, Chance, Flag, Flagged, Id, Intents, Key, Limits, Line, PackKind, Placing, Seeded, Spray,
-  Start, Team, TeamPoints, World,
+  Burst, Chance, Flag, Flagged, Id, Intents, Key, Level, Limits, Line, PackKind, Placing, Seeded,
+  Spray, Start, Team, TeamPoints, World,
 };
 
 use super::{
@@ -91,7 +91,7 @@ fn shared(world: &World<Seeded>, starts: &[Vec<Start>]) -> Shared {
 }
 
 /// The starts that a brawl seldom makes: the lines of a kill and of the end of a round, each move
-/// of a flag, and a new round.
+/// of a flag, a new round, and each level of a kill.
 fn seldom() -> Vec<Start> {
   let lines = [Line::Killed { by: Id(1), of: Id(2) }, Line::TeamWon(Team::Blue), Line::Ended];
   let flagged = [
@@ -102,8 +102,20 @@ fn seldom() -> Vec<Start> {
   let mut starts: Vec<Start> = lines.into_iter().map(Start::Line).collect();
   starts.extend(flagged.map(Start::Flag));
   starts.push(Start::Round);
+  starts.extend(LEVELS.map(|level| Start::Streak { by: Id(3), level }));
   starts
 }
+
+/// Each level of a kill, in its order.
+const LEVELS: [Level; 7] = [
+  Level::First,
+  Level::Awesome,
+  Level::Kicking,
+  Level::Insane,
+  Level::Owning,
+  Level::Ripping,
+  Level::Devil,
+];
 
 /// A message of each kind, and of each answer to a hello.
 fn messages() -> (Vec<Client>, Vec<Server>) {
@@ -207,9 +219,9 @@ fn the_seconds_left_of_the_pause_travel_with_the_state_of_a_world() {
   let (world, starts) = brawl(60);
   let mut bytes = postcard::to_allocvec(world.state()).expect("a state encodes");
   assert_eq!(world.state().seconds_left(), 0);
-  assert_eq!(bytes.split_off(bytes.len() - 1), [0]);
+  assert_eq!(bytes.split_off(bytes.len() - 2), [0, 0]);
   let seconds = |pause: &[u8]| {
-    let bytes = [&bytes[..], pause].concat();
+    let bytes = [&bytes[..], pause, &[0]].concat();
     let state: arena_sim::moves::State<Seeded> = postcard::from_bytes(&bytes).expect("a state");
     state
   };
@@ -235,10 +247,10 @@ fn the_flags_and_the_points_of_the_teams_travel_with_the_state_of_a_world() {
   let mut bytes = postcard::to_allocvec(world.state()).expect("a state encodes");
   let flags = postcard::to_allocvec(world.flags()).expect("the flags encode");
   assert_eq!(world.state().team_points(), TeamPoints::default());
-  assert_eq!(bytes.split_off(bytes.len() - flags.len() - 3), [flags, vec![0, 0, 0]].concat());
+  assert_eq!(bytes.split_off(bytes.len() - flags.len() - 4), [flags, vec![0, 0, 0, 0]].concat());
   let carried = vec![Flag { carrier: Some(Id(1)), ..world.flags()[0] }, world.flags()[1]];
   bytes.extend(postcard::to_allocvec(&carried).expect("the flags encode"));
-  bytes.extend([30, 2, 0]);
+  bytes.extend([30, 2, 0, 0]);
   let state: arena_sim::moves::State<Seeded> = postcard::from_bytes(&bytes).expect("a state");
   assert_eq!(state.team_points(), TeamPoints { blue: 30, red: 2 });
   assert_eq!(World::from_state(FIRST, state.clone()).flags(), carried);
@@ -246,6 +258,48 @@ fn the_flags_and_the_points_of_the_teams_travel_with_the_state_of_a_world() {
     Shared { map: MapId(0), world: state, starts: starts[50..].to_vec(), names: names() };
   let message = Server::State(Box::new(State { applied: 4, shared }));
   assert_eq!(Server::decode(&message.encode()), Ok(message));
+}
+
+/// The streak of each fighter and whether the round had its first kill travel with the state of a
+/// world: the bytes of a state end with its pause, then 1 when the round had its first kill, else
+/// 0, and a fighter carries its streak, which a client decodes as the server set them.
+#[test]
+fn the_streaks_and_the_first_kill_of_a_round_travel_with_the_state_of_a_world() {
+  let (world, starts) = brawl(60);
+  let bytes = postcard::to_allocvec(world.state()).expect("a state encodes");
+  let fighters = postcard::to_allocvec(world.fighters()).expect("the fighters encode");
+  assert_eq!((bytes.starts_with(&fighters), bytes.last()), (true, Some(&0)));
+  let mut streaked = world.fighters().clone();
+  streaked.get_mut(&Id(1)).expect("the fighter 1 stands").streak = 7;
+  let mut bytes = [
+    postcard::to_allocvec(&streaked).expect("the fighters encode"),
+    bytes[fighters.len()..bytes.len() - 1].to_vec(),
+    vec![1],
+  ]
+  .concat();
+  let state: arena_sim::moves::State<Seeded> = postcard::from_bytes(&bytes).expect("a state");
+  assert_eq!(World::from_state(FIRST, state.clone()).fighters()[&Id(1)].streak, 7);
+  assert_eq!(postcard::to_allocvec(&state).expect("a state encodes"), bytes);
+  bytes.pop();
+  bytes.push(2);
+  assert!(postcard::from_bytes::<arena_sim::moves::State<Seeded>>(&bytes).is_err());
+  let shared =
+    Shared { map: MapId(0), world: state, starts: starts[50..].to_vec(), names: names() };
+  let message = Server::State(Box::new(State { applied: 4, shared }));
+  assert_eq!(Server::decode(&message.encode()), Ok(message));
+}
+
+/// The level of a kill travels as the start of its step, after each other kind of start, with its
+/// killer and the place of its level, as postcard writes them.
+#[test]
+fn the_level_of_a_kill_carries_its_exact_bytes() {
+  for (at, level) in (0u8..).zip(LEVELS) {
+    let start = Start::Streak { by: Id(3), level };
+    let bytes = postcard::to_allocvec(&start).expect("a start encodes");
+    assert_eq!(bytes, [6, 3, at], "{level:?}");
+    assert_eq!(postcard::from_bytes::<Start>(&bytes), Ok(start));
+  }
+  assert!(postcard::from_bytes::<Start>(&[6, 3, 7]).is_err());
 }
 
 /// The settings of a room carry the limit of score after the limit of kills, and the creator
@@ -347,7 +401,8 @@ fn the_format_of_this_version_keeps_its_bytes() {
     assert!(world.add(Id(FIGHTERS + 1)));
     world.frame();
     let lines = [Line::Killed { by: Id(1), of: Id(2) }, Line::TeamWon(Team::Blue), Line::Ended];
-    let starts = vec![vec![Start::Round], lines.into_iter().map(Start::Line).collect()];
+    let mut starts = vec![vec![Start::Round], lines.into_iter().map(Start::Line).collect()];
+    starts[1].insert(1, Start::Streak { by: Id(1), level: Level::Awesome });
     assert!(world.spectators().contains_key(&Id(FIGHTERS + 1)), "{mode:?}");
     let teams = world.fighters().values().map(|fighter| fighter.team.is_some());
     assert_eq!(teams.collect::<BTreeSet<_>>(), BTreeSet::from([mode.teams()]), "{mode:?}");
@@ -356,7 +411,7 @@ fn the_format_of_this_version_keeps_its_bytes() {
   let (clients, servers) = messages();
   bytes.extend(clients.iter().flat_map(Client::encode));
   bytes.extend(servers.iter().filter(|m| !matches!(m, Server::State(_))).flat_map(Server::encode));
-  assert_eq!((VERSION, digest(&bytes)), (29, 0x22f6_849d_72ba_ce90));
+  assert_eq!((VERSION, digest(&bytes)), (30, 0x78ec_552f_a820_fcf8));
 }
 
 #[test]
