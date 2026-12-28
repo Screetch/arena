@@ -132,7 +132,9 @@ pub(crate) fn shapes(book: Book) -> &'static Shapes {
 }
 
 /// The shapes of a book, from its lines of words. A line `shape` starts a shape, with a line
-/// `box` for its box, a line `path` for each path and a line `sub` for each sub-path. A line
+/// `box` for its box, a line `path` for each path and a line `sub` for each sub-path, or a line
+/// `moved` that gives the path the sub-paths of an earlier path of the shape, by its index from 0,
+/// moved by `dx` and `dy`. A line
 /// `morph` starts a morph shape, with a line `fill` for each fill, and a line `style` or `edge` for
 /// each record of its outline. A line `word` gives a word: its id, the size of its font, its
 /// baseline, its colour, and each letter with its left edge.
@@ -165,6 +167,17 @@ fn read(text: &str) -> Shapes {
         let paths = &mut book.shapes.entry(held(shape)).or_default().paths;
         let path = paths.last_mut().expect("a line path starts its sub-paths");
         path.subs.push(Sub { closed: words.word() == "1", points: words.map(number).collect() });
+      }
+      "moved" => {
+        let paths = &mut book.shapes.entry(held(shape)).or_default().paths;
+        let (from, [dx, dy]): (usize, [f64; 2]) = (words.number(), words.numbers());
+        let subs = (paths[from].subs.iter())
+          .map(|sub| {
+            let points = sub.points.chunks(2).flat_map(|point| [point[0] + dx, point[1] + dy]);
+            Sub { points: points.collect(), closed: sub.closed }
+          })
+          .collect();
+        paths.last_mut().expect("a line path comes before its sub-paths").subs = subs;
       }
       "fill" => book.morphs.entry(held(morph)).or_default().fills.push(morph_fill(&mut words)),
       "style" => {

@@ -26,6 +26,7 @@ use crate::picture::Mark;
 use crate::sample::mul;
 use crate::scores::{Board, Scores};
 use crate::sprites::{Drawn, FIGURE, Frame, PACK, Sprite, figure, flag};
+use crate::streak;
 
 /// A frame of a window of 1600 by 1000 pixels at the best quality, as the bar of life draws it.
 const HIGH: Frame = Frame { screen: [1600.0, 1000.0], time: 0.0, quality: Quality::High };
@@ -635,6 +636,39 @@ fn a_hit_of_the_player_shows_the_counter_about_the_feet_of_his_fighter() {
   let [x, y] = corner([mine.x, mine.y], [FIRST.width, FIRST.height].map(f64::from));
   assert_eq!(hit.matrix, mul(play.view().matrix(), [1.0, 0.0, 0.0, 1.0, x, y]));
   assert_eq!(hit.clip.frame(), 2);
+}
+
+/// A player of the role 3 fires lightnings at a fighter of the server that stands at his side,
+/// until his kill, the first of the round, shows the image of its level: the characters of the
+/// second frame of its clip, on the stage of the message of a kill.
+#[test]
+fn the_first_kill_of_the_player_shows_the_image_of_its_level() {
+  let (mut play, net) = joined([1600, 1000]);
+  net.borrow_mut().rise_at(OTHER, 1, SPAWNS[0]);
+  for key in [letter(KeyCode::KeyC, "c"), letter(KeyCode::KeyC, "c"), letter(KeyCode::Digit2, "2")]
+  {
+    give(&mut play, &key, true);
+  }
+  play.button(true);
+  let mut steps = 0;
+  let (shown, now) = loop {
+    let scale = play.view().scale();
+    let aim = [SPAWNS[0][0] + 100.0, SPAWNS[0][1] - 109.0];
+    play.point([0, 1].map(|axis| (aim[axis] - play.camera[axis]) * scale));
+    play_steps(&mut play, &net, 1);
+    let now = play.last.unwrap_or(0.0);
+    let shown = play.frame(now, Quality::High);
+    if shown.streak.is_some() {
+      break (shown, now);
+    }
+    steps += 1;
+    assert!(steps < 400, "a lightning kills the other fighter");
+  };
+  let clip = play.session.scene().expect("the scene").image.expect("the image").clone();
+  assert_eq!((clip.frame(), clip.named("msg").map(Clip::frame)), (2, Some(1)));
+  let size = play.view().size();
+  let frame = Frame { screen: size.map(f64::from), time: now % 1000.0, quality: Quality::High };
+  assert_eq!(shown.streak, streak::characters(&clip, streak::stage(size), frame));
 }
 
 /// Holds the keys of the step `step` of a player that runs and shoots.
@@ -1427,6 +1461,7 @@ fn a_spectator_sees_no_veil_no_hit_no_death_and_no_kill_and_zooms_and_opens_the_
     let shown = play.frame(play.last.unwrap_or(0.0), Quality::High);
     assert_eq!(shown.veil, 0.0);
     assert_eq!((shown.down, shown.hit, shown.feed.said()), (None, None, None));
+    assert_eq!(shown.streak, None);
     if !shown.feed.lines().is_empty() {
       break;
     }

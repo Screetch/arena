@@ -57,6 +57,7 @@ use crate::feed::Feed;
 use crate::lobby::{Asked, Hall};
 use crate::notes::{Notes, Tally};
 use crate::scores::{Board, Shown};
+use crate::streak::Image;
 use crate::veil::Veil;
 
 /// The steps of intents that wait for the server at most: a second. Past them, the client drops the
@@ -203,6 +204,8 @@ struct Seen {
   notes: Notes,
   /// The veil of the hits that wounded the fighter of the player.
   veil: Veil,
+  /// The image of the level of the last kill of the fighter of the player.
+  image: Image,
   /// The death of the fighter of the player, while the shown step holds it down.
   death: Option<Death>,
 }
@@ -264,6 +267,9 @@ pub(crate) struct Scene<'a> {
   /// The clip of the counter of the hits of the shots of the fighter of the player, while it
   /// shows.
   pub(crate) hit: Option<&'a Clip>,
+  /// The clip of the image of the level of the last kill of the fighter of the player, while it
+  /// shows.
+  pub(crate) image: Option<&'a Clip>,
   /// The death of the fighter of the player, while the shown step holds it down.
   pub(crate) death: Option<&'a Death>,
 }
@@ -715,7 +721,9 @@ impl Playing {
       let (timeline, feed, veil) = (Timeline::new(shared), Feed::default(), Veil::default());
       let forecast = Forecast::new(me);
       let notes = Notes::default();
-      let mut seen = Seen { predicted, forecast, timeline, names, feed, notes, veil, death: None };
+      let image = Image::default();
+      let mut seen =
+        Seen { predicted, forecast, timeline, names, feed, notes, veil, image, death: None };
       for started in &first {
         seen.log(me, started);
       }
@@ -761,6 +769,7 @@ impl Seen {
       notes: &self.notes,
       veil: self.veil.opacity(),
       hit: forecast.hit(),
+      image: self.image.shown(),
       death: self.death.as_ref(),
     }
   }
@@ -778,11 +787,11 @@ impl Seen {
   }
 
   /// Adds to the log each line that `started` holds, shows the phrase of each level of a kill that
-  /// it holds, and shows the note of each end of a round
-  /// and, in [`Mode::CaptureTheFlag`], of each event of a flag that it holds, as the player of the
-  /// fighter `me` sees it, with the team of that fighter in the shown world, or as a spectator
-  /// when that world holds no fighter of his. It then ages the message of a kill and the notes by
-  /// a step.
+  /// it holds and the image of each level of a kill of the fighter `me`, and shows the note of each
+  /// end of a round and, in [`Mode::CaptureTheFlag`], of each event of a flag that it holds, as the
+  /// player of the fighter `me` sees it, with the team of that fighter in the shown world, or as a
+  /// spectator when that world holds no fighter of his. It then ages the message of a kill, the
+  /// image and the notes by a step.
   fn log(&mut self, me: Id, started: &[Start]) {
     let shown = self.timeline.state();
     let fighter = shown.fighters().get(&me);
@@ -795,11 +804,17 @@ impl Seen {
           self.notes.line(*line, (me, watching), &self.names);
         }
         Start::Flag(flagged) if flags => self.notes.flag(*flagged, me, team),
-        Start::Streak { by, level } => self.feed.streak(*by, *level, &self.names),
+        Start::Streak { by, level } => {
+          self.feed.streak(*by, *level, &self.names);
+          if *by == me {
+            self.image.play(*level);
+          }
+        }
         _ => {}
       }
     }
     self.feed.step();
+    self.image.step();
     self.notes.step();
   }
 }

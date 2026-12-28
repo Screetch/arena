@@ -835,6 +835,31 @@ fn a_level_that_the_server_sends_shows_its_phrase_in_place_of_the_message_of_a_k
   assert_eq!(said(&session), Some(("Other".to_owned(), Some(" is kicking your asses"), 1)));
 }
 
+/// A level of a kill of the fighter of the player that the server sends plays its image from the
+/// second frame of the clip at the same step, a level of another fighter changes nothing of it, and
+/// a later level of the player shows its own image from the frame that the clip shows.
+#[test]
+fn a_level_of_a_kill_of_the_player_plays_its_image_for_him_alone() {
+  let mut starts = vec![Vec::new(); 8];
+  let killed = |by, of| Start::Line(Line::Killed { by: Id(by), of: Id(of) });
+  let streak = |by, level| Start::Streak { by: Id(by), level };
+  starts[0] = vec![killed(4, 5), streak(4, Level::First)];
+  starts[1] = vec![killed(5, 4), streak(5, Level::Devil)];
+  starts[2] = vec![killed(4, 5), streak(4, Level::Awesome)];
+  let mut session = started(starts, &[4, 5]);
+  let image = |session: &Scripted| {
+    let clip = session.scene().expect("the scene").image?;
+    Some((clip.frame(), clip.named("msg").map(Clip::frame)))
+  };
+  assert_eq!(image(&session), None);
+  let mut shown = Vec::new();
+  for _ in 0..3 {
+    session.step(idle());
+    shown.push(image(&session));
+  }
+  assert_eq!(shown, [Some((2, Some(1))), Some((3, Some(1))), Some((4, Some(2)))]);
+}
+
 /// A state that no longer names the other fighter, who left, still shows his name in each line
 /// that names him, since an earlier state named him.
 #[test]

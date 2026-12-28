@@ -22,6 +22,7 @@ use crate::online::{Scene, Session, Transport};
 use crate::sample::mul;
 use crate::scores::{self, Scores};
 use crate::sprites::{Drawn, Frame, Sprite, effect, figure, flag, pack};
+use crate::streak;
 use crate::view::View;
 
 /// The most steps that one frame plays. A frame that owes more forgets the rest.
@@ -90,6 +91,9 @@ pub struct Shown {
   /// The counter of the hits of the shots of the fighter of the player, while it shows: over the
   /// screen of a death and under the log.
   pub hit: Option<Hit>,
+  /// The characters of the image of the level of the last kill of the fighter of the player, while
+  /// it shows: over the counter of the hits and under the log.
+  pub streak: Option<Drawn>,
   /// The log of the fights and the message of the last kill of the player.
   pub feed: Feed,
   /// The chat of the room, over the log of the fights and under the scores.
@@ -474,6 +478,8 @@ impl<T: Transport> Play<T> {
     let down =
       death.map(|death| Down { killer: death.killer.as_ref().map(|(_, name)| name.clone()) });
     let hit = scene.as_ref().and_then(|scene| self.hit(scene));
+    let stage = streak::stage(self.view.size());
+    let streak = scene.as_ref().and_then(|scene| streak::characters(scene.image?, stage, frame));
     let feed = scene.as_ref().map(|scene| scene.feed.clone()).unwrap_or_default();
     let notes = scene.map(|scene| scene.notes.clone()).unwrap_or_default();
     let open = self.tab || self.over && scores::over(self.pixel, self.view.size());
@@ -487,6 +493,7 @@ impl<T: Transport> Play<T> {
       veil,
       down,
       hit,
+      streak,
       feed,
       chat,
       scores,
