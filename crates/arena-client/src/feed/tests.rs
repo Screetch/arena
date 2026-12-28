@@ -3,9 +3,9 @@
 
 use std::collections::BTreeMap;
 
-use arena_sim::moves::{Id, Line, Team};
+use arena_sim::moves::{Id, Level, Line, Team};
 
-use super::{Block, Feed, HURT, MINE, OTHER};
+use super::{Block, FADE, Feed, HOLD, HURT, MINE, OTHER};
 use crate::font::{Family, Font};
 
 /// The fighter of the player.
@@ -389,4 +389,98 @@ fn the_log_draws_the_name_of_a_team_in_bold_and_an_end_with_no_winner_in_the_reg
     .map(|&(text, x, y, colour, font)| (text.to_owned(), x, y, colour.to_owned(), font.to_owned()))
     .collect();
   assert_eq!(drawn, wanted);
+}
+
+/// The message of `feed` on a view of 700 by 500 pixels: each text, its colour and whether it is
+/// bold.
+fn message(feed: &Feed) -> Vec<(String, [u8; 3], bool)> {
+  let block = feed.message([700, 500], width);
+  let pieces = block.map(|block| block.pieces).unwrap_or_default();
+  pieces.into_iter().map(|piece| (piece.text, piece.colour, piece.font.bold)).collect()
+}
+
+/// The texts of a phrase, in red and not bold.
+fn red(text: &str) -> Vec<(String, [u8; 3], bool)> {
+  vec![(text.to_owned(), [0xff, 0x00, 0x00], false)]
+}
+
+/// Each level from 2 to 7 of a kill by another fighter shows the name of its killer and its
+/// phrase as one red text, not bold, in the sans-serif font at 19 units, centred where the
+/// message of a kill stands, with no shadow.
+#[test]
+fn each_level_from_2_to_7_shows_the_name_of_its_killer_and_its_phrase_in_red() {
+  let levels = [
+    (Level::Awesome, "2 is awesome", 308.975),
+    (Level::Kicking, "2 is kicking your asses", 270.475),
+    (Level::Insane, "2 is insanely awesome", 277.475),
+    (Level::Owning, "2 is owning you all", 284.475),
+    (Level::Ripping, "2 is ripping you all apart", 259.975),
+    (Level::Devil, "2 is a freaking devil", 277.475),
+  ];
+  for (level, text, left) in levels {
+    let mut feed = Feed::default();
+    feed.add(Line::Killed { by: Id(3), of: Id(2) }, ME, None, &fighters());
+    feed.streak(Id(3), level, &fighters());
+    assert_eq!(message(&feed), red(text), "{level:?}");
+    let block = feed.message([700, 500], width).expect("a phrase");
+    let piece = &block.pieces[0];
+    let font = Font { family: Family::SansSerif, bold: false };
+    assert_eq!((piece.at, piece.font, piece.size), ([left, 83.945], font, 19.0), "{level:?}");
+    assert_eq!((block.origin, block.scale, block.shadow), ([0.0; 2], 1.0, None), "{level:?}");
+    assert_eq!(feed.said().map(|said| said.age), Some(0), "{level:?}");
+  }
+}
+
+/// The first kill of a round has no phrase, and a kill with no level shows nothing: the message
+/// of a kill by the player stays, and a kill by another fighter shows no message.
+#[test]
+fn the_first_kill_and_a_kill_with_no_level_show_no_phrase() {
+  let mut feed = Feed::default();
+  feed.add(Line::Killed { by: ME, of: Id(2) }, ME, None, &fighters());
+  feed.streak(ME, Level::First, &fighters());
+  let you = vec![("You killed ".to_owned(), [0xff; 3], false), ("1".to_owned(), MINE, true)];
+  assert_eq!(message(&feed), you);
+  let mut feed = Feed::default();
+  feed.add(Line::Killed { by: Id(3), of: Id(2) }, ME, None, &fighters());
+  feed.streak(Id(3), Level::First, &fighters());
+  assert_eq!((message(&feed), feed.said()), (Vec::new(), None));
+}
+
+/// A kill of the player and its phrase at one step show the phrase, a later kill of the player
+/// shows `You killed` again, and a later phrase takes the place of the phrase before it, each
+/// from the age 0. A killer with no name shows an empty name.
+#[test]
+fn a_phrase_takes_the_place_of_the_message_before_it_and_a_later_kill_takes_its_place() {
+  let (mut feed, names) = (Feed::default(), fighters());
+  feed.add(Line::Killed { by: ME, of: Id(2) }, ME, None, &names);
+  feed.streak(ME, Level::Awesome, &names);
+  assert_eq!(message(&feed), red("0 is awesome"));
+  feed.step();
+  feed.add(Line::Killed { by: ME, of: Id(3) }, ME, None, &names);
+  let you = vec![("You killed ".to_owned(), [0xff; 3], false), ("2".to_owned(), MINE, true)];
+  assert_eq!((message(&feed), feed.said().map(|said| said.age)), (you, Some(0)));
+  feed.step();
+  feed.streak(Id(4), Level::Kicking, &names);
+  feed.step();
+  feed.streak(Id(9), Level::Devil, &names);
+  assert_eq!(message(&feed), red(" is a freaking devil"));
+  assert_eq!(feed.said().map(|said| said.age), Some(0));
+}
+
+/// A phrase holds 120 steps at the opacity 1, then fades over 160 steps at the opacity
+/// `1 - t (2 - t)`, and goes at the step 280.
+#[test]
+fn a_phrase_holds_then_fades_as_the_message_of_a_kill() {
+  let mut feed = Feed::default();
+  feed.streak(Id(2), Level::Owning, &fighters());
+  let mut seen = Vec::new();
+  for age in 1..=HOLD + FADE {
+    feed.step();
+    seen.push((age, feed.opacity(), message(&feed).len()));
+  }
+  assert_eq!(seen[118], (119, 1.0, 1));
+  assert_eq!(seen[119], (120, 1.0, 1));
+  assert_eq!(seen[159], (160, 0.5625, 1));
+  assert_eq!(seen[278], (279, 1.0 - (159.0 / 160.0) * (2.0 - 159.0 / 160.0), 1));
+  assert_eq!(seen[279], (280, 0.0, 0));
 }

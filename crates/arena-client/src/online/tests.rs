@@ -11,8 +11,8 @@ use arena_protocol::{
 use arena_sim::clip::{Clip, Effect};
 use arena_sim::map::FIRST;
 use arena_sim::moves::{
-  Change, Cue, Fighter, Flagged, Id, Impact, Intents, Key, Limits, Line, Pack, PackKind, Placing,
-  SPAWNS, Seeded, Shot, Spawn, Start, Take, Taking, Team, World,
+  Change, Cue, Fighter, Flagged, Id, Impact, Intents, Key, Level, Limits, Line, Pack, PackKind,
+  Placing, SPAWNS, Seeded, Shot, Spawn, Start, Take, Taking, Team, World,
 };
 
 use super::fake::{End, Faults, Net, Script};
@@ -812,6 +812,27 @@ fn each_line_that_a_shown_step_plays_enters_the_log_in_its_colour_for_the_player
     logged("Other", "fell off map", None, OTHER),
   ]);
   assert_eq!(logs(&session), (lines, Some(("Other".to_owned(), 2))));
+}
+
+/// A level of a kill that the server sends shows the name of its killer and its phrase in place of
+/// the message of the kill of the same step, for a fighter that is not the player too, and a level
+/// with no phrase changes nothing.
+#[test]
+fn a_level_that_the_server_sends_shows_its_phrase_in_place_of_the_message_of_a_kill() {
+  let mut starts = vec![Vec::new(); 8];
+  let killed = |by, of| Start::Line(Line::Killed { by: Id(by), of: Id(of) });
+  let streak = |by, level| Start::Streak { by: Id(by), level };
+  starts[0] = vec![killed(4, 5), streak(4, Level::First)];
+  starts[1] = vec![killed(5, 4), streak(5, Level::Kicking)];
+  let mut session = started(starts, &[4, 5]);
+  let said = |session: &Scripted| {
+    let feed = session.scene().expect("the scene").feed;
+    feed.said().map(|said| (said.name.clone(), said.phrase, said.age))
+  };
+  session.step(idle());
+  assert_eq!(said(&session), Some(("Other".to_owned(), None, 1)));
+  session.step(idle());
+  assert_eq!(said(&session), Some(("Other".to_owned(), Some(" is kicking your asses"), 1)));
 }
 
 /// A state that no longer names the other fighter, who left, still shows his name in each line
