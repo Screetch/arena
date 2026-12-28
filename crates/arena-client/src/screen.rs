@@ -321,6 +321,7 @@ impl<G: Glyphs + Writing> Screen<G> {
       baked.push((self.down(view.size(), down.killer.as_deref()).clone(), [0, 0]));
     }
     baked.extend(shown.hit.iter().map(|hit| self.hit(hit, shown.quality)));
+    baked.extend(shown.streak.iter().flat_map(|drawn| self.sprite(drawn)));
     baked.extend(self.feed(view.size(), &shown.feed));
     baked.extend(self.chat(view.size(), &shown.chat));
     if let Some(scores) = &shown.scores {
@@ -965,8 +966,9 @@ mod tests {
   use crate::scores::{Board, Row, Scores};
   use crate::sprites::{self, Drawn, Frame, Sprite};
   use crate::stage::{Part, fit};
+  use crate::streak::{self, Image};
   use crate::view::View;
-  use arena_sim::moves::{Limits, Team, TeamPoints};
+  use arena_sim::moves::{Level, Limits, Team, TeamPoints};
 
   /// The limits of a room of the default settings.
   const TWENTY: Limits = Limits { kills: 20, score: 200 };
@@ -1826,6 +1828,35 @@ mod tests {
     let shown = Shown { feed: killed(280), ..Shown::default() };
     let pixels = gpu.painted([700, 500], |target| screen.draw(&view, &shown, target));
     assert_eq!((at(&pixels, 284, 84), at(&pixels, 630, 60)), (BACK, MINE));
+  }
+
+  /// A view of 700 by 500 with the image of the first level at the tenth frame of its clip and the
+  /// message of a kill: the image shows its characters about the place of its clip, and the
+  /// message shows over it in its colours.
+  #[test]
+  fn the_image_of_a_level_shows_its_characters_under_the_message_of_a_kill() {
+    const BACK: [u8; 4] = [43, 47, 58, 255];
+    const MINE: [u8; 4] = [251, 240, 157, 255];
+    let gpu = Gpu::held();
+    let mut screen = Screen::new(gpu.painter());
+    let view = View::new(&EMPTY, [700, 500]);
+    let mut image = Image::default();
+    image.play(Level::First);
+    (1..10).for_each(|_| image.step());
+    let frame = Frame { screen: [700.0, 500.0], time: 0.0, quality: Quality::High };
+    let clip = image.shown().expect("the image shows");
+    let streak = streak::characters(clip, streak::stage([700, 500]), frame);
+    let mut inked = |shown: &Shown| {
+      let pixels = gpu.painted([700, 500], |target| screen.draw(&view, shown, target));
+      let ink = (100..240).flat_map(|y| (170..576).map(move |x| (x, y)));
+      let count = ink.filter(|&(x, y)| pixels[y * 700 + x] != BACK).count();
+      (count, pixels[84 * 700 + 284], pixels[84 * 700 + 389])
+    };
+    let (plain, white, mine) = inked(&Shown { feed: killed(0), ..Shown::default() });
+    let (drawn, over, still) = inked(&Shown { streak, feed: killed(0), ..Shown::default() });
+    assert_eq!((plain, white, mine), (0, [255; 4], MINE));
+    assert!(drawn > 1000, "{drawn}");
+    assert_eq!((over, still), (white, mine));
   }
 
   /// A view of 80 by 50 with the veil, a name under it near its bottom edge and the log over it

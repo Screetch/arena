@@ -33,5 +33,6 @@ mod shapes;
 mod sine;
 pub mod sprites;
 pub mod stage;
+mod streak;
 mod veil;
 pub mod view;

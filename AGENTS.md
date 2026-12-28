@@ -257,18 +257,23 @@ names of the fighters and of the teams in bold, in yellow when the fighter of th
 changed the map or the mode, or when his team won the round, in red when it died, and in grey else, as for a round that
 another team won or that ended with no winner. The lines of the first state that the client gets in a room enter the log
 at once, as a change of the map before that state. When the fighter of the player kills another, `You killed` and the
-name of that fighter show at the top of the view, in its middle, for 3 seconds, then fade in 4 seconds. At each kill
-of the levels 2 to 7 that the server sends, by any fighter, the name that its killer had then and the phrase of its level
-show in that place as one text, in red and not bold, for each player of the room, spectators too, with the same time
-and fade: the phrase takes the place of `You killed` of the same step and of each message before it, and a later kill
-of the player or a later phrase takes its place. The client shows no phrase from its prediction. A spectator is a
-player of a room with no fighter in its world, the role 0. Each player enters a room as one, and Escape on the menu that
-opens then leaves him one. A spectator has no figure, no name over it, no bar of life, no shot, no special, no weapon
-and no wheel of weapons. He takes no hit and no pack, falls out of nothing, counts no kill, no death and no point, has
-no team, and no line of the log names him, so each mode counts only the fighters, and a spectator is never alive for the
-end of a round. He sees no pointer of the game, which the pointer of the system replaces, no veil, no "HIT!", no screen
-of death and no `You killed`, though he sees each phrase of a streak, while the button INFO, Tab, the board and the log
-of the fights show as for a fighter.
+name of that fighter show at the top of the view, in its middle, for 3 seconds, then fade in 4 seconds. At each kill of
+the levels 2 to 7 that the server sends, by any fighter, the name that its killer had then and the phrase of its level
+show in that place as one text, in red and not bold, for each player of the room, spectators too, with the same time and
+fade: the phrase takes the place of `You killed` of the same step and of each message before it, and a later kill of the
+player or a later phrase takes its place. The client shows no phrase from its prediction. At each kill of his own
+fighter that has a level, 1 to 7, and that the server sends, the client of the player alone shows the image of that
+level under that text, which stays readable over it: a word or a face of blood, a clip of the book of the interface that
+shakes, grows, then fades in 58 steps, drawn in characters alone, on the stage of that text. A later level of his
+fighter shows its own image from the frame that the clip shows. The client shows no image from its prediction, and the
+quality of the graphics changes the image as it changes a flag. A spectator is a player of a room with no fighter in its
+world, the role 0. Each player enters a room as one, and Escape on the menu that opens then leaves him one. A spectator
+has no figure, no name over it, no bar of life, no shot, no special, no weapon and no wheel of weapons. He takes no hit
+and no pack, falls out of nothing, counts no kill, no death and no point, has no team, and no line of the log names him,
+so each mode counts only the fighters, and a spectator is never alive for the end of a round. He sees no pointer of the
+game, which the pointer of the system replaces, no veil, no "HIT!", no screen of death, no image of a level and no `You
+killed`, though he sees each phrase of a streak, while the button INFO, Tab, the board and the log of the fights show as
+for a fighter.
 With no fighter to follow, the keys of a move, by their place as for a fighter, move his view by 20 units at each step:
 its top left corner stays from 0 to the width of the world less the width of the view in x, and from 150 units over the
 top of the world to its height less the height of the view in y, and a view larger than the world stays centred on it.
