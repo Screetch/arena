@@ -6,7 +6,7 @@
 //! ends the round with no winner, and a change of the mode ends none.
 
 use super::modes::PAUSE;
-use super::{Chance, Fighter, Id, Line, Mode, Start, State, Team, TeamPoints, World};
+use super::{Chance, Fighter, Id, Level, Line, Mode, Start, State, Team, TeamPoints, World};
 use crate::clip::FPS;
 use crate::map::Map;
 use serde::{Deserialize, Serialize};
@@ -126,19 +126,22 @@ impl<C: Chance> World<C> {
   }
 
   /// Counts each line of the step: a death, and [`DEATH`] tenths of a point less, for the fighter
-  /// whose life it put at 0, and a kill for its killer. While a round plays, also gives
-  /// [`PER_KILL`] points to the team of the killer in [`Mode::TeamDeathMatch`], and ends the round
-  /// at the first kill that wins it, else at the death that leaves too few fighters standing.
-  /// Then counts a step of the pause, whose last step starts the next round, as
-  /// [`World::end_rounds_at`] says.
+  /// whose life it put at 0, whose streak goes back to 0, and a kill and 1 more of its streak for
+  /// its killer, with the level of that kill, if any, right after its line, as [`Level`] says.
+  /// While a round plays, also gives [`PER_KILL`] points to the team of the killer in
+  /// [`Mode::TeamDeathMatch`], and ends the round at the first kill that wins it, else at the
+  /// death that leaves too few fighters standing. Then counts a step of the pause, whose last step
+  /// starts the next round, as [`World::end_rounds_at`] says.
   #[expect(clippy::expect_used, reason = "a fighter stands in the world at the step of its lines")]
   pub(super) fn score(&mut self) {
-    let State { fighters, limits, mode, team_points, pause, .. } = &mut self.state;
+    let State { fighters, limits, mode, team_points, pause, blooded, .. } = &mut self.state;
     let (playing, mut won, mut first) = (*pause == 0, None, None);
-    for start in &self.started {
-      let Start::Line(line) = start else { continue };
+    for start in std::mem::take(&mut self.started) {
+      self.started.push(start);
+      let Start::Line(line) = &start else { continue };
       if let Some(fallen) = line.fallen() {
         let fighter = fighters.get_mut(&fallen).expect("a fighter stands at the step of its death");
+        fighter.streak = 0;
         fighter.deaths += 1;
         fighter.points -= DEATH;
         if first.is_none_or(|(entry, _)| fighter.entry < entry) {
@@ -148,6 +151,12 @@ impl<C: Chance> World<C> {
       let Line::Killed { by, .. } = line else { continue };
       let killer = fighters.get_mut(by).expect("a fighter that leaves takes its shots in flight");
       killer.kills += 1;
+      killer.streak += 1;
+      let level = if *blooded { Level::of(killer.streak) } else { Some(Level::First) };
+      *blooded = true;
+      if let Some(level) = level {
+        self.started.push(Start::Streak { by: *by, level });
+      }
       if !playing || won.is_some() {
         continue;
       }
@@ -188,7 +197,17 @@ impl<C: Chance> World<C> {
       self.state.fighters.insert(id, fighter);
     }
     let State {
-      fighters, spectators, chance, shots, bursts, packs, mode, team_points, pause, ..
+      fighters,
+      spectators,
+      chance,
+      shots,
+      bursts,
+      packs,
+      mode,
+      team_points,
+      pause,
+      blooded,
+      ..
     } = &mut self.state;
     let tallies = matches!(mode, Mode::DeathMatch | Mode::LastManStanding);
     for fighter in fighters.values_mut() {
@@ -203,7 +222,7 @@ impl<C: Chance> World<C> {
     if *mode == Mode::TeamDeathMatch {
       *team_points = TeamPoints::default();
     }
-    *pause = 0;
+    (*pause, *blooded) = (0, false);
     shots.clear();
     bursts.clear();
     packs.again(&self.map, chance);
@@ -266,7 +285,7 @@ impl<C> State<C> {
 
 impl Fighter {
   /// Comes back as a new fighter of its role and of its team that rises, in the team that its
-  /// player asked last as [`Fighter::rise`] says, with its points, and with
+  /// player asked last as [`Fighter::rise`] says, with no streak, with its points, and with
   /// its kills and its deaths unless `tallies` sets them to 0. It keeps its intents and the keys
   /// and the button that the pause let go, so a key that it holds plays nothing again, and it takes
   /// the weapon that it asks only once it asks another, as after a death.
@@ -291,3 +310,6 @@ impl Fighter {
     self.rise(chance);
   }
 }
+
+#[cfg(test)]
+mod tests;

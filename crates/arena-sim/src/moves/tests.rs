@@ -1018,7 +1018,7 @@ fn a_world_that_starts_what_a_step_lists_holds_the_same_effects_drops_and_takes(
         Start::Effect(_) => 1,
         Start::Burst { .. } => 2,
         Start::Take(_) => 3,
-        Start::Line(_) | Start::Flag(_) => 4,
+        Start::Line(_) | Start::Flag(_) | Start::Streak { .. } => 4,
         Start::Round => 5,
       }] += 1;
     }

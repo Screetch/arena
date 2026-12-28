@@ -8,8 +8,8 @@ use super::{Mode, Team, TeamPoints};
 use crate::clip::FPS;
 use crate::map::FIRST;
 use crate::moves::{
-  Change, Fighter, Id, Intents, Key, Limits, Line, PackKind, Placing, Pose, SPAWNS, START, Seeded,
-  Start, World,
+  Change, Fighter, Id, Intents, Key, Level, Limits, Line, PackKind, Placing, Pose, SPAWNS, START,
+  Seeded, Start, World,
 };
 
 const ME: Id = Id(1);
@@ -1056,7 +1056,8 @@ fn team_deathmatch_ends_a_round_at_the_limit_of_score_or_past_it() {
 
 /// In [`Mode::TeamDeathMatchNoRespawn`], [`Mode::CaptureTheFlag`] and [`Mode::LastManStanding`],
 /// under the limits of 1 kill and of 10 points, the kill of the red fighter 2 by the blue fighter
-/// 1, while two fighters of each team stay alive, ends no round and gives no point to a team.
+/// 1, while two fighters of each team stay alive, ends no round and gives no point to a team: the
+/// step starts its line and the level of the first kill of the round alone.
 #[test]
 fn no_limit_ends_a_round_in_the_other_modes() {
   for mode in [Mode::TeamDeathMatchNoRespawn, Mode::CaptureTheFlag, Mode::LastManStanding] {
@@ -1069,7 +1070,8 @@ fn no_limit_ends_a_round_in_the_other_modes() {
     world.state.fighters.get_mut(&Id(2)).expect("the fighter 2 stands").life = 0;
     world.started = vec![Start::Line(Line::Killed { by: ME, of: Id(2) })];
     world.score();
-    assert_eq!(world.started.len(), 1, "{mode:?}");
+    let first = Start::Streak { by: ME, level: Level::First };
+    assert_eq!(world.started, [Start::Line(Line::Killed { by: ME, of: Id(2) }), first], "{mode:?}");
     assert_eq!(world.fighters()[&ME].kills, 1, "{mode:?}");
     assert_eq!(world.state().seconds_left(), 0, "{mode:?}");
     assert_eq!(world.state().team_points(), TeamPoints::default(), "{mode:?}");
@@ -1089,7 +1091,7 @@ fn a_limit_that_changes_during_the_pause_holds_for_the_next_round() {
     world.state.fighters.get_mut(&Id(2)).expect("the fighter 2 stands").life = 0;
     world.started = vec![Start::Line(Line::Killed { by: ME, of: Id(2) })];
     world.score();
-    world.started.get(1).copied()
+    world.started.iter().skip(1).find(|start| matches!(start, Start::Line(_))).copied()
   };
   assert_eq!(kill(&mut world), Some(Start::Line(Line::Won(ME))));
   world.end_rounds_at(Limits { kills: 2, score: 10 });

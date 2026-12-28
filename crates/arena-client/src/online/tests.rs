@@ -1180,7 +1180,9 @@ fn foreseen(start: &Start) -> bool {
   match start {
     Start::Effect(cue) => cue.by == ME && !cue.hit(),
     Start::Take(Take { by, .. }) | Start::Flag(Flagged::Taken { by, .. }) => *by == ME,
-    Start::Burst { .. } | Start::Line(_) | Start::Flag(_) | Start::Round => false,
+    Start::Burst { .. } | Start::Line(_) | Start::Flag(_) | Start::Streak { .. } | Start::Round => {
+      false
+    }
   }
 }
 

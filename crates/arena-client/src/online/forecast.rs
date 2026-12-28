@@ -230,14 +230,16 @@ fn struck(me: Id, started: &[Start]) -> bool {
 
 /// What `start` is, when the client predicts it of the fighter that made it: each effect, each hit
 /// of a shot, each take of a pack and each take of a flag. The server alone decides the drops of a
-/// burst, which come from a hit or from a caller of the server, each line of the log, and each
-/// return and each capture of a flag.
+/// burst, which come from a hit or from a caller of the server, each line of the log, each level
+/// of a kill, and each return and each capture of a flag.
 fn made(start: &Start) -> Option<Made> {
   match start {
     Start::Effect(cue) if cue.hit() => Some(Made::Hit(cue.by)),
     Start::Effect(cue) => Some(Made::Effect(cue.by, cue.effect)),
     Start::Take(take) => Some(Made::Take(*take)),
     Start::Flag(Flagged::Taken { team, by }) => Some(Made::Flag(*team, *by)),
-    Start::Burst { .. } | Start::Line(_) | Start::Flag(_) | Start::Round => None,
+    Start::Burst { .. } | Start::Line(_) | Start::Flag(_) | Start::Streak { .. } | Start::Round => {
+      None
+    }
   }
 }

@@ -30,7 +30,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 pub use down::SPAWNS;
 pub use drops::{Burst, Drop, Drops, Spray};
 pub use flags::{Flag, Flagged};
-pub use log::Line;
+pub use log::{Level, Line};
 pub use modes::{Mode, Team, TeamPoints};
 pub use packs::{Pack, PackKind, Placing, Take, Taking};
 use packs::{Packs, SYNC};
@@ -262,6 +262,8 @@ pub struct Fighter {
   /// Its deaths: each line of the log that names it as [`Line::fallen`], since it entered the
   /// world or since the last new round that set them to 0, as for its kills.
   pub deaths: u32,
+  /// Its streak: its kills since its last death, which each new round sets to 0 too.
+  pub streak: u32,
   /// Its points since it entered the world, which no new round sets to 0, in tenths of a point,
   /// which fall under 0 too: a tenth of a point for each point of damage of each hit of its shots
   /// on another fighter, a parried hit too, and 5 points less for each death.
@@ -387,13 +389,22 @@ pub enum Start {
   /// The start of a new round, at the end of the pause of the last round, as
   /// [`World::end_rounds_at`] says: the effects, the drops in flight and the takes of packs end.
   Round,
+  /// The level of a kill, right after its [`Start::Line`] of [`Line::Killed`], which plays nothing
+  /// in a world.
+  Streak {
+    /// The killer.
+    by: Id,
+    /// The level of the kill.
+    level: Level,
+  },
 }
 
 /// The state that decides the next steps of a world: its fighters, its shots, its stuck shots, the
-/// bursts that its next step throws, its packs, its step, its chance, its limits, its mode,
-/// its flags, the points of its teams and the pause at the end of a round. A world on the same map
-/// that a caller makes from a copy gives the same steps, and starts the same, as the world that the
-/// copy came from, when it gets the same intents. The effects, the drops and the takes of packs
+/// bursts that its next step throws, its packs, its step, its chance, its limits, its mode, its
+/// flags, the points of its teams, the pause at the end of a round, and whether the round had its
+/// first kill. The streak of each fighter is part of its fighter. A world on the same map that a
+/// caller makes from a copy gives the same steps, and starts the same, as the world that the copy
+/// came from, when it gets the same intents. The effects, the drops and the takes of packs
 /// that play only show the world, and no step reads them, so they are not part of it: a world
 /// starts them again from what each step started, as [`World::start`] says.
 ///
@@ -417,6 +428,8 @@ pub struct State<C> {
   team_points: TeamPoints,
   /// The steps left of the pause at the end of a round, or 0 while a round plays.
   pause: u32,
+  /// Says whether the round had its first kill, which has the level [`Level::First`].
+  blooded: bool,
 }
 
 /// The fighters on a map, with their shots, their effects, the drops and the packs, which the
@@ -473,7 +486,6 @@ impl Fighter {
   /// A fighter of `role` at [`START`], with the first weapon of its role.
   fn new(role: u8) -> Self {
     let ([x, y], aim) = (START, [START[0] + 100.0, START[1] - 60.0]);
-    let intents = Intents { keys: [false; 5], aim, button: false, slot: 1, role, team: None };
     let mut fighter = Self {
       x,
       y,
@@ -501,6 +513,7 @@ impl Fighter {
       safe: 0,
       last_hit: None,
       kills: 0,
+      streak: 0,
       deaths: 0,
       points: 0,
       team: None,
@@ -522,7 +535,7 @@ impl Fighter {
       aim_x: aim[0],
       aim_y: aim[1],
       figure: Clip::figure(),
-      intents,
+      intents: Intents { keys: [false; 5], aim, button: false, slot: 1, role, team: None },
       held: [false; 5],
       numb: ([false; 5], false),
       thrust: false,
@@ -774,6 +787,7 @@ impl<C: Chance> World<C> {
       flags: Vec::new(),
       team_points: TeamPoints::default(),
       pause: 0,
+      blooded: false,
     };
     Self::from_state(map, state)
   }
@@ -908,7 +922,7 @@ impl<C: Chance> World<C> {
       Start::Burst { burst, seed } => self.drops.burst(burst, *seed),
       Start::Take(take) => self.takes.push(take.taking()),
       Start::Line(Line::ChangedMap(_)) => self.unmark(),
-      Start::Line(_) | Start::Flag(_) => {}
+      Start::Line(_) | Start::Flag(_) | Start::Streak { .. } => {}
       Start::Round => self.calm(),
     }
   }
@@ -1387,6 +1401,7 @@ struct Held<C> {
   flags: Vec<Flag>,
   team_points: TeamPoints,
   pause: u32,
+  blooded: bool,
 }
 
 impl<'de, C: Deserialize<'de>> Deserialize<'de> for State<C> {
@@ -1407,6 +1422,7 @@ impl<'de, C: Deserialize<'de>> Deserialize<'de> for State<C> {
         flags,
         team_points,
         pause,
+        blooded,
       } = held;
       if let Some(shot) = shots.iter().find(|shot| !fighters.contains_key(&shot.by)) {
         return Err(de::Error::custom(format!("a shot in flight has no fighter {:?}", shot.by)));
@@ -1434,6 +1450,7 @@ impl<'de, C: Deserialize<'de>> Deserialize<'de> for State<C> {
         flags,
         team_points,
         pause,
+        blooded,
       })
     })
   }
