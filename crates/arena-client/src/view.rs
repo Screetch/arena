@@ -174,9 +174,9 @@ mod tests {
     let spots = view.tiles(&Grid::new(view.scale()));
     assert!((view.scale() - 1.0).abs() < 1e-12);
     assert_eq!(view.shown(), [1600.0, 1000.0]);
-    assert_eq!(spots.len(), 5 * 4);
-    assert_eq!(spots[0], Spot { column: 0, row: 2, origin: [0, -232] });
-    assert_eq!(spots[19], Spot { column: 4, row: 5, origin: [4 * 384, 5 * 384 - 1000] });
+    assert_eq!(spots.len(), 9 * 6);
+    assert_eq!(spots[0], Spot { column: 0, row: 5, origin: [0, -40] });
+    assert_eq!(spots[53], Spot { column: 8, row: 10, origin: [8 * 192, 10 * 192 - 1000] });
   }
 
   #[test]
@@ -184,7 +184,7 @@ mod tests {
   fn a_view_rounds_its_camera_to_whole_units_a_half_up() {
     let mut view = View::new(&FIRST, [1600, 1000]);
     view.follow([99.5, 874.5]);
-    assert_eq!(first(&view), Spot { column: 0, row: 2, origin: [-100, -107] });
+    assert_eq!(first(&view), Spot { column: 0, row: 4, origin: [-100, -107] });
     assert_eq!(view.matrix(), [1.0, 0.0, 0.0, 1.0, -100.0, -875.0]);
     view.follow([-150.5, -0.4]);
     assert_eq!(view.matrix(), [1.0, 0.0, 0.0, 1.0, 150.0, 0.0]);
@@ -211,7 +211,7 @@ mod tests {
   fn a_window_wider_or_higher_than_the_world_shows_it_whole() {
     let mut view = View::new(&FIRST, [8000, 1000]);
     view.follow([-1600.0, 1000.0]);
-    assert_eq!(first(&view), Spot { column: 0, row: 2, origin: [1600, -232] });
+    assert_eq!(first(&view), Spot { column: 0, row: 5, origin: [1600, -40] });
     view.resize([1600, 4000]);
     assert_eq!(view.size(), [1600, 4000]);
     assert_eq!(view.shown(), [1600.0, 4000.0]);

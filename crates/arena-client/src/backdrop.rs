@@ -15,11 +15,12 @@ use crate::view::View;
 /// The points on each side of a cell at which a layer is measured.
 const TAPS: u16 = 2;
 
-/// The most tiles of each layer that a client keeps.
+/// The most tiles of each layer that a client keeps, or twice the tiles that the layer shows when
+/// that is more.
 const KEEP: usize = 40;
 
 /// The most tiles that one frame measures, over all the layers.
-const BUDGET: usize = 12;
+const BUDGET: usize = 8;
 
 /// The y at which the gradient of the sky ends.
 const HORIZON: f64 = 640.0;
@@ -206,8 +207,8 @@ struct Kept {
 ///
 /// A layer changes only by its drift, so a tile is measured once for each scale and moves with the
 /// view. A frame measures at most [`BUDGET`] tiles, and a tile that it does not measure shows in a
-/// later frame. Each layer keeps at most [`KEEP`] tiles, and forgets first the tile that showed
-/// least lately.
+/// later frame. Each layer keeps at most [`KEEP`] tiles, or twice the tiles that it shows when
+/// that is more, and forgets first the tile that showed least lately.
 #[derive(Default)]
 pub(crate) struct Behind {
   grid: Option<Grid>,
@@ -232,7 +233,9 @@ impl Behind {
     let (mut budget, mut shown) = (BUDGET, Vec::new());
     for layer in Layer::ALL {
       let kept = &mut self.kept[layer as usize];
-      for (column, row, origin) in layer.spots(view, &grid, time) {
+      let spots = layer.spots(view, &grid, time);
+      let most = KEEP.max(2 * spots.len());
+      for (column, row, origin) in spots {
         self.touches += 1;
         let at = (column, row);
         if let Some(held) = kept.get_mut(&at) {
@@ -244,7 +247,7 @@ impl Behind {
             Plan { cells: [u32::from(TILE); 2], cell: [grid.cell(); 2], margin: 0, trim: [0; 4] };
           let baked = (!glyphs.is_empty()).then(|| painter.bake(plan, &glyphs));
           kept.insert(at, Kept { tile: baked, touched: self.touches });
-          while kept.len() > KEEP {
+          while kept.len() > most {
             let oldest = kept.iter().min_by_key(|(_, held)| held.touched).map(|(&at, _)| at);
             oldest.and_then(|oldest| kept.remove(&oldest));
           }
@@ -482,7 +485,7 @@ mod tests {
   use arena_sim::map::DUSK;
   use winit::keyboard::Key;
 
-  use super::{Behind, KEEP, Layer};
+  use super::{BUDGET, Behind, KEEP, Layer};
   use crate::cells::{Grid, RAMP};
   use crate::gpu::Gpu;
   use crate::view::View;
@@ -495,54 +498,54 @@ mod tests {
   const CASES: [Case; 30] = {
     use Layer::{Clouds, Hills, Mountains, Near, Sky};
     [
-      (Sky, 1.0, (0, 0), (0, 0), '.', [13, 19, 45], [11, 15, 36], 1.0),
-      (Sky, 1.0, (0, 0), (47, 35), '-', [70, 62, 127], [56, 49, 102], 1.0),
-      (Sky, 1.0, (0, 0), (47, 47), ':', [112, 82, 154], [90, 66, 123], 1.0),
-      (Sky, 1.0, (3, 1), (0, 0), '+', [188, 142, 154], [150, 114, 123], 1.0),
-      (Sky, 1.0, (3, 1), (47, 23), '+', [255, 168, 137], [204, 135, 109], 1.0),
-      (Sky, 1.0, (3, 1), (47, 35), '*', [255, 206, 126], [204, 165, 101], 1.0),
-      (Sky, 1.8, (0, 0), (47, 23), '.', [32, 42, 96], [26, 34, 77], 1.0),
-      (Sky, 1.8, (0, 0), (47, 47), ':', [104, 79, 154], [83, 63, 123], 1.0),
+      (Sky, 1.0, (0, 0), (1, 1), ':', [13, 19, 45], [11, 15, 36], 1.0),
+      (Sky, 1.0, (1, 1), (47, 23), '-', [71, 62, 128], [57, 50, 102], 1.0),
+      (Sky, 1.0, (1, 1), (47, 47), '-', [114, 83, 153], [91, 66, 123], 1.0),
+      (Sky, 1.0, (6, 2), (1, 1), '=', [190, 143, 154], [152, 115, 123], 1.0),
+      (Sky, 1.0, (7, 2), (47, 47), '*', [255, 169, 136], [204, 136, 109], 1.0),
+      (Sky, 1.0, (7, 3), (47, 23), '*', [255, 206, 126], [204, 165, 101], 1.0),
+      (Sky, 1.8, (3, 1), (22, 34), '.', [32, 42, 97], [26, 34, 77], 1.0),
+      (Sky, 1.8, (3, 3), (22, 22), '=', [104, 79, 154], [83, 63, 123], 1.0),
       (
         Clouds,
         1.0,
-        (2, 1),
-        (4, 0),
+        (4, 2),
+        (9, 1),
         '.',
-        [255, 212, 194],
-        [191, 159, 146],
-        0.074_607_381_597_161_29,
+        [255, 219, 196],
+        [191, 164, 147],
+        0.169_338_829_815_387_73,
       ),
-      (Clouds, 1.0, (2, 1), (21, 1), '+', [255, 202, 191], [191, 152, 143], 1.0),
+      (Clouds, 1.0, (4, 2), (43, 3), '*', [238, 189, 187], [178, 141, 140], 1.0),
       (
         Clouds,
         1.0,
-        (2, 1),
-        (37, 2),
-        '+',
-        [255, 234, 202],
-        [191, 176, 151],
-        0.681_045_368_313_789_4,
+        (5, 2),
+        (27, 5),
+        '=',
+        [255, 231, 201],
+        [191, 173, 151],
+        0.663_996_800_780_296_3,
       ),
-      (Clouds, 1.0, (2, 1), (12, 6), '.', [112, 89, 154], [84, 67, 115], 0.067_042_574_286_460_88),
-      (Clouds, 1.8, (-1, 0), (1, 22), '+', [191, 152, 174], [143, 114, 131], 1.0),
-      (Clouds, 1.8, (-1, 0), (23, 44), '*', [255, 234, 202], [191, 175, 151], 1.0),
-      (Mountains, 1.0, (1, 1), (46, 13), '.', [188, 165, 227], [132, 116, 159], 0.375),
-      (Mountains, 1.0, (1, 1), (42, 27), '*', [145, 102, 141], [102, 72, 99], 1.0),
-      (Mountains, 1.0, (1, 1), (47, 47), '=', [114, 93, 143], [80, 65, 100], 1.0),
-      (Mountains, 0.6, (0, 1), (41, 12), ':', [108, 85, 136], [75, 60, 95], 0.375),
-      (Mountains, 0.6, (0, 1), (44, 31), '+', [201, 136, 173], [141, 95, 121], 1.0),
-      (Hills, 1.0, (0, 2), (0, 0), '=', [85, 92, 107], [55, 60, 70], 1.0),
-      (Hills, 1.0, (0, 2), (47, 11), '*', [100, 104, 139], [65, 67, 90], 1.0),
-      (Hills, 1.0, (0, 2), (47, 47), '*', [93, 101, 116], [61, 66, 75], 1.0),
-      (Hills, 1.8, (-1, 1), (34, 43), '-', [255, 179, 186], [166, 117, 121], 0.375),
-      (Hills, 1.8, (-1, 1), (4, 47), '+', [89, 92, 126], [58, 60, 82], 1.0),
-      (Near, 1.0, (0, 2), (0, 10), '=', [109, 95, 111], [65, 57, 66], 1.0),
-      (Near, 1.0, (0, 2), (31, 20), ':', [32, 43, 56], [19, 26, 33], 1.0),
-      (Near, 1.0, (0, 2), (41, 38), '=', [66, 90, 92], [40, 54, 55], 1.0),
-      (Near, 0.6, (3, 2), (41, 6), '=', [175, 133, 151], [105, 80, 91], 0.75),
-      (Near, 0.6, (3, 2), (36, 17), '=', [72, 93, 80], [43, 56, 48], 1.0),
-      (Near, 0.6, (3, 2), (47, 47), '+', [66, 78, 98], [40, 47, 59], 1.0),
+      (Clouds, 1.0, (4, 2), (21, 10), '-', [192, 152, 175], [144, 114, 131], 0.860_636_830_329_895),
+      (Clouds, 1.8, (-4, 1), (29, 30), '*', [202, 160, 177], [151, 120, 133], 1.0),
+      (Clouds, 1.8, (-2, 3), (10, 11), '*', [255, 234, 202], [191, 175, 151], 1.0),
+      (Mountains, 1.0, (3, 2), (47, 25), '-', [188, 165, 227], [132, 116, 159], 0.375),
+      (Mountains, 1.0, (3, 3), (37, 7), '+', [146, 103, 141], [102, 72, 99], 1.0),
+      (Mountains, 1.0, (3, 3), (47, 47), '+', [114, 93, 143], [80, 65, 100], 1.0),
+      (Mountains, 0.6, (1, 1), (4, 27), '.', [108, 85, 136], [76, 60, 95], 0.375),
+      (Mountains, 0.6, (1, 2), (7, 3), '+', [200, 135, 173], [140, 95, 121], 1.0),
+      (Hills, 1.0, (0, 4), (1, 1), '=', [85, 92, 109], [55, 60, 71], 1.0),
+      (Hills, 1.0, (1, 4), (47, 23), '=', [101, 104, 139], [65, 68, 90], 1.0),
+      (Hills, 1.0, (1, 5), (47, 47), '*', [93, 101, 115], [60, 66, 75], 1.0),
+      (Hills, 1.8, (-2, 6), (44, 33), '-', [255, 179, 186], [166, 117, 121], 0.375),
+      (Hills, 1.8, (-4, 6), (39, 46), '=', [89, 92, 126], [58, 60, 82], 1.0),
+      (Near, 1.0, (0, 4), (1, 21), '-', [43, 57, 71], [26, 34, 42], 1.0),
+      (Near, 1.0, (1, 4), (15, 41), '-', [33, 45, 58], [20, 27, 35], 1.0),
+      (Near, 1.0, (1, 5), (35, 29), '=', [66, 90, 92], [40, 54, 55], 1.0),
+      (Near, 0.6, (4, 2), (39, 32), '-', [102, 85, 101], [61, 51, 60], 0.75),
+      (Near, 0.6, (4, 2), (33, 45), '=', [71, 93, 80], [43, 56, 48], 1.0),
+      (Near, 0.6, (4, 3), (47, 35), '+', [66, 79, 98], [40, 47, 59], 1.0),
     ]
   };
 
@@ -568,16 +571,16 @@ mod tests {
   fn a_tile_of_a_layer_shows_one_glyph_for_each_cell_that_the_layer_covers() {
     use Layer::{Clouds, Hills, Mountains, Near, Sky};
     let tiles = [
-      (Sky, 1.0, (0, 0), 2304),
-      (Clouds, 1.0, (2, 1), 220),
-      (Clouds, 1.8, (-1, 0), 673),
-      (Clouds, 1.0, (0, 2), 0),
-      (Mountains, 1.0, (1, 1), 1286),
-      (Mountains, 0.6, (0, 1), 1542),
-      (Mountains, 1.0, (0, 0), 0),
-      (Hills, 1.8, (-1, 1), 172),
-      (Near, 1.0, (0, 2), 1750),
-      (Near, 0.6, (3, 2), 1935),
+      (Sky, 1.0, (1, 1), 2304),
+      (Clouds, 1.0, (4, 2), 565),
+      (Clouds, 1.8, (-2, 1), 1485),
+      (Clouds, 1.0, (1, 5), 0),
+      (Mountains, 1.0, (3, 3), 2304),
+      (Mountains, 0.6, (0, 1), 738),
+      (Mountains, 1.0, (1, 1), 0),
+      (Hills, 1.8, (-2, 6), 511),
+      (Near, 1.0, (1, 5), 2304),
+      (Near, 0.6, (4, 3), 2304),
     ];
     for (layer, scale, (column, row), count) in tiles {
       let got = layer.tile(&Grid::new(scale), column, row).len();
@@ -586,35 +589,39 @@ mod tests {
   }
 
   /// A view of 1600 by 1000 units at the scale 1.8, from (1000, 600), at 12.5 seconds: each layer
-  /// shows the tiles that hold a character at the pixels of the drawing that the expected values
-  /// come from, as its parallax and the drift of the clouds place them.
+  /// shows its tiles that hold a character from the least column and row of pixels of the drawing
+  /// that the expected values come from, as its parallax and the drift of the clouds place them, on
+  /// a grid of 192 pixels, a tile of 48 cells of 4 pixels.
   #[test]
   fn each_layer_places_its_tiles_at_its_parallax_and_its_drift() {
     let mut view = View::new(&DUSK, [2880, 1800]);
     view.follow([1000.0, 600.0]);
     let grid = Grid::new(view.scale());
-    let placed = |xs: &[i32], ys: &[i32]| -> Vec<[i32; 2]> {
-      ys.iter().flat_map(|&y| xs.iter().map(move |&x| [x, y])).collect()
-    };
     let wanted = [
-      (Layer::Sky, placed(&[0, 672, 1344, 2016, 2688], &[0, 672, 1344])),
-      (Layer::Clouds, placed(&[-622, 50, 722, 1394, 2066, 2738], &[0, 672])),
-      (Layer::Mountains, placed(&[-216, 456, 1128, 1800, 2472], &[607, 1279])),
-      (Layer::Hills, placed(&[-504, 168, 840, 1512, 2184, 2856], &[542, 1214])),
-      (Layer::Near, placed(&[-228, 444, 1116, 1788, 2460], &[1128])),
+      (Layer::Sky, [0, 0], 160),
+      (Layer::Clouds, [-142, 192], 52),
+      (Layer::Mountains, [-24, 703], 93),
+      (Layer::Hills, [-120, 1022], 80),
+      (Layer::Near, [-132, 1128], 54),
     ];
-    for (layer, origins) in wanted {
+    for (layer, first, count) in wanted {
       let spots = layer.spots(&view, &grid, 12.5).into_iter();
       let shown = spots.filter(|&(column, row, _)| !layer.tile(&grid, column, row).is_empty());
-      assert_eq!(shown.map(|(_, _, origin)| origin).collect::<Vec<_>>(), origins, "{layer:?}");
+      let origins: Vec<[i32; 2]> = shown.map(|(_, _, origin)| origin).collect();
+      let least = [0, 1].map(|axis| origins.iter().map(|origin| origin[axis]).min());
+      assert_eq!((least, origins.len()), (first.map(Some), count), "{layer:?}");
+      let on_grid = |origin: &[i32; 2]| (0..2).all(|axis| (origin[axis] - first[axis]) % 192 == 0);
+      assert!(origins.iter().all(on_grid), "{layer:?}");
     }
   }
 
-  /// A frame measures at most 12 tiles of the layers, the farthest layer first, so the layers fill
-  /// in over a few frames, and each layer keeps at most [`KEEP`] tiles, the ones that showed last,
-  /// while the clouds drift past many tiles. A new scale measures each tile again.
+  /// A frame measures at most [`BUDGET`] tiles of the layers, the farthest layer first, so the
+  /// layers fill in over a few frames, and each layer keeps at most [`KEEP`] tiles, the ones that
+  /// showed last, while the clouds drift past many tiles. A layer that shows more than half of
+  /// [`KEEP`] tiles keeps twice the tiles that it shows, so a frame measures no tile that it shows
+  /// again. A new scale measures each tile again.
   #[test]
-  fn a_frame_measures_at_most_12_tiles_and_each_layer_keeps_its_last_40() {
+  fn a_frame_measures_at_most_8_tiles_and_each_layer_keeps_40_or_twice_what_it_shows() {
     let gpu = Gpu::held();
     let mut painter = gpu.painter();
     let mut behind = Behind::default();
@@ -622,20 +629,29 @@ mod tests {
     let held =
       |behind: &Behind| behind.kept.iter().map(std::collections::HashMap::len).sum::<usize>();
     let first = behind.tiles(&mut painter, &view, 0.0);
-    assert_eq!(held(&behind), 12);
+    assert_eq!((BUDGET, held(&behind)), (8, 8));
     assert!(first.iter().all(|&(layer, at, _)| behind.tile(layer, at).is_some()));
     assert_eq!(first.iter().filter(|(layer, ..)| *layer == Layer::Sky).count(), 4);
-    let mut seen = 12;
+    let mut seen = BUDGET;
     for second in 1..60_u32 {
       behind.tiles(&mut painter, &view, 200.0 * f64::from(second));
       let now = held(&behind);
-      assert!(now <= seen + 12 && behind.kept.iter().all(|kept| kept.len() <= KEEP));
+      assert!(now <= seen + BUDGET && behind.kept.iter().all(|kept| kept.len() <= KEEP));
       seen = now;
     }
     assert_eq!(behind.kept[Layer::Clouds as usize].len(), KEEP);
     let mut zoomed = view;
     zoomed.key(&Key::Character("+".into()));
     behind.tiles(&mut painter, &zoomed, 0.0);
-    assert_eq!(held(&behind), 12);
+    assert_eq!(held(&behind), BUDGET);
+    let mut wide = Behind::default();
+    let large = View::new(&DUSK, [1600, 1000]);
+    let sky = Layer::Sky.spots(&large, &Grid::new(large.scale()), 0.0).len();
+    for _ in 0..sky.div_ceil(BUDGET) {
+      wide.tiles(&mut painter, &large, 0.0);
+    }
+    assert_eq!((sky, wide.kept[Layer::Sky as usize].len()), (54, 54));
+    let shown = wide.tiles(&mut painter, &large, 0.0);
+    assert_eq!(shown.iter().filter(|(layer, ..)| *layer == Layer::Sky).count(), 54);
   }
 }
