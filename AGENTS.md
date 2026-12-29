@@ -228,9 +228,13 @@ units, each a whole number of pixels and at least 4 pixels, so a view from far d
 measures each tile of 48 by 48 cells of a layer once for each zoom, keeps the last 40 of each layer, or twice the tiles
 that the layer shows when it shows more than 20, and measures at most 8 new tiles in a frame. The grey map draws
 no layer, and the quality of the graphics changes neither the ground nor the layers. On Dusk Valley, it also draws the
-scenery that lives on the map, in bold characters of the monospace font of the cells, 9 units high, after the ground and
-the stuck shots and before the stains, the packs, the halos and the fighters: the fog over the floor in 12 bands and its
-mist, four ponds on the floor with their bank, their dark water, their rows of water, their reeds, their splashes, their
+scenery that lives on the map, in bold characters of the monospace font of the cells, 2 units high, or more so that a
+character holds at least 4 pixels, and at most 9 units. Each shape keeps the size that it has in characters of 9 units,
+and a smaller character writes it with more characters: more rows of grass, of reeds and of water, a block of characters
+for each character of a bush, and more characters side by side for a leaf and for the head of a reed. It draws them
+after the ground and the stuck shots and before the stains, the packs, the halos and the fighters: the fog over the
+floor in 12 bands and its mist, four ponds on the floor with their bank, their dark water, their rows of water, their
+reeds, their splashes, their
 ripples and the reflection of each fighter near them, which the graphics adapter turns upside down about the floor,
 squashes to 85 percent of its height and cuts to the water, a tuft of grass each 3 units on each top of a solid part,
 the bushes and the leaves. The wind bends the

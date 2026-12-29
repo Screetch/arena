@@ -554,7 +554,7 @@ impl<G: Glyphs + Writing> Screen<G> {
     pieces: &[Piece],
     figures: &[Option<Drawn>],
   ) -> Vec<(Tile, [i32; 2])> {
-    let (matrix, size) = (view.matrix(), living::CELL * view.scale());
+    let (matrix, size) = (view.matrix(), living::cell(view.scale()) * view.scale());
     self.letters.retain(|&(_, _, bits), _| bits == size.to_bits());
     let mut tiles = Vec::with_capacity(pieces.len());
     for piece in pieces {
@@ -2466,16 +2466,16 @@ mod tests {
     let half = at(10, 20);
     assert!((121..=122).contains(&half[0]) && (73..=74).contains(&half[1]), "{half:?}");
     assert_eq!((at(40, 29), at(41, 20), at(10, 30), at(60, 20)), (half, back, back, back));
-    assert_eq!((at(98, 46), at(118, 41), at(99, 46)), ([0, 255, 0, 255], [0, 255, 0, 255], back));
+    assert_eq!((at(99, 48), at(119, 46), at(98, 48)), ([0, 255, 0, 255], [0, 255, 0, 255], back));
     assert_eq!(
       screen.letters.keys().copied().collect::<Vec<_>>(),
-      [('~', green, 9.0_f64.to_bits())]
+      [('~', green, 4.0_f64.to_bits())]
     );
     let wide = View::new(&EMPTY, [3200, 2000]);
     gpu.painted([3200, 2000], |target| screen.draw(&wide, &shown, target));
     assert_eq!(
       screen.letters.keys().copied().collect::<Vec<_>>(),
-      [('~', green, 18.0_f64.to_bits())]
+      [('~', green, 4.0_f64.to_bits())]
     );
     assert_eq!(screen.fills.len(), 1);
   }
