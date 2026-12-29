@@ -11,13 +11,18 @@ use std::collections::HashMap;
 
 use arena_sim::map::Map;
 use arena_sim::moves::Id;
-use libm::{ceil, floor, pow, sin};
+use libm::{ceil, cos, floor, pow, sin};
 
 use crate::backdrop::hash;
 use crate::menu::Detail;
 
-/// The height of a character of the scenery, in units of the map.
+/// The height in units of the map of the characters for which each shape of the scenery was
+/// drawn. A view writes a shape with smaller characters, so that it keeps its size.
 pub const CELL: f64 = 9.0;
+/// The height of a character of the scenery in a near view, in units of the map.
+const FINEST: f64 = 2.0;
+/// The fewest pixels that a character of the scenery holds on the screen.
+const LEAST: f64 = 4.0;
 /// The units between two columns of grass.
 const STEP: f64 = 3.0;
 /// The most characters of a blade of grass.
@@ -32,6 +37,8 @@ const WIND_SPEED: f64 = 1.1;
 const GUST: f64 = 0.6;
 /// The units that a character of a blade moves for each unit of its bend.
 const SWAY: f64 = 2.2;
+/// The units between two rows of a shape: the rows of a blade, of a reed and of a bush.
+const ROW: f64 = CELL * 0.8;
 /// The y of the floor, where the ponds lie.
 const FLOOR: i32 = 1800;
 /// The start and the width of the part of the floor where each pond lies.
@@ -57,6 +64,10 @@ const RIPPLE_LIFE: u32 = 32;
 const SPLASH_MOST: usize = 240;
 /// The units between two characters of a row of the water.
 const WATER_STEP: f64 = 5.0;
+/// The chance that a sparkle shows over a character of the surface of the shape of the water at
+/// each quarter of a second. Smaller characters each take a part of it, so the sparkles keep their
+/// count.
+const SPARKLE: f64 = 0.06;
 const WATER_INK: [[u8; 3]; 3] = [[0x2c, 0x5d, 0x8f], [0x4f, 0x8f, 0xd0], [0xa9, 0xd8, 0xff]];
 /// The y of the top of the fog.
 const FOG_TOP: f64 = 1830.0;
@@ -126,7 +137,7 @@ pub struct Fill {
   pub opacity: f64,
 }
 
-/// A character of the scenery, in bold and monospace, [`CELL`] units high.
+/// A character of the scenery, in bold and monospace, as high as the [`cell`] of its view.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Letter {
   /// The character.
@@ -455,34 +466,37 @@ impl Living {
     });
   }
 
-  /// The marks of the scenery under a view of `[left, top, width, height]` units, at `time`
-  /// seconds and at `detail`, in the order that they cover each other: the fog and its mist, the
+  /// The marks of the scenery under a view of `[left, top, width, height]` units at `scale` pixels
+  /// for each unit, each character the [`cell`] of that scale high, at `time` seconds and at
+  /// `detail`, in the order that they cover each other: the fog and its mist, the
   /// bank and the dark water of each pond, the characters of the water, its splashes and its
   /// ripples, the reeds and the grass, the bushes, and the leaves. The reflections of `people`,
   /// each with its feet and its opacity, lie over the dark water and under its characters.
   pub(crate) fn marks(
     &self,
     view: [f64; 4],
+    scale: f64,
     time: f64,
     detail: Detail,
     people: &[([f64; 2], f64)],
   ) -> Vec<Piece> {
     let near = [view[0] - MARGIN, view[0] + view[2] + MARGIN, view[1] - MARGIN];
     let near = [near[0], near[1], near[2], view[1] + view[3] + MARGIN];
-    let mut pieces = self.fog(view, time, detail.mist);
+    let fine = Fine::new(scale);
+    let mut pieces = self.fog(view, time, detail.mist, fine);
     let mut inks = Inks::default();
-    self.water(&mut pieces, &mut inks, time, near);
+    self.water(&mut pieces, &mut inks, time, near, fine);
     pieces.extend(self.reflections(time, near, people));
     self.splashes(&mut inks.water, near);
     let Inks { deep, water, mut grass, mut leaf } = inks;
     flush(&mut pieces, deep, [(DEEP_INK, 1.0)], Baseline::Middle);
     flush(&mut pieces, water, WATER_INK.map(|ink| (ink, 1.0)), Baseline::Middle);
-    self.grass(&mut grass, time, near, detail.grass);
+    self.grass(&mut grass, time, near, detail.grass, fine);
     flush(&mut pieces, grass, GRASS_INK.map(|ink| (ink, 1.0)), Baseline::Bottom);
     let mut bush: [Ink; 3] = Default::default();
-    self.foliage(&mut bush, time, near);
+    self.foliage(&mut bush, time, near, fine);
     flush(&mut pieces, bush, BUSH_INK.map(|ink| (ink, 1.0)), Baseline::Bottom);
-    self.litter(&mut leaf, time, near);
+    self.litter(&mut leaf, time, near, fine);
     flush(&mut pieces, leaf, LEAF_INK.map(|ink| (ink, 1.0)), Baseline::Bottom);
     pieces
   }
@@ -498,10 +512,68 @@ struct Inks {
   leaf: [Ink; 4],
 }
 
+/// The height of a character of the scenery in a view of `scale` pixels for each unit, in units of
+/// the map: [`FINEST`], or more so that it holds [`LEAST`] pixels, and at most the [`CELL`] of the
+/// shapes.
+pub fn cell(scale: f64) -> f64 {
+  (LEAST / scale).clamp(FINEST, CELL)
+}
+
+/// The characters with which a view writes the shapes of the scenery.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Fine {
+  /// The height of a character, in units of the map.
+  size: f64,
+  /// The part of the [`CELL`] of the shapes that a character holds, at most 1.
+  part: f64,
+  /// The characters side by side, and one over the other, that write one character of a bush.
+  across: usize,
+  down: usize,
+}
+
+impl Fine {
+  fn new(scale: f64) -> Self {
+    let size = cell(scale);
+    let count = |value: f64| index(value.round()).max(1);
+    Self { size, part: size / CELL, across: count(STEP / (size * 0.75)), down: count(ROW / size) }
+  }
+
+  /// The rows of characters of a shape of `rows` rows of the [`CELL`] of the shapes.
+  fn rows(self, rows: usize) -> usize {
+    index((whole(rows) / self.part).round())
+  }
+
+  /// The characters of one character of a bush, at the whole number `value` of `list` and at
+  /// `[x, y]`, into `ink`: a block of [`Fine::across`] by [`Fine::down`] characters over the
+  /// bottom of its first row, each the next of `list` after the one at its left, and two after the
+  /// one under it.
+  fn block(self, ink: &mut Ink, list: &[char], value: f64, [x, y]: [f64; 2]) {
+    for row in 0..self.down {
+      for at in 0..self.across {
+        let place =
+          [x + self.beside(at, self.size * 0.75), y - whole(row) * ROW / whole(self.down)];
+        ink.push((cycle(list, value + whole(row * 2 + at)), place));
+      }
+    }
+  }
+
+  /// The offset of the character `at` of the characters [`Fine::across`] from their middle, for
+  /// characters `apart` units apart.
+  fn beside(self, at: usize, apart: f64) -> f64 {
+    (whole(at) - whole(self.across - 1) / 2.0) * apart
+  }
+}
+
 impl Living {
   /// The bands of the fog over the floor under a view of `[left, top, width, height]` units, and
-  /// its mist at `time` seconds when `mist` says so.
-  fn fog(&self, [left, top, width, height]: [f64; 4], time: f64, mist: bool) -> Vec<Piece> {
+  /// its mist at `time` seconds in the characters of `fine` when `mist` says so.
+  fn fog(
+    &self,
+    [left, top, width, height]: [f64; 4],
+    time: f64,
+    mist: bool,
+    fine: Fine,
+  ) -> Vec<Piece> {
     let mut pieces = Vec::new();
     let [wide, high] = [self.map.width, self.map.height].map(f64::from);
     if top + height < FOG_TOP || top > high {
@@ -516,15 +588,16 @@ impl Living {
       pieces.push(Piece::Fill(Fill { rect, colour: FOG, opacity }));
     }
     if mist {
-      let ink = mists(span, [top, top + height], high, time);
+      let ink = mists(span, [top, top + height], high, time, MIST_CELL * fine.part);
       flush(&mut pieces, ink, MIST_OPACITY.map(|opacity| (MIST_INK, opacity)), Baseline::Middle);
     }
     pieces
   }
 
   /// The bank and the dark water of each pond near the view `[left, right, top, bottom]`, into
-  /// `pieces`, and the characters of its water and of its reeds at `time` seconds into `inks`.
-  fn water(&self, pieces: &mut Vec<Piece>, inks: &mut Inks, time: f64, near: [f64; 4]) {
+  /// `pieces`, and the characters of `fine` of its water and of its reeds at `time` seconds into
+  /// `inks`.
+  fn water(&self, pieces: &mut Vec<Piece>, inks: &mut Inks, time: f64, near: [f64; 4], fine: Fine) {
     let floor = f64::from(FLOOR);
     if floor + POND_DEPTH + 8.0 < near[2] || floor - 40.0 > near[3] {
       return;
@@ -546,8 +619,8 @@ impl Living {
         pieces.push(Piece::Fill(Fill { rect, colour, opacity }));
         x += 2.0;
       }
-      pond.rows(inks, time);
-      pond.reeds(inks, time);
+      pond.rows(inks, time, fine);
+      pond.reeds(inks, time, fine);
     }
   }
 
@@ -621,14 +694,15 @@ impl Living {
     }
   }
 
-  /// The characters of the blades of grass near the view `[left, right, top, bottom]` at `time`
-  /// seconds, in one column of `every`.
+  /// The characters of `fine` of the blades of grass near the view `[left, right, top, bottom]` at
+  /// `time` seconds, in one column of `every`.
   fn grass(
     &self,
     ink: &mut [Ink; 4],
     time: f64,
     [left, right, top, bottom]: [f64; 4],
     every: usize,
+    fine: Fine,
   ) {
     let (first, last) = (index(floor(left / STEP).max(0.0)), ceil(right / STEP));
     let shown = (first..self.columns.len()).take_while(|&i| whole(i) <= last);
@@ -641,9 +715,10 @@ impl Living {
         }
         let gust = gust(x, time);
         let lean = lean(x, time, tuft.seed, gust);
-        for row in 0..tuft.height {
-          let (at, tip) = (whole(row), row == tuft.height - 1);
-          let bend = lean * (at + 1.0) / whole(tuft.height);
+        let rows = fine.rows(tuft.height);
+        for row in 0..rows {
+          let (at, tip) = (whole(row), row == rows - 1);
+          let bend = lean * (at + 1.0) / whole(rows);
           let character = if tip {
             bent(bend, 0.55).unwrap_or(tuft.tip)
           } else if row == 0 {
@@ -652,14 +727,17 @@ impl Living {
             bent(bend, 0.3).unwrap_or('|')
           };
           let colour = (tuft.colour + usize::from(tip && gust > 0.35)).min(3);
-          ink[colour].push((character, [x + bend * at * SWAY, y + 2.0 - at * CELL * 0.8]));
+          let place = [x + bend * at * SWAY * fine.part, y + 2.0 - at * fine.size * 0.8];
+          ink[colour].push((character, place));
         }
       }
     }
   }
 
-  /// The characters of the bushes near the view `[left, right, top, bottom]` at `time` seconds.
-  fn foliage(&self, ink: &mut [Ink; 3], time: f64, [left, right, top, bottom]: [f64; 4]) {
+  /// The characters of `fine` of the bushes near the view `[left, right, top, bottom]` at `time`
+  /// seconds.
+  fn foliage(&self, ink: &mut [Ink; 3], time: f64, near: [f64; 4], fine: Fine) {
+    let [left, right, top, bottom] = near;
     for bush in &self.bushes {
       let count = bush.parts.len();
       let (first, y) = (column_x(bush.column), f64::from(bush.parts[0]));
@@ -671,35 +749,41 @@ impl Living {
       let rustle = floor(lean * 2.0 + 0.5);
       for (j, &part) in bush.parts.iter().enumerate() {
         let (x, base, at) = (column_x(bush.column + j), f64::from(part) + 2.0, whole(j));
-        let low = cycle(&BUSH_LOW, floor(hash(bush.seed * 7.0 + at) * 3.0) + rustle + 9.0);
-        ink[0].push((low, [x + lean * 0.6, base]));
+        let low = floor(hash(bush.seed * 7.0 + at) * 3.0) + rustle + 9.0;
+        fine.block(&mut ink[0], &BUSH_LOW, low, [x + lean * 0.6, base]);
         if j < count - 1 {
-          let high = cycle(&BUSH_HIGH, floor(hash(bush.seed * 11.0 + at) * 4.0) + rustle + 12.0);
+          let high = floor(hash(bush.seed * 11.0 + at) * 4.0) + rustle + 12.0;
           let colour = if gust > 0.35 && hash(at + bush.seed) > 0.5 { 2 } else { 1 };
-          ink[colour].push((high, [x + STEP / 2.0 + lean * SWAY, base - CELL * 0.8]));
+          let place = [x + STEP / 2.0 + lean * SWAY, base - ROW];
+          fine.block(&mut ink[colour], &BUSH_HIGH, high, place);
         }
         if count >= 5 && j > 0 && j < count - 2 && hash(bush.seed * 5.0 + at) > 0.35 {
-          let crown = cycle(&BUSH_HIGH, at + rustle + 12.0);
-          ink[2].push((crown, [x + STEP / 2.0 + lean * SWAY * 1.6, base - CELL * 1.6]));
+          let place = [x + STEP / 2.0 + lean * SWAY * 1.6, base - ROW * 2.0];
+          fine.block(&mut ink[2], &BUSH_HIGH, at + rustle + 12.0, place);
         }
       }
     }
   }
 
   /// The characters of the leaves near the view `[left, right, top, bottom]` at `time` seconds: a
-  /// leaf at rest sways in the gusts, and a leaf in the air turns with its spin.
-  fn litter(&self, ink: &mut [Ink; 4], time: f64, [left, right, top, bottom]: [f64; 4]) {
+  /// leaf at rest sways in the gusts, and a leaf in the air turns with its spin. A leaf is
+  /// [`Fine::across`] characters of `fine` side by side, which turn with it in the air.
+  fn litter(&self, ink: &mut [Ink; 4], time: f64, near: [f64; 4], fine: Fine) {
+    let [left, right, top, bottom] = near;
     for leaf in &self.leaves {
       let [x, y] = leaf.at;
       if x < left || x > right || y < top || y > bottom {
         continue;
       }
-      let (character, x) = if leaf.air {
-        (LEAF_TURN[quarter(leaf.spin)], x)
+      let (character, x, turn) = if leaf.air {
+        (LEAF_TURN[quarter(leaf.spin)], x, [cos(leaf.spin), sin(leaf.spin)])
       } else {
-        (leaf.character, x + gust(x, time) * 1.5)
+        (leaf.character, x + gust(x, time) * 1.5, [1.0, 0.0])
       };
-      ink[leaf.colour].push((character, [x, y + 2.0]));
+      for at in 0..fine.across {
+        let [dx, dy] = turn.map(|part| fine.beside(at, fine.size * 0.6 * part));
+        ink[leaf.colour].push((character, [x + dx, y + 2.0 + dy]));
+      }
     }
   }
 }
@@ -714,20 +798,24 @@ impl Pond {
     POND_DEPTH * pow(1.0 - u * u, 0.55) * (0.88 + 0.12 * sin(x * 0.045 + self.seed * 9.0))
   }
 
-  /// The characters of the rows of the water at `time` seconds: the waves of the surface, with the
-  /// glint that crosses it and its sparkles over it, and the slower waves of the rows under it.
-  fn rows(&self, inks: &mut Inks, time: f64) {
+  /// The characters of `fine` of the rows of the water at `time` seconds: the waves of the
+  /// surface, with the glint that crosses it and its sparkles over it, and the slower waves of the
+  /// rows under it. A row of the shape of the water is written in rows of smaller characters,
+  /// which keep its waves.
+  fn rows(&self, inks: &mut Inks, time: f64, fine: Fine) {
     let floor = f64::from(FLOOR);
     let glint = self.left + ((time * 0.12 + self.seed) % 1.0) * (self.right - self.left);
-    let (mut row, mut y) = (0_u8, floor + 2.0);
+    let (mut line, mut y) = (0_usize, floor + 2.0);
     while y < floor + POND_DEPTH {
+      let row = index(whole(line) * fine.size / CELL);
+      let sparkle = if line == 0 { SPARKLE * fine.part } else { 0.0 };
       let mut x = self.left + 3.0;
       while x < self.right - 2.0 {
         if y <= floor + self.depth(x) - 3.0 {
           if row == 0 {
-            self.surface(inks, [x, y], time, glint);
+            self.surface(inks, [x, y], time, [glint, sparkle]);
           } else {
-            let at = f64::from(row);
+            let at = whole(row);
             let wave = sin(time * (1.3 - at * 0.12) + x * 0.07 - at * 0.9 + self.seed * 5.0)
               + 0.5 * sin(time * 0.8 - x * 0.031 + at * 1.7);
             let character = if wave > 0.8 {
@@ -747,15 +835,16 @@ impl Pond {
             }
           }
         }
-        x += WATER_STEP;
+        x += WATER_STEP * fine.part;
       }
-      row += 1;
-      y += POND_ROW;
+      line += 1;
+      y = floor + 2.0 + whole(line) * POND_ROW * fine.size / CELL;
     }
   }
 
-  /// The character of the surface at `[x, y]` at `time` seconds, under the glint at `glint`.
-  fn surface(&self, inks: &mut Inks, [x, y]: [f64; 2], time: f64, glint: f64) {
+  /// The character of the surface at `[x, y]` at `time` seconds, under the glint at `glint`, with
+  /// a sparkle over it at the chance `sparkle`.
+  fn surface(&self, inks: &mut Inks, [x, y]: [f64; 2], time: f64, [glint, sparkle]: [f64; 2]) {
     let wave = sin(time * 1.7 + x * 0.11) + 0.7 * sin(time * 2.9 - x * 0.043 + self.seed * 6.0);
     let edge = x < self.left + 8.0 || x > self.right - 8.0;
     let (character, colour) = if edge {
@@ -768,15 +857,14 @@ impl Pond {
       ('-', 0)
     };
     inks.water[colour].push((character, [x, y]));
-    let sparkle = hash(x * 3.1 + floor(time * 4.0) * 7.7 + self.seed);
-    if !edge && sparkle > 0.94 {
+    if !edge && hash(x * 3.1 + floor(time * 4.0) * 7.7 + self.seed) > 1.0 - sparkle {
       inks.water[2].push(('.', [x, f64::from(FLOOR) - 4.0]));
     }
   }
 
-  /// The characters of the reeds at each end of the pond at `time` seconds, their stems with the
-  /// grass and their heads with the leaves.
-  fn reeds(&self, inks: &mut Inks, time: f64) {
+  /// The characters of `fine` of the reeds at each end of the pond at `time` seconds, their stems
+  /// with the grass and their heads with the leaves.
+  fn reeds(&self, inks: &mut Inks, time: f64, fine: Fine) {
     let floor = f64::from(FLOOR);
     for k in 0..2 * REEDS {
       let x = if k < REEDS {
@@ -785,17 +873,21 @@ impl Pond {
         self.right - 2.0 + whole(k - REEDS) * 5.0
       };
       let seed = hash(self.seed * 31.0 + whole(k) * 2.7);
-      let height = 2 + index(seed * 2.0);
+      let height = fine.rows(2 + index(seed * 2.0));
       let lean = lean(x, time, seed, gust(x, time));
+      let sway = SWAY * fine.part;
       for row in 0..height {
         let at = whole(row);
         let bend = lean * (at + 1.0) / whole(height);
         let stem = bent(bend, 0.4).unwrap_or('|');
-        let place = [x + bend * at * SWAY, floor + 1.0 - at * CELL * 0.8];
+        let place = [x + bend * at * sway, floor + 1.0 - at * fine.size * 0.8];
         inks.grass[usize::from(row > 0)].push((stem, place));
       }
       let tall = whole(height);
-      inks.leaf[3].push(('0', [x + lean * tall * SWAY, floor + 1.0 - tall * CELL * 0.8]));
+      let head = [x + lean * tall * sway, floor + 1.0 - tall * fine.size * 0.8];
+      for at in 0..fine.across {
+        inks.leaf[3].push(('0', [head[0] + fine.beside(at, fine.size * 0.6), head[1]]));
+      }
     }
   }
 }
@@ -952,15 +1044,15 @@ fn bent(bend: f64, limit: f64) -> Option<char> {
   (bend > limit).then_some('/')
 }
 
-/// The characters of the mist between the x of `span`, in the rows near the view from `[top,
-/// bottom]`, over a world `high` units high, at `time` seconds, by their strength.
-fn mists(span: [f64; 2], [top, bottom]: [f64; 2], high: f64, time: f64) -> [Ink; 4] {
+/// The characters of the mist, `apart` units apart, between the x of `span`, in the rows near the
+/// view from `[top, bottom]`, over a world `high` units high, at `time` seconds, by their strength.
+fn mists(span: [f64; 2], [top, bottom]: [f64; 2], high: f64, time: f64, apart: f64) -> [Ink; 4] {
   let mut ink: [Ink; 4] = Default::default();
-  let mut y = FOG_TOP + MIST_CELL / 2.0;
+  let mut y = FOG_TOP + apart / 2.0;
   while y < high {
-    if y >= top - MIST_CELL && y <= bottom + MIST_CELL {
+    if y >= top - apart && y <= bottom + apart {
       let depth = (y - FOG_TOP) / (high - FOG_TOP);
-      let mut x = floor(span[0] / MIST_CELL) * MIST_CELL + MIST_CELL / 2.0;
+      let mut x = floor(span[0] / apart) * apart + apart / 2.0;
       while x < span[1] {
         let mut strength = 0.5
           + 0.3 * sin(x * 0.011 + time * 0.35 + y * 0.04)
@@ -970,10 +1062,10 @@ fn mists(span: [f64; 2], [top, bottom]: [f64; 2], high: f64, time: f64) -> [Ink;
           let k = index((strength - 0.35) * 5.0).min(3);
           ink[k].push((MIST_MARKS[k], [x, y]));
         }
-        x += MIST_CELL;
+        x += apart;
       }
     }
-    y += MIST_CELL;
+    y += apart;
   }
   ink
 }
