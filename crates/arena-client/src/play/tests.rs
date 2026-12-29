@@ -843,7 +843,7 @@ fn each_quality_measures_the_same_cells_of_a_busy_frame_at_fewer_points() {
   let counts =
     [scene.fighters.len(), scene.shots.len(), scene.effects.len(), scene.drops.live().len()];
   assert_eq!((counts, shown[0].sprites.len()), ([8, 5, 4, 19], 372));
-  assert_eq!(shown.each_ref().map(measured), [16, 9, 4].map(|points| points * 164_074));
+  assert_eq!(shown.each_ref().map(measured), [16, 9, 4].map(|points| points * 631_949));
 }
 
 /// What the next frame of `play` shows of the scores: none, the button alone, or the board.
@@ -1331,7 +1331,7 @@ fn a_flag_shows_at_its_spot_and_on_the_back_of_its_carrier_in_capture_the_flag_a
   let (red, at) = planted(&play, &wide, Team::Red, Quality::High);
   let patch = red.expect("the red flag stands in the screen").patch;
   let size = ([patch.columns, patch.rows], [patch.width, patch.height]);
-  assert_eq!((at.is_some(), size), (true, ([17, 29], [8, 8])));
+  assert_eq!((at.is_some(), size), (true, ([32, 56], [4, 4])));
   play.resize([1600, 1000]);
   assert_eq!(back(&play).1, None);
   net.borrow_mut().roster(&[Member { id: Id(1), name: "Player".to_owned() }]);

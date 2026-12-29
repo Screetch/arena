@@ -238,6 +238,10 @@ it. These marks are the client's alone: the world does not change, and the serve
 of the scenery takes the sine rounded to the nearest number, as a browser gives it, so each client places the same
 scenery. A frame writes on the processor only a character that the client does not hold yet, and the graphics adapter
 places each character and stretches each plain rectangle of one pixel. The grey map draws no such scenery.
+Each fighter, its shots, its effects, their particles and their smoke, each pack, each flag and the bar of life draw
+in cells of 2 units of the world, as the pointer and the image of a level do. A cell stays at least 4 pixels high and 3
+wide, so a view from far draws these parts in larger cells. A part that would hold more than 40000 cells takes larger
+cells, so that it holds at most 40000 and shows.
 It draws the world of the server as characters, with the name of each
 fighter over its figure, under the figure of each fighter of a team, in the three modes of teams, a halo of the colour
 of its team, a disc that fades from its middle to its edge, at the opacity of its fighter, which the graphics adapter

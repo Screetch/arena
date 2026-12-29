@@ -212,8 +212,9 @@ impl Look {
   /// The patch of the cells of a screen of `screen` pixels that covers `bounds`, `[left, top,
   /// right, bottom]` in the units that `matrix` takes to pixels, and 4 cells more on each side
   /// when the look casts a halo. A cell is `cell` units high and as wide, in whole pixels, at most
-  /// 64, and at least 4 high and 3 wide, measured at `points` by `points` points. A patch out of
-  /// the screen, or of more than 40000 cells, is none.
+  /// 64, and at least 4 high and 3 wide, measured at `points` by `points` points. A patch that
+  /// would hold more than 40000 cells takes larger cells, so that it holds at most 40000. A patch
+  /// out of the screen is none.
   pub fn patch(
     &self,
     matrix: Matrix,
@@ -223,8 +224,6 @@ impl Look {
   ) -> Option<Patch> {
     let area = (matrix[0] * matrix[3] - matrix[1] * matrix[2]).abs().sqrt();
     let scale = if area > 0.0 { area } else { 1.0 };
-    let side = (self.cell * scale + 0.5).floor().min(64.0);
-    let (width, height) = (side.max(3.0), side.max(4.0));
     let pad = if self.halo > 0.0 { 4.0 } else { 0.0 };
     let corners = [
       [bounds[0], bounds[1]],
@@ -236,10 +235,20 @@ impl Look {
     let ys = corners.map(|[x, y]| matrix[1] * x + matrix[3] * y + matrix[5]);
     let least = |values: [f64; 4]| values.into_iter().fold(f64::INFINITY, f64::min);
     let most = |values: [f64; 4]| values.into_iter().fold(f64::NEG_INFINITY, f64::max);
-    let x0 = ((least(xs) / width).floor() - pad) * width;
-    let y0 = ((least(ys) / height).floor() - pad) * height;
-    let columns = (most(xs) / width).ceil() + pad - x0 / width;
-    let rows = (most(ys) / height).ceil() + pad - y0 / height;
+    let grid = |side: f64| {
+      let (width, height) = (side.max(3.0), side.max(4.0));
+      let x0 = ((least(xs) / width).floor() - pad) * width;
+      let y0 = ((least(ys) / height).floor() - pad) * height;
+      let columns = (most(xs) / width).ceil() + pad - x0 / width;
+      let rows = (most(ys) / height).ceil() + pad - y0 / height;
+      [x0, y0, columns, rows, width, height]
+    };
+    let mut side = (self.cell * scale + 0.5).floor().min(64.0);
+    let [mut x0, mut y0, mut columns, mut rows, mut width, mut height] = grid(side);
+    while columns * rows > 40000.0 && (columns * rows).is_finite() {
+      side = (side.max(4.0) * (columns * rows / 40000.0).sqrt()).ceil().max(side + 1.0);
+      [x0, y0, columns, rows, width, height] = grid(side);
+    }
     let hidden =
       x0 + columns * width < 0.0 || y0 + rows * height < 0.0 || x0 > screen[0] || y0 > screen[1];
     let fits = columns > 0.0 && rows > 0.0 && columns * rows <= 40000.0;
@@ -512,7 +521,7 @@ mod tests {
   }
 
   #[test]
-  fn a_patch_covers_its_box_on_the_grid_of_the_screen_or_is_none_out_of_it_or_too_large() {
+  fn a_patch_covers_its_box_in_at_most_40000_cells_or_is_none_out_of_the_screen() {
     let point = Look::PLAIN.patch(
       [0.0, 0.0, 0.0, 0.0, 100.0, 100.0],
       [-8.0, -8.0, 8.0, 8.0],
@@ -534,7 +543,9 @@ mod tests {
       [800.0, 600.0],
       4,
     );
-    assert_eq!(large, None);
+    let fitted =
+      Patch { x0: 0.0, y0: 0.0, columns: 200, rows: 200, width: 10, height: 10, points: 4 };
+    assert_eq!(large, Some(fitted));
   }
 
   #[test]
