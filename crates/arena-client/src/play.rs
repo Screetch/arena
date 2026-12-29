@@ -635,7 +635,8 @@ impl<T: Transport> Play<T> {
     let fighters: Vec<_> = scene.fighters.values().collect();
     let people: Vec<([f64; 2], f64)> =
       fighters.iter().map(|fighter| ([fighter.x, fighter.y], fighter.opacity())).collect();
-    let pieces = living.marks([left, top, width, height], time, frame.quality.detail(), &people);
+    let rect = [left, top, width, height];
+    let pieces = living.marks(rect, self.view.scale(), time, frame.quality.detail(), &people);
     let matrix = self.view.matrix();
     let figures = (fighters.iter().enumerate())
       .map(|(at, fighter)| {
