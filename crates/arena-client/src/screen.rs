@@ -2515,4 +2515,27 @@ mod tests {
     assert_eq!((at(55, 120), at(57, 121)), ([0, 255, 0, 255], [0, 255, 0, 255]));
     assert_eq!((at(55, 124), at(55, 118), at(55, 74), at(70, 120)), (back, back, back, back));
   }
+
+  /// A far view, at the scale 1, draws cells of 4 pixels, which hold 4 units, and a near view, at
+  /// the scale 4, cells of 8 pixels, which hold 2 units: the count of the tiles and of the
+  /// characters of the map that one frame shows is the work that the view costs.
+  #[test]
+  fn a_frame_of_a_far_and_a_near_view_shows_the_characters_of_its_tiles() {
+    let gpu = Gpu::held();
+    let mut screen = Screen::new(gpu.painter());
+    let mut view = View::new(&FIRST, [1600, 1000]);
+    view.follow([2560.0, 1000.0]);
+    for (zoom, cell, tiles, characters) in [(0, 4, 54, 26_673), (8, 8, 20, 2820)] {
+      while view.scale() < 2f64.powf(f64::from(zoom) / 4.0) - 1e-9 {
+        view.key(&Key::Character("+".into()));
+      }
+      gpu.painted([1600, 1000], |target| screen.draw(&view, &Shown::default(), target));
+      let spots = view.tiles(&super::Grid::new(view.scale()));
+      let shown: usize = (spots.iter())
+        .map(|spot| screen.glyphs.get(&(spot.column, spot.row)).map_or(0, Vec::len))
+        .sum();
+      let got = (super::Grid::new(view.scale()).cell(), spots.len(), shown);
+      assert_eq!(got, (cell, tiles, characters), "the zoom {zoom}");
+    }
+  }
 }

@@ -617,15 +617,15 @@ mod tests {
     let gpu = Gpu::held();
     let mut painter = gpu.painter();
     let grid = Grid::new(2.0);
-    let tile = painter.bake(tile(grid), &grid.tile(&Ground::new(&FIRST), 0, 2));
+    let tile = painter.bake(tile(grid), &grid.tile(&Ground::new(&FIRST), 43, 16));
     let pixels =
-      gpu.painted([768, 768], |target| painter.paint(target, [768, 768], BACK, &[(&tile, [0, 0])]));
-    let at = |x: u32, y: u32| pixels[(y * 768 + x) as usize];
-    assert_eq!(at(16 + 4, 160 + 8), [126, 138, 167, 255]);
-    assert_eq!(at(16 + 12, 160 + 8), [75, 83, 100, 255]);
-    assert_eq!(at(160, 160), [43, 47, 58, 255]);
-    assert_eq!(at(37 * 16 + 4, 47 * 16 + 8), [78, 86, 106, 255]);
-    assert_eq!(at(37 * 16 + 12, 47 * 16 + 8), [55, 60, 75, 255]);
+      gpu.painted([192, 192], |target| painter.paint(target, [192, 192], BACK, &[(&tile, [0, 0])]));
+    let at = |x: u32, y: u32| pixels[(y * 192 + x) as usize];
+    assert_eq!(at(35 * 4 + 1, 42 * 4 + 2), [126, 138, 167, 255]);
+    assert_eq!(at(35 * 4 + 3, 42 * 4 + 2), [75, 83, 100, 255]);
+    assert_eq!(at(80, 80), [43, 47, 58, 255]);
+    assert_eq!(at(34 * 4 + 1, 42 * 4 + 2), [82, 89, 109, 255]);
+    assert_eq!(at(34 * 4 + 3, 42 * 4 + 2), [55, 60, 74, 255]);
   }
 
   #[test]
@@ -638,7 +638,7 @@ mod tests {
       gpu.painted([64, 64], |target| painter.paint(target, [64, 64], BACK, &[(&tile, [-8, 16])]));
     let at = |x: u32, y: u32| pixels[(y * 64 + x) as usize];
     assert_eq!(at(1, 18), [126, 138, 167, 255]);
-    assert_eq!(at(5, 18), [75, 83, 100, 255]);
+    assert_eq!(at(3, 18), [75, 83, 100, 255]);
     assert_eq!(at(1, 10), [43, 47, 58, 255]);
     assert_eq!(at(40, 18), [43, 47, 58, 255]);
   }
