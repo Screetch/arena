@@ -275,8 +275,9 @@ fn count(value: f64) -> u16 {
 
 /// The grid of square cells at one scale, in pixels for each unit of the world.
 ///
-/// A cell is 8 units of the world at a scale of 1, and a whole number of pixels, at least 4. So
-/// it holds 8 units only when 8 times the scale is a whole number. The grid starts at the origin
+/// A cell is 2 units of the world at a scale of 1, and a whole number of pixels, at least 4. So
+/// it holds 2 units only when 2 times the scale is a whole number from 4, and a view from far
+/// draws it larger in the world. The grid starts at the origin
 /// of the world, and its tiles of 48 by 48 cells too.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Grid {
@@ -332,7 +333,7 @@ pub struct Glyph {
 impl Grid {
   /// The grid at `scale` pixels for each unit of the world.
   pub fn new(scale: f64) -> Self {
-    Self { cell: pixels((8.0 * scale).round().max(4.0)), scale }
+    Self { cell: pixels((2.0 * scale).round().max(4.0)), scale }
   }
 
   /// The side of a cell, in pixels.
@@ -474,13 +475,13 @@ mod tests {
   #[test]
   fn each_cell_shows_the_character_colours_and_opacity_of_what_covers_it() {
     let cases = [
-      (2.0, (0, 4), (2, 3), '#', [126, 138, 167], [75, 83, 100], 1.0),
-      (2.0, (0, 4), (12, 33), '#', [139, 153, 186], [84, 92, 112], 1.0),
-      (2.0, (0, 2), (37, 47), '.', [180, 197, 245], [108, 118, 147], 0.1875),
-      (2.0, (0, 2), (42, 47), '=', [180, 197, 245], [108, 118, 147], 0.375),
-      (2.0, (10, 4), (44, 10), '-', [126, 138, 167], [75, 83, 100], 0.5625),
-      (2.0, (10, 4), (45, 10), '=', [153, 167, 206], [92, 100, 123], 0.75),
-      (3.3, (10, 4), (2, 36), '*', [148, 161, 198], [89, 97, 119], 0.9375),
+      (2.0, (0, 16), (10, 14), '#', [126, 138, 167], [75, 83, 100], 1.0),
+      (2.0, (43, 16), (38, 42), '@', [180, 197, 245], [108, 118, 147], 1.0),
+      (2.0, (43, 16), (34, 42), '.', [126, 138, 167], [75, 83, 100], 0.375),
+      (2.0, (43, 16), (30, 44), '-', [126, 138, 167], [75, 83, 100], 0.75),
+      (3.3, (37, 17), (16, 32), '%', [157, 172, 211], [94, 103, 127], 1.0),
+      (3.3, (37, 17), (19, 30), '.', [126, 138, 167], [75, 83, 100], 0.281_25),
+      (3.3, (37, 17), (18, 31), '+', [126, 138, 167], [75, 83, 100], 0.9375),
     ];
     shows(&Ground::new(&FIRST), &cases);
   }
@@ -492,17 +493,17 @@ mod tests {
   fn each_cell_of_dusk_valley_shows_the_character_colours_and_opacity_of_its_earth() {
     let (body, body_fill) = ([182, 126, 82], [109, 75, 49]);
     let cases = [
-      (2.0, (2, 4), (0, 13), '#', [190, 133, 82], [114, 80, 49], 1.0),
-      (2.0, (2, 4), (8, 36), '%', [196, 151, 113], [118, 91, 68], 1.0),
-      (2.0, (2, 4), (5, 40), '*', body, body_fill, 1.0),
-      (2.0, (10, 4), (44, 10), '-', body, body_fill, 0.5625),
-      (2.0, (10, 4), (33, 33), '%', [184, 128, 80], [110, 77, 48], 1.0),
-      (1.0, (2, 2), (16, 22), '.', [255, 207, 122], [153, 124, 73], 0.1875),
-      (1.0, (2, 2), (31, 23), '#', [164, 112, 72], [98, 67, 43], 1.0),
-      (1.0, (2, 2), (47, 27), '+', body, body_fill, 1.0),
-      (3.3, (10, 4), (3, 37), '*', [173, 119, 77], [104, 71, 46], 1.0),
-      (3.3, (10, 4), (25, 42), '#', [174, 120, 78], [104, 72, 47], 1.0),
-      (1.37, (7, 4), (0, 32), '*', [193, 135, 83], [116, 81, 50], 1.0),
+      (2.0, (8, 17), (2, 6), '*', [146, 99, 63], [88, 59, 38], 1.0),
+      (2.0, (8, 19), (34, 2), '%', [211, 176, 144], [126, 106, 86], 1.0),
+      (2.0, (8, 19), (22, 18), '*', body, body_fill, 1.0),
+      (2.0, (43, 16), (34, 42), '.', body, body_fill, 0.375),
+      (2.0, (42, 18), (38, 38), '+', [116, 79, 54], [70, 47, 32], 1.0),
+      (1.0, (4, 4), (33, 45), '*', [255, 207, 122], [153, 124, 73], 0.75),
+      (1.0, (5, 4), (15, 47), '#', [173, 119, 77], [104, 71, 46], 1.0),
+      (1.0, (5, 5), (47, 7), '-', body, body_fill, 0.75),
+      (3.3, (37, 17), (19, 36), '#', body, body_fill, 1.0),
+      (3.3, (37, 17), (43, 19), ':', body, body_fill, 0.281_25),
+      (1.37, (19, 12), (13, 41), '%', [216, 153, 93], [130, 92, 56], 1.0),
     ];
     shows(&Ground::new(&DUSK), &cases);
   }
@@ -510,10 +511,10 @@ mod tests {
   #[test]
   fn a_tile_shows_one_glyph_for_each_cell_that_a_solid_covers() {
     let (grey, dusk) = (Ground::new(&FIRST), Ground::new(&DUSK));
-    assert_eq!(Grid::new(2.0).tile(&grey, 10, 4).len(), 1373);
+    assert_eq!(Grid::new(2.0).tile(&grey, 43, 16).len(), 116);
     assert_eq!(Grid::new(2.0).tile(&grey, 5, 0), []);
     let tiles =
-      [(2.0, (2, 4), 756), (2.0, (10, 4), 1373), (1.0, (2, 2), 192), (3.3, (10, 4), 1048)];
+      [(2.0, (8, 19), 2304), (2.0, (43, 16), 116), (1.0, (4, 4), 45), (3.3, (37, 17), 1003)];
     for (scale, (column, row), count) in tiles {
       assert_eq!(Grid::new(scale).tile(&dusk, column, row).len(), count, "{scale} {column} {row}");
     }
@@ -548,10 +549,17 @@ mod tests {
     assert_eq!(large, Some(fitted));
   }
 
+  /// A cell holds 2 units from the scale 2, where it holds 4 pixels, and 4 pixels under it, so a
+  /// view from far draws it larger in the world.
   #[test]
-  fn a_cell_is_a_whole_number_of_pixels_and_at_least_four() {
-    assert_eq!((Grid::new(2.0).cell(), Grid::new(2.0).span()), (16, 384.0));
-    assert_eq!((Grid::new(1.37).cell(), Grid::new(0.4).cell()), (11, 4));
+  fn a_cell_is_two_units_from_the_scale_two_and_four_pixels_under_it() {
+    let at = |scale: f64| (Grid::new(scale).cell(), Grid::new(scale).unit());
+    assert_eq!((at(2.0), at(4.0), at(2.5)), ((4, 2.0), (8, 2.0), (5, 2.0)));
+    assert_eq!((at(1.0), at(0.5)), ((4, 4.0), (4, 8.0)));
+    assert_eq!(
+      (Grid::new(2.0).span(), Grid::new(3.3).cell(), Grid::new(1.37).cell()),
+      (96.0, 7, 4)
+    );
     assert!((Grid::new(0.4).span() - 480.0).abs() < 1e-9);
   }
 }

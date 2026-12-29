@@ -223,8 +223,10 @@ frame after the server gives it, with no tile of the old one: the grey map in gr
 and Dusk Valley in earth, with its top, its band of humus, its spots, its stones and its roots, which a seeded
 generator places so that each client draws the same ground. Behind Dusk Valley, it draws five layers in characters, the
 farthest first: a sky at dusk with its sun and its stars, clouds that drift by 5 units at each second of the time of the
-window, mountains, hills and a near ground, each at its own parallax. It measures each tile of 48 by 48 cells of a layer
-once for each zoom, keeps the last 40 of each layer, and measures at most 12 new tiles in a frame. The grey map draws
+window, mountains, hills and a near ground, each at its own parallax. The map and each layer draw on square cells of 2
+units, each a whole number of pixels and at least 4 pixels, so a view from far draws a cell larger than 2 units. It
+measures each tile of 48 by 48 cells of a layer once for each zoom, keeps the last 40 of each layer, or twice the tiles
+that the layer shows when it shows more than 20, and measures at most 8 new tiles in a frame. The grey map draws
 no layer, and the quality of the graphics changes neither the ground nor the layers. On Dusk Valley, it also draws the
 scenery that lives on the map, in bold characters of the monospace font of the cells, 9 units high, after the ground and
 the stuck shots and before the stains, the packs, the halos and the fighters: the fog over the floor in 12 bands and its
