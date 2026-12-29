@@ -15,7 +15,7 @@ const HEALTH: u16 = 118;
 const POINTER: u16 = 593;
 
 /// The look of the bar of life.
-pub(crate) const HEALTH_LOOK: Look = Look { cell: 1.5, density: 1.6, opacity: 1.5, ..Look::PLAIN };
+pub(crate) const HEALTH_LOOK: Look = Look { cell: 2.0, density: 1.6, opacity: 1.5, ..Look::PLAIN };
 
 /// The look of the pointer.
 const POINTER_LOOK: Look = Look { cell: 2.0, density: 1.6, opacity: 1.5, ..Look::PLAIN };

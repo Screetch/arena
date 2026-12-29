@@ -15,20 +15,20 @@ use crate::sample::{Matrix, mul, sample};
 use crate::shapes::shapes;
 
 /// The look of the figure.
-pub const FIGURE: Look = Look { cell: 4.5, breath: 1.0, fill: 0.6, fill_shade: 0.5, ..Look::PLAIN };
+pub const FIGURE: Look = Look { cell: 2.0, breath: 1.0, fill: 0.6, fill_shade: 0.5, ..Look::PLAIN };
 
-const SPELL: Look = Look { cell: 6.0, density: 1.6, ..Look::PLAIN };
+const SPELL: Look = Look { cell: 2.0, density: 1.6, ..Look::PLAIN };
 const BOMB: Look =
-  Look { cell: 3.0, density: 3.0, opacity: 2.5, fill: 0.6, fill_shade: 0.5, ..Look::PLAIN };
-const WEAPON: Look = Look { cell: 4.5, ..BOMB };
-const SPECIAL: Look = Look { cell: 6.0, ..Look::PLAIN };
+  Look { cell: 2.0, density: 3.0, opacity: 2.5, fill: 0.6, fill_shade: 0.5, ..Look::PLAIN };
+const WEAPON: Look = Look { cell: 2.0, ..BOMB };
+const SPECIAL: Look = Look { cell: 2.0, ..Look::PLAIN };
 const IMPACT: Look =
-  Look { cell: 4.5, density: 1.6, opacity: 1.5, fill: 0.6, fill_shade: 0.5, ..Look::PLAIN };
+  Look { cell: 2.0, density: 1.6, opacity: 1.5, fill: 0.6, fill_shade: 0.5, ..Look::PLAIN };
 /// The look of a pack.
 pub(crate) const PACK: Look =
-  Look { cell: 4.5, density: 1.6, fill: 0.6, fill_shade: 0.5, ..Look::PLAIN };
+  Look { cell: 2.0, density: 1.6, fill: 0.6, fill_shade: 0.5, ..Look::PLAIN };
 const SMOKE: Look = Look {
-  cell: 8.0,
+  cell: 2.0,
   halo: 1.0,
   halo_colour: [168.0, 85.0, 247.0],
   tint: 0.25,
@@ -209,7 +209,11 @@ pub(crate) mod tests {
   use std::fmt::Debug;
   use std::str::FromStr;
 
-  use super::{Drawn, Frame, effect, figure, flag, pack};
+  use super::{
+    BOMB, Drawn, FIGURE, Frame, IMPACT, PACK, SMOKE, SPECIAL, SPELL, WEAPON, effect, figure, flag,
+    pack,
+  };
+  use crate::hud::HEALTH_LOOK;
   use crate::menu::Quality;
 
   const SCREEN: [f64; 2] = [2000.0, 2000.0];
@@ -402,5 +406,73 @@ pub(crate) mod tests {
       let drawn = flag(&clip, [k, 0.0, 0.0, k, 1000.0, 1000.0], high(0.0));
       check(case, drawn.as_ref(), &lines);
     }
+  }
+
+  /// The figure, a flag, a pack of each kind, each effect at its first frame and a bar of life, at
+  /// the scale `k`: the characters that they draw, and the least time of `rounds` draws, in
+  /// milliseconds.
+  fn scene(k: f64, rounds: u32) -> (usize, usize, f64) {
+    let matrix = [k, 0.0, 0.0, k, 1000.0, 1000.0];
+    let (mut count, mut cells, mut least) = (0, 0, f64::INFINITY);
+    for _ in 0..rounds {
+      let start = std::time::Instant::now();
+      let mut drawn = vec![
+        figure(&Clip::figure(), matrix, high(0.0)),
+        flag(&Flag { team: Team::Blue, x: 0, y: 0, carrier: None }.clip(), matrix, high(0.0)),
+        crate::hud::health(100, 100, [0.0, 0.0], matrix, high(0.0)),
+      ];
+      for kind in [PackKind::Heal, PackKind::Doom] {
+        drawn.push(pack(kind, &Pack { id: 0, kind, x: 0, y: 0 }.clip(), matrix, high(0.0)));
+      }
+      for kind in Effect::ALL {
+        drawn.push(effect(kind, &kind.clip(), matrix, high(0.0)));
+      }
+      least = least.min(start.elapsed().as_secs_f64() * 1000.0);
+      count = drawn.iter().flatten().map(|drawn| drawn.glyphs.len()).sum();
+      cells = drawn
+        .iter()
+        .flatten()
+        .map(|drawn| usize::from(drawn.patch.columns) * usize::from(drawn.patch.rows))
+        .sum();
+    }
+    (count, cells, least)
+  }
+
+  /// A view from far, at a scale of 0.5, a view at 1 and a view from near, at 4, each draw a fixed
+  /// count of characters. The test prints the least time of a draw of each.
+  #[test]
+  fn a_frame_draws_a_fixed_count_of_characters_near_and_far() {
+    let counts = [0.5, 1.0, 4.0].map(|k| {
+      let (count, cells, least) = scene(k, 10);
+      println!("scale {k}: {count} characters of {cells} cells, {least:.3} ms");
+      count
+    });
+    assert_eq!(counts, [915, 3190, 8760]);
+  }
+
+  /// A cell of each look is 2 units high while 2 units give at least 4 pixels, and 4 pixels high
+  /// under that scale.
+  #[test]
+  fn a_cell_of_each_look_is_two_units_high_and_at_least_four_pixels() {
+    let looks = [FIGURE, SPELL, BOMB, WEAPON, SPECIAL, IMPACT, PACK, SMOKE, HEALTH_LOOK];
+    for look in looks {
+      let height = |k: f64| {
+        let patch = look.patch([k, 0.0, 0.0, k, 0.0, 0.0], [0.0, 0.0, 40.0, 40.0], SCREEN, 1);
+        patch.expect("the box stands in the screen").height
+      };
+      assert_eq!([2.0, 3.0, 8.0, 1.5, 0.5].map(height), [4, 6, 16, 4, 4], "{look:?}");
+    }
+  }
+
+  /// The largest box of an effect, the shockwave turned by 45 degrees, would hold more than 40000
+  /// cells of 2 units at a scale of 2.2, so it takes larger cells and shows.
+  #[test]
+  fn the_largest_effect_takes_larger_cells_and_shows() {
+    let mut clip = Effect::Shockwave.clip();
+    clip.rotation = 45.0;
+    let matrix = [2.2, 0.0, 0.0, 2.2, 1000.0, 1000.0];
+    let patch = effect(Effect::Shockwave, &clip, matrix, high(0.0)).expect("it shows").patch;
+    let size = ([patch.columns, patch.rows], [patch.width, patch.height]);
+    assert_eq!(size, ([162, 162], [5, 5]));
   }
 }
