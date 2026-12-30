@@ -310,6 +310,11 @@ fn the_logo_refuses_what_it_does_not_read() {
     "the attribute fill of a circle"
   );
   assert_eq!(refused(&svg(r#"<circle cx="1" cy="1"/>"#)), "no r");
+  assert_eq!(refused(&svg(r#"<rect x="0" y="0" width="1"/>"#)), "no height");
+  assert_eq!(
+    refused(&svg(r#"<circle cx="a" cy="1" r="1"/>"#)),
+    "the number a: invalid float literal"
+  );
   assert_eq!(
     refused(&svg(r#"<rect x="a" y="0" width="1" height="1"/>"#)),
     "the number a: invalid float literal"
