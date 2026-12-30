@@ -331,10 +331,24 @@ fn the_logo_refuses_what_it_does_not_read() {
   assert_eq!(refused(&svg("<g fill=#fff></g>")), "the attributes fill=#fff");
   assert_eq!(refused(&svg("text")), "a text out of a tag: text</g></svg>");
   assert_eq!(refused(&svg("</g><svg>")), "the tag <svg>");
-  assert_eq!(refused(&svg("</g></g>")), "the tag </g>");
+  assert_eq!(refused(&svg("<path/>")), "no d");
+  assert_eq!(refused(&svg(r#"<rect r="1"/>"#)), "the attribute r of a rect");
+  assert_eq!(refused(&svg(r#"<g fill="red></g>"#)), r#"the attributes fill="red"#);
+  assert_eq!(
+    refused(&svg(r#"<g transform="translate(a,1)"></g>"#)),
+    "the number a: invalid float literal"
+  );
+}
+
+/// A file that is not one svg with a view of `0 0 <width> <height>` is refused with its reason.
+#[test]
+fn the_logo_refuses_a_file_that_is_not_one_svg_with_a_view() {
+  let refused = |text: &str| read(text).expect_err(text);
   let bare = r#"<svg viewBox="0 0 3 2"><rect x="0" y="0" width="1" height="1"/></svg>"#;
   assert_eq!(refused(bare), "a rect with no fill");
   assert_eq!(refused(r#"<svg viewBox="1 0 3 2"></svg>"#), "the view 1 0 3 2");
+  assert_eq!(refused(r#"<svg viewBox="0 0 a 2"></svg>"#), "the number a: invalid float literal");
+  assert_eq!(refused(r#"<svg viewBox="0 0 3 2" x="1"></svg>"#), "the attribute x of a svg");
   assert_eq!(refused(r#"<svg viewBox="0 0 3 2">"#), "an svg that does not end");
   assert_eq!(refused(r#"<svg viewBox="0 0 3 2"></svg><g>"#), "the tag </svg>");
   assert_eq!(refused("<svg></svg>"), "no viewBox");

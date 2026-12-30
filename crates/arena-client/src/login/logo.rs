@@ -105,13 +105,12 @@ fn shape(name: &str, attributes: &Attributes, held: Held) -> Result<Shape, Strin
     }
     "circle" => {
       allowed(name, attributes, &["cx", "cy", "r"])?;
-      let [across, down, radius] = numbers(attributes, ["cx", "cy", "r"]);
-      circle([across?, down?], radius?)
+      let [across, down, radius] = numbers(attributes, ["cx", "cy", "r"])?;
+      circle([across, down], radius)
     }
     _ => {
       allowed(name, attributes, &["x", "y", "width", "height"])?;
-      let [left, top, wide, high] = numbers(attributes, ["x", "y", "width", "height"]);
-      let [left, top, wide, high] = [left?, top?, wide?, high?];
+      let [left, top, wide, high] = numbers(attributes, ["x", "y", "width", "height"])?;
       let [right, bottom] = [left + wide, top + high];
       vec![[left, top], [right, top], [right, bottom], [left, bottom]]
     }
@@ -122,8 +121,12 @@ fn shape(name: &str, attributes: &Attributes, held: Held) -> Result<Shape, Strin
 }
 
 /// The number of each of `keys` in `attributes`.
-fn numbers<const N: usize>(attributes: &Attributes, keys: [&str; N]) -> [Result<f64, String>; N] {
-  keys.map(|key| value(attributes, key).and_then(|text| number(&text)))
+fn numbers<const N: usize>(attributes: &Attributes, keys: [&str; N]) -> Result<[f64; N], String> {
+  let mut found = [0.0; N];
+  for (slot, key) in found.iter_mut().zip(keys) {
+    *slot = number(&value(attributes, key)?)?;
+  }
+  Ok(found)
 }
 
 /// The attributes of a tag from `list`, as `name="value"` with spaces.
@@ -169,10 +172,12 @@ fn colour(text: &str) -> Result<[u8; 3], String> {
   let refused = || format!("the colour {text}");
   let hex =
     text.strip_prefix('#').filter(|hex| hex.len() == 6 && hex.is_ascii()).ok_or_else(refused)?;
-  let channel = |at: usize| {
-    u8::from_str_radix(&hex[at..at + 2], 16).map_err(|error| format!("the colour {text}: {error}"))
-  };
-  Ok([channel(0)?, channel(2)?, channel(4)?])
+  let mut channels = [0; 3];
+  for (channel, at) in channels.iter_mut().zip([0, 2, 4]) {
+    let found = u8::from_str_radix(&hex[at..at + 2], 16);
+    *channel = found.map_err(|error| format!("the colour {text}: {error}"))?;
+  }
+  Ok(channels)
 }
 
 /// The matrix of a list of transforms, each `translate(x,y)` or `skewX(angle)`, applied from the
