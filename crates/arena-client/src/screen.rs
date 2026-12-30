@@ -17,7 +17,7 @@ use crate::hit;
 use crate::hud;
 use crate::living::{self, Baseline, Fill, Letter, Piece, Reflection};
 use crate::lobby::{Hall, Lobby};
-use crate::login::{Login, placed};
+use crate::login::{self, Login, placed};
 use crate::menu::{Figure, Menu, Options, Quality, Roster};
 use crate::notes::{self, Cut, Letters, Notes};
 use crate::paint::{Mirror, Painter, Plan, Tile};
@@ -83,6 +83,9 @@ pub struct Screen<G> {
   /// The texture of the halo of each team at full opacity, drawn for the size of the halos that
   /// showed last.
   halos: Vec<(Halo, Tile)>,
+  /// The textures under the form of the sign-in screen, each with the pixel of its top left
+  /// corner, drawn for the size of the window that showed them last.
+  backdrop: Option<([u32; 2], Tiles)>,
   /// The texture of each character of the scenery that lives on the map, by its character, its
   /// colour and the bits of its size, with the character as its font wrote it, for the size of the
   /// last frame.
@@ -116,6 +119,9 @@ impl Pose {
     Self { matrix, placed, card, steps, opacity, time, quality }
   }
 }
+
+/// Textures, each with the pixel of its top left corner.
+type Tiles = Vec<(Tile, [i32; 2])>;
 
 /// A part of a screen, with its textures, each with the pixel of its top left corner.
 type Staged = (Part, Vec<(Tile, [i32; 2])>);
@@ -195,6 +201,7 @@ impl<G: Glyphs + Writing> Screen<G> {
       names,
       figures,
       halos,
+      backdrop: None,
       letters: HashMap::new(),
       fills: HashMap::new(),
     }
@@ -347,12 +354,45 @@ impl<G: Glyphs + Writing> Screen<G> {
     }
   }
 
-  /// Draws the sign-in box of `login` at the centre of a black target of `size` pixels, as
-  /// [`Screen::staged`] draws its parts.
+  /// Draws the sign-in screen of `login` on a target of `size` pixels: the dark window with its red
+  /// glow, the halo of the logo, the glow of its strokes and the logo, which it keeps for the size
+  /// of the window, then the parts of the form, as [`Layer::parted`] keeps them.
   pub fn login(&mut self, login: &Login, size: [u32; 2], target: &wgpu::TextureView) {
+    if self.backdrop.as_ref().is_none_or(|(kept, _)| *kept != size) {
+      self.backdrop = Some((size, self.backdrop(size)));
+    }
     let placed = placed(size);
-    let parts = login.parts(units(self.painter.font(), placed.0));
-    self.staged(parts, placed, size, target);
+    let parts = login.parts(placed.0, units(self.painter.font(), placed.0));
+    let form = self.stage.parted(&self.painter, parts, placed);
+    let under = self.backdrop.iter().flat_map(|(_, tiles)| tiles);
+    let tiles: Vec<(&Tile, [i32; 2])> =
+      under.chain(&form).map(|(tile, corner)| (tile, *corner)).collect();
+    self.painter.paint(target, size, login::BACK, &tiles);
+  }
+
+  /// The textures under the form of the sign-in screen on a window of `size` pixels, each with the
+  /// pixel of its top left corner: the red glow of the window and the halo of the logo, which the
+  /// graphics adapter draws, the halo as a circle that it squashes to half its height, the logo,
+  /// and the glow of its strokes, which the graphics adapter blurs from the logo.
+  fn backdrop(&self, size: [u32; 2]) -> Tiles {
+    let (centre, radius) = login::glowing(size);
+    let glow = self.painter.radial(size, centre, radius, &login::GLOW);
+    let (heart, wide) = login::halo(size);
+    let edge = whole((2.0 * wide).ceil());
+    let mid = f64::from(edge) / 2.0;
+    let ring = self.painter.radial([edge, edge], [mid; 2], wide, &login::HALO);
+    let ring = ring.stretched([edge, edge.div_ceil(2)]);
+    let ring_at = [heart[0] - mid, heart[1] - mid / 2.0].map(|at| pixel(at.round()));
+    let stage = fit(size);
+    let (blur, shade, opacity) = login::SHINE;
+    let [x, y, w, h] = login::logo_rect();
+    let reach = 1.5 * blur + 1.0;
+    let rect = [x - reach, y - reach, w + 2.0 * reach, h + 2.0 * reach];
+    let (logo, at) = marked(&self.painter, &login::logo(), stage, rect);
+    let colour = shade.map(|channel| f64::from(channel) / 255.0);
+    let shine =
+      self.painter.glow(&logo, blur / 2.0 * stage.0, [colour[0], colour[1], colour[2], opacity]);
+    vec![(glow, [0, 0]), (ring, ring_at), (shine, at), (logo, at)]
   }
 
   /// Draws the lobby on its stage at the centre of a black target of `size` pixels, as
@@ -535,7 +575,7 @@ impl<G: Glyphs + Writing> Screen<G> {
       let [_, _, width, height] = halo.rect;
       let centre = [width / 2.0, height / 2.0];
       let pixels = [width, height].map(|side| whole(side.round()));
-      let tile = self.painter.radial(pixels, centre, halo.radius, halo.stops());
+      let tile = self.painter.radial(pixels, centre, halo.radius, &halo.stops());
       self.halos.push((*halo, tile));
       self.halos.len() - 1
     });
@@ -958,7 +998,7 @@ mod tests {
   use crate::cells::BACK;
   use crate::halo::Halo;
   use crate::lobby::{Hall, Lobby};
-  use crate::login::{Login, placed};
+  use crate::login::{self, Login, placed};
   use crate::menu::{Menu, Options, Picked, Quality, Roster};
   use crate::notes::{Letters, Notes, Tally};
   use crate::picture::Mark;
@@ -1595,7 +1635,8 @@ mod tests {
 
   /// The pixels of `staged`, which `screen` drew from `parts` at `placed` on a target of `size`
   /// pixels, that differ by more than `most` in a channel from one picture of all the marks of the
-  /// parts in their order over `back`, on the rectangle that holds each part.
+  /// parts in their order over `back` and the textures under the form of a sign-in screen, if
+  /// any, on the rectangle that holds each part.
   fn far(
     gpu: &Gpu,
     screen: &Screen<SystemFont>,
@@ -1615,7 +1656,9 @@ mod tests {
     let rect = [x, y, right - x, bottom - y];
     let marks: Vec<Mark> = parts.into_iter().flat_map(|part| part.marks).collect();
     let (tile, corner) = marked(&screen.painter, &marks, placed, rect);
-    let mut tiles = vec![(&tile, corner)];
+    let under = screen.backdrop.iter().flat_map(|(_, tiles)| tiles);
+    let mut tiles: Vec<(&Tile, [i32; 2])> = under.map(|(tile, at)| (tile, *at)).collect();
+    tiles.push((&tile, corner));
     tiles.extend(screen.figures.iter().map(|(_, (figure, at))| (figure, *at)));
     let one = gpu.painted(size, |target| screen.painter.paint(target, size, back, &tiles));
     let far =
@@ -1623,10 +1666,11 @@ mod tests {
     staged.iter().zip(&one).filter(|&pair| far(pair)).count()
   }
 
-  /// Each part of the sign-in box but the frame of the field and the caret writes one text, so the
-  /// texts that a frame writes count the parts that it draws again: 3 at first, then none for a
-  /// frame with no change, the field for a key, the button under the pointer, the line of a fault
-  /// but not the ground over which it grows, and none for the blink of the caret.
+  /// The label, the text of the field and the button of the sign-in form each write one text, and
+  /// so does each line of a fault, so the texts that a frame writes count the parts that it draws
+  /// again: 3 at first, then none for a frame with no change, the text of the field for a key, the
+  /// button under the pointer, the line of a fault but not the field that turns red, and none for
+  /// the blink of the caret.
   #[test]
   fn the_sign_in_box_draws_again_only_the_parts_that_change() {
     let gpu = Gpu::held();
@@ -1640,7 +1684,7 @@ mod tests {
     counts.push(written(&mut screen, &login));
     login.key(&Key::Character("a".into()), true);
     counts.push(written(&mut screen, &login));
-    login.point([100.0, 95.0]);
+    login.point([144.0, 60.0]);
     counts.push(written(&mut screen, &login));
     login.key(&Key::Character("_".into()), true);
     counts.push(written(&mut screen, &login));
@@ -1651,21 +1695,23 @@ mod tests {
     assert_eq!(counts, [3, 0, 1, 1, 1, 0]);
   }
 
-  /// The parts of a sign-in box with a fault, its caret and the button under the pointer, on a
-  /// target whose box starts between two pixels, stay within 1 in each channel of one picture of
-  /// all their marks in their order.
+  /// The parts of a sign-in form with a fault, its caret and the button under the pointer, on a
+  /// target whose form starts between two pixels, over the glow of the window and the logo, stay
+  /// within 2 in each channel of one picture of all their marks in their order: the glow of the
+  /// button lies in a texture of its own over the parts under it, and each texture rounds its
+  /// colours once.
   #[test]
-  fn the_parts_of_the_sign_in_box_show_within_1_of_one_picture_of_their_marks() {
+  fn the_parts_of_the_sign_in_form_show_within_2_of_one_picture_of_their_marks() {
     let gpu = Gpu::held();
     let font = SystemFont::find().expect("the system holds its fonts");
     let mut screen = Screen::new(gpu.painter_of(font));
     let (mut login, size) = (Login::new("Hello"), [1013, 677]);
     login.key(&Key::Character("_".into()), true);
-    login.point([100.0, 95.0]);
+    login.point([144.0, 60.0]);
     let staged = gpu.painted(size, |target| screen.login(&login, size, target));
     let placed = placed(size);
-    let parts = login.parts(units(screen.painter.font(), placed.0));
-    assert_eq!(far(&gpu, &screen, size, &staged, parts, placed, ([0; 3], 1)), 0);
+    let parts = login.parts(placed.0, units(screen.painter.font(), placed.0));
+    assert_eq!(far(&gpu, &screen, size, &staged, parts, placed, (login::BACK, 2)), 0);
   }
 
   /// The texture of the name of a fighter stays while its text and its size stay. The frames write
@@ -1694,16 +1740,40 @@ mod tests {
     assert_eq!(counts, [1, 0, 1, 1, 1]);
   }
 
+  /// The sign-in screen lies on a dark window whose red glow fades from the middle of the stage at
+  /// 35 percent of its height to the corners, with the logo and the form over it, at two sizes of
+  /// the window: a corner, the left edge, the middle of the glow under the halo, the inside of the
+  /// field and a drop of the logo.
   #[test]
-  fn the_sign_in_box_stands_at_the_centre_of_a_black_screen() {
+  fn the_sign_in_screen_lies_on_a_dark_window_with_a_red_glow() {
     let gpu = Gpu::held();
     let mut screen = Screen::new(gpu.painter());
     let login = Login::new("Hello");
-    let pixels = gpu.painted([700, 500], |target| screen.login(&login, [700, 500], target));
-    let at = |x: usize, y: usize| pixels[y * 700 + x];
-    assert_eq!(at(0, 0), [0, 0, 0, 255]);
-    assert_eq!(at(218, 263), [0x22, 0x22, 0x22, 255]);
-    assert_eq!(at(232, 234), [255, 255, 255, 255]);
+    let mut seen = Vec::new();
+    for (size, spots) in [
+      ([700, 500], [[0, 0], [0, 250], [350, 120], [422, 310], [326, 210]]),
+      ([1400, 2000], [[0, 0], [0, 1000], [700, 700], [844, 1120], [652, 921]]),
+    ] {
+      let pixels = gpu.painted(size, |target| screen.login(&login, size, target));
+      seen.push(spots.map(|[x, y]| pixels[(y * size[0] + x) as usize]));
+    }
+    let want = [
+      [
+        [16, 5, 5, 255],
+        [17, 5, 5, 255],
+        [47, 9, 9, 255],
+        [0x22, 0x22, 0x22, 255],
+        [0xe3, 2, 2, 255],
+      ],
+      [
+        [16, 5, 5, 255],
+        [24, 6, 6, 255],
+        [44, 8, 8, 255],
+        [0x22, 0x22, 0x22, 255],
+        [0xe3, 2, 2, 255],
+      ],
+    ];
+    assert_eq!(seen, want);
   }
 
   #[test]

@@ -3,6 +3,7 @@
 //! A pixel on an edge of a mark measures its cover from 4 by 4 points, and a pixel that the mark
 //! covers whole, or does not touch, takes its cover with no measure.
 
+use std::mem;
 use std::ops::Range;
 
 use crate::font::{Font, Writing, Written};
@@ -39,6 +40,10 @@ pub enum Mark {
   Faded { opacity: f64, marks: Vec<Mark> },
   /// The marks, of which only the part in the rectangle `rect` shows.
   Clipped { rect: [f64; 4], marks: Vec<Mark> },
+  /// The fills of the marks, each of which multiplies the colour under it, as the blend mode
+  /// multiply of a canvas: over a transparent pixel a fill shows its own colour. A text, a stroke
+  /// or a glow in it draws as it does out of it.
+  Multiply(Vec<Mark>),
 }
 
 /// The point of a line of text that its place gives.
@@ -106,6 +111,8 @@ pub struct Picture {
   opacity: f64,
   /// The rectangle of units out of which the marks that it draws do not show, when one holds.
   clip: Option<[f64; 4]>,
+  /// Says whether the fills that it draws multiply the colours under them.
+  multiply: bool,
 }
 
 impl Picture {
@@ -113,7 +120,7 @@ impl Picture {
   /// `origin + scale * [x, y]`.
   pub fn new(size: [u32; 2], scale: f64, origin: [f64; 2]) -> Self {
     let pixels = vec![[0.0; 4]; (size[0] * size[1]) as usize];
-    Self { size, scale, origin, pixels, opacity: 1.0, clip: None }
+    Self { size, scale, origin, pixels, opacity: 1.0, clip: None, multiply: false }
   }
 
   /// The width and the height of the picture, in pixels.
@@ -157,6 +164,11 @@ impl Picture {
           self.clip = Some(kept.map_or(*rect, |clip| meet(clip, *rect)));
           self.marks(marks, writing);
           self.clip = kept;
+        }
+        Mark::Multiply(marks) => {
+          let kept = mem::replace(&mut self.multiply, true);
+          self.marks(marks, writing);
+          self.multiply = kept;
         }
       }
     }
@@ -454,7 +466,8 @@ impl Picture {
     };
     if covered > 0 {
       let part = self.opacity * f64::from(covered) / f64::from(POINTS * POINTS);
-      blend(&mut self.pixels[(y * self.size[0] + x) as usize], paint, part);
+      let pixel = &mut self.pixels[(y * self.size[0] + x) as usize];
+      if self.multiply { multiplied(pixel, paint, part) } else { blend(pixel, paint, part) }
     }
   }
 
@@ -732,6 +745,21 @@ fn blend(pixel: &mut [f64; 4], source: [f64; 4], cover: f64) {
     source[1] * cover + green * keep,
     source[2] * cover + blue * keep,
     source[3] * cover + opacity * keep,
+  ];
+}
+
+/// Draws `source`, an opaque colour that [`premultiplied`] gives, at the opacity `cover` over
+/// `pixel` in the blend mode multiply: where the pixel is opaque the two colours multiply, and
+/// where it is transparent the source shows alone.
+fn multiplied(pixel: &mut [f64; 4], source: [f64; 4], cover: f64) {
+  let [red, green, blue, opacity] = *pixel;
+  let mix =
+    |colour: f64, under: f64| cover * colour * (1.0 - opacity + under) + (1.0 - cover) * under;
+  *pixel = [
+    mix(source[0], red),
+    mix(source[1], green),
+    mix(source[2], blue),
+    cover + opacity * (1.0 - cover),
   ];
 }
 

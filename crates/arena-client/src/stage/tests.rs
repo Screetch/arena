@@ -174,6 +174,27 @@ fn a_refusal_or_a_lost_server_shows_the_sign_in_screen_again_with_its_reason_and
   assert_eq!(stage.cursor(), Some(Cursor::Default));
 }
 
+/// The button of the sign-in form takes a click where it shows on a window of each size, and the
+/// gap between the field and the button takes none.
+#[test]
+fn the_button_of_the_form_takes_a_click_where_it_shows_on_each_size_of_the_window() {
+  for (size, inside, above) in
+    [([700, 500], [350.0, 340.0], [350.0, 328.5]), ([1400, 2000], [700.0, 1180.0], [700.0, 1157.0])]
+  {
+    let script = Script::new();
+    let mut stage = Stage::new(size, Rc::clone(&script), None);
+    give(&mut stage, &letter(KeyCode::KeyH, "H"), true);
+    stage.point(above);
+    stage.button(true);
+    stage.button(false);
+    assert_eq!(script.borrow().opens, 0, "{size:?}");
+    stage.point(inside);
+    stage.button(true);
+    stage.button(false);
+    assert_eq!(script.borrow().opens, 1, "{size:?}");
+  }
+}
+
 #[test]
 fn the_pointer_sends_the_box_with_its_button_and_moves_the_play_once_the_player_plays() {
   let script = Script::new();
@@ -182,7 +203,7 @@ fn the_pointer_sends_the_box_with_its_button_and_moves_the_play_once_the_player_
   give(&mut stage, &letter(KeyCode::KeyH, "H"), false);
   give(&mut stage, &letter(KeyCode::KeyI, "i"), true);
   stage.wheel(true);
-  stage.point([350.0, 283.6]);
+  stage.point([350.0, 340.0]);
   stage.button(true);
   assert_eq!(script.borrow().opens, 0);
   stage.button(false);
