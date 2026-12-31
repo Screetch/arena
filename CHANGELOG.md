@@ -3,6 +3,52 @@
 Each release of arena is listed here, the newest first. release-please writes the entry of each release from the
 titles of the pull requests that it holds, as [the template of a pull request](.github/pull_request_template.md) says.
 
+## [0.9.0](https://github.com/Screetch/arena/compare/v0.8.0...v0.9.0) (2026-12-31)
+
+
+### ⚠ BREAKING CHANGES
+
+* **client:** Show a dark sign-in screen with a logo and a red button ([#149](https://github.com/Screetch/arena/issues/149))
+* **client:** Show the image of each streak level to its killer ([#145](https://github.com/Screetch/arena/issues/145))
+* **sim:** Count the streaks and send the level of each kill ([#143](https://github.com/Screetch/arena/issues/143))
+* **client:** Draw the chat of a room and give it its keys ([#142](https://github.com/Screetch/arena/issues/142))
+* **room:** Give each room a chat with an All and a Team channel ([#141](https://github.com/Screetch/arena/issues/141))
+* **client:** Reflect each fighter in the ponds of Dusk Valley ([#140](https://github.com/Screetch/arena/issues/140))
+* **client:** Draw the living scenery of Dusk Valley ([#139](https://github.com/Screetch/arena/issues/139))
+* **client:** Draw the sky at dusk behind Dusk Valley ([#138](https://github.com/Screetch/arena/issues/138))
+* **map:** Add Dusk Valley and draw the map of each room ([#137](https://github.com/Screetch/arena/issues/137))
+* **client:** Show the limit of each mode and change it on the menu ([#136](https://github.com/Screetch/arena/issues/136))
+* **room:** Add a limit of score and let the creator change limits ([#135](https://github.com/Screetch/arena/issues/135))
+* **client:** Add a button of the team to the menu in modes of teams ([#134](https://github.com/Screetch/arena/issues/134))
+* **sim:** Let a player ask the other team for his next rise ([#133](https://github.com/Screetch/arena/issues/133))
+* **server:** Make a name hold only letters and refuse a name in use ([#130](https://github.com/Screetch/arena/issues/130))
+
+### Features
+
+* **client:** Add a button of the team to the menu in modes of teams ([#134](https://github.com/Screetch/arena/issues/134)) ([ddd9f6f](https://github.com/Screetch/arena/commit/ddd9f6fc389846d81f7b200e3a65c26cd382ae80))
+* **client:** Draw each fighter, effect, pack and flag in finer cells ([#147](https://github.com/Screetch/arena/issues/147)) ([98a1ed3](https://github.com/Screetch/arena/commit/98a1ed32debd70c96db0b86055220f2e557b1178))
+* **client:** Draw the chat of a room and give it its keys ([#142](https://github.com/Screetch/arena/issues/142)) ([b8cd639](https://github.com/Screetch/arena/commit/b8cd639841f298a7fc866dfda1016acaa41061f0))
+* **client:** Draw the living scenery of Dusk Valley ([#139](https://github.com/Screetch/arena/issues/139)) ([3a2f09e](https://github.com/Screetch/arena/commit/3a2f09e16ac40ca5d688cd900c4aae3c2e1cb1a5))
+* **client:** Draw the map and its backdrop in cells of 2 units ([#146](https://github.com/Screetch/arena/issues/146)) ([c090046](https://github.com/Screetch/arena/commit/c090046fd4a175d1ebd74b238907a2eb1b44a62c))
+* **client:** Draw the sky at dusk behind Dusk Valley ([#138](https://github.com/Screetch/arena/issues/138)) ([1db39b6](https://github.com/Screetch/arena/commit/1db39b6972af1de5cca93f2af5eab4888e814fdf))
+* **client:** Reflect each fighter in the ponds of Dusk Valley ([#140](https://github.com/Screetch/arena/issues/140)) ([ed0dd56](https://github.com/Screetch/arena/commit/ed0dd56652f6203948fd3aac488050dbe84abcd2))
+* **client:** Show a dark sign-in screen with a logo and a red button ([#149](https://github.com/Screetch/arena/issues/149)) ([c2a4731](https://github.com/Screetch/arena/commit/c2a4731d27c95de7020aecc047c07869b890ee03))
+* **client:** Show the image of each streak level to its killer ([#145](https://github.com/Screetch/arena/issues/145)) ([dc51e99](https://github.com/Screetch/arena/commit/dc51e99f35c3238ea2d1b0d7184c054222830f5f))
+* **client:** Show the limit of each mode and change it on the menu ([#136](https://github.com/Screetch/arena/issues/136)) ([5531618](https://github.com/Screetch/arena/commit/5531618e25eebf5f0108a84693dc9954f006c6b9))
+* **client:** Show the phrase of each streak to the whole room ([#144](https://github.com/Screetch/arena/issues/144)) ([6ddcd63](https://github.com/Screetch/arena/commit/6ddcd63c6e7b40ca02039ef398e41a3156449704))
+* **client:** Write the living scenery in characters of 2 units ([#148](https://github.com/Screetch/arena/issues/148)) ([fdc80b9](https://github.com/Screetch/arena/commit/fdc80b9fa822ecd5a7997076417674467c32f683))
+* **map:** Add Dusk Valley and draw the map of each room ([#137](https://github.com/Screetch/arena/issues/137)) ([10f40e1](https://github.com/Screetch/arena/commit/10f40e15cd2afe40d678f123306f1e63ac349929))
+* **room:** Add a limit of score and let the creator change limits ([#135](https://github.com/Screetch/arena/issues/135)) ([cca9407](https://github.com/Screetch/arena/commit/cca9407a3e27eb8253a6305c0a1f56d0e759f1f1))
+* **room:** Give each room a chat with an All and a Team channel ([#141](https://github.com/Screetch/arena/issues/141)) ([b0bf521](https://github.com/Screetch/arena/commit/b0bf521ce4254e69e10cb14b7d3f509cf9aeeb25))
+* **server:** Make a name hold only letters and refuse a name in use ([#130](https://github.com/Screetch/arena/issues/130)) ([ffef509](https://github.com/Screetch/arena/commit/ffef5091eaf0586c1f6131abd8cb48975de6c0a2))
+* **sim:** Count the streaks and send the level of each kill ([#143](https://github.com/Screetch/arena/issues/143)) ([ddc4ef6](https://github.com/Screetch/arena/commit/ddc4ef61d76e95653518617372fa90790860e012))
+* **sim:** Let a player ask the other team for his next rise ([#133](https://github.com/Screetch/arena/issues/133)) ([089007d](https://github.com/Screetch/arena/commit/089007dc67f3f8af210a1bf14a809c0a7d0df01a))
+
+
+### Fixes
+
+* **client:** Show no state text over the canvas of the page ([#132](https://github.com/Screetch/arena/issues/132)) ([d0aef35](https://github.com/Screetch/arena/commit/d0aef357bf0585e387e4856b541cc89ad25887d2))
+
 ## [0.8.0](https://github.com/Screetch/arena/compare/v0.7.0...v0.8.0) (2026-12-05)
 
 
