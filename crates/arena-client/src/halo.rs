@@ -46,11 +46,12 @@ impl Halo {
     Some(Self { team, rect, radius: RADIUS * scale, opacity })
   }
 
-  /// The colour of the middle of the halo and of its edge, each with its opacity from 0 to 1.
-  pub(crate) fn stops(&self) -> [([u8; 3], f64); 2] {
+  /// The colour of the middle of the halo and of its edge, each at its place, from 0 at the
+  /// middle to 1 at the edge, with its opacity from 0 to 1.
+  pub(crate) fn stops(&self) -> [(f64, [u8; 3], f64); 2] {
     match self.team {
-      Team::Blue => [([9, 9, 255], 0.352_941_2), ([0, 26, 247], 0.0)],
-      Team::Red => [([255, 9, 9], 0.352_941_2), ([247, 0, 0], 0.0)],
+      Team::Blue => [(0.0, [9, 9, 255], 0.352_941_2), (1.0, [0, 26, 247], 0.0)],
+      Team::Red => [(0.0, [255, 9, 9], 0.352_941_2), (1.0, [247, 0, 0], 0.0)],
     }
   }
 }
@@ -73,8 +74,8 @@ mod tests {
       let centre = [x + width / 2.0, y + height / 2.0];
       (halo.rect, centre, halo.radius, halo.stops(), halo.opacity)
     };
-    let blue = [([9, 9, 255], 0.352_941_2), ([0, 26, 247], 0.0)];
-    let red = [([255, 9, 9], 0.352_941_2), ([247, 0, 0], 0.0)];
+    let blue = [(0.0, [9, 9, 255], 0.352_941_2), (1.0, [0, 26, 247], 0.0)];
+    let red = [(0.0, [255, 9, 9], 0.352_941_2), (1.0, [247, 0, 0], 0.0)];
     let square = [934.5, 1682.5, 136.5, 136.5];
     let centre = [1002.75, 1750.75];
     for (team, stops) in [(Team::Blue, blue), (Team::Red, red)] {

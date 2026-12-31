@@ -77,6 +77,9 @@ pub struct Mirror {
   pub edge: Vec<[f64; 2]>,
 }
 
+/// The most stops of a gradient that [`Painter::radial`] draws.
+pub const STOPS: usize = 4;
+
 /// The most points of the edge of a [`Mirror`].
 pub const POINTS: usize = 128;
 
@@ -189,23 +192,35 @@ impl<G: Glyphs> Painter<G> {
     self.tile(glow, tile.size)
   }
 
-  /// A texture of `size` pixels filled with a radial gradient about the pixel `centre`: the colour
-  /// of the first of `stops` at its centre, the colour of the last from `radius` pixels away, and a
-  /// mix of the two between, each colour with its opacity from 0 to 1. The colours mix before
-  /// their opacity multiplies them, as the gradient of a canvas mixes them.
+  /// A texture of `size` pixels filled with a radial gradient about the pixel `centre`. Each of
+  /// `stops`, at most [`STOPS`] in the order of their places, holds its place, from 0 at the
+  /// centre to 1 at `radius` pixels away, its colour and its opacity from 0 to 1. A pixel takes
+  /// the colour of the first stop up to its place, of the last stop from its place, and a mix of
+  /// the two stops about it between. The colours mix before their opacity multiplies them, as the
+  /// gradient of a canvas mixes them.
   pub fn radial(
     &self,
     size: [u32; 2],
     centre: [f64; 2],
     radius: f64,
-    stops: [([u8; 3], f64); 2],
+    stops: &[(f64, [u8; 3], f64)],
   ) -> Tile {
-    let colour = |([red, green, blue], opacity): ([u8; 3], f64)| {
-      [red, green, blue].map(|value| f32::from(value) / 255.0).into_iter().chain([single(opacity)])
-    };
-    let head = [single(centre[0]), single(centre[1]), single(radius), 0.0];
-    let values: Vec<f32> =
-      head.into_iter().chain(colour(stops[0])).chain(colour(stops[1])).collect();
+    let stops = &stops[..stops.len().min(STOPS)];
+    let count = u32::try_from(stops.len()).unwrap_or(0);
+    let head = [single(centre[0]), single(centre[1]), single(radius), float(count)];
+    let mut places = [1.0; STOPS];
+    let mut colours = [0.0; 4 * STOPS];
+    for (at, &(place, [red, green, blue], opacity)) in stops.iter().enumerate() {
+      places[at] = single(place);
+      let channels = [red, green, blue].map(|value| f32::from(value) / 255.0);
+      colours[4 * at..4 * at + 4].copy_from_slice(&[
+        channels[0],
+        channels[1],
+        channels[2],
+        single(opacity),
+      ]);
+    }
+    let values: Vec<f32> = head.into_iter().chain(places).chain(colours).collect();
     let values = self.device.create_buffer_init(&BufferInitDescriptor {
       label: Some("radial"),
       contents: bytemuck::cast_slice(&values),

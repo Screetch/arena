@@ -3,6 +3,7 @@
 //! A pixel on an edge of a mark measures its cover from 4 by 4 points, and a pixel that the mark
 //! covers whole, or does not touch, takes its cover with no measure.
 
+use std::mem;
 use std::ops::Range;
 
 use crate::font::{Font, Writing, Written};
@@ -39,6 +40,10 @@ pub enum Mark {
   Faded { opacity: f64, marks: Vec<Mark> },
   /// The marks, of which only the part in the rectangle `rect` shows.
   Clipped { rect: [f64; 4], marks: Vec<Mark> },
+  /// The fills of the marks, each of which multiplies the colour under it, as the blend mode
+  /// multiply of a canvas: over a transparent pixel a fill shows its own colour. A text, a stroke
+  /// or a glow in it draws as it does out of it.
+  Multiply(Vec<Mark>),
 }
 
 /// The point of a line of text that its place gives.
@@ -106,6 +111,8 @@ pub struct Picture {
   opacity: f64,
   /// The rectangle of units out of which the marks that it draws do not show, when one holds.
   clip: Option<[f64; 4]>,
+  /// Says whether the fills that it draws multiply the colours under them.
+  multiply: bool,
 }
 
 impl Picture {
@@ -113,7 +120,7 @@ impl Picture {
   /// `origin + scale * [x, y]`.
   pub fn new(size: [u32; 2], scale: f64, origin: [f64; 2]) -> Self {
     let pixels = vec![[0.0; 4]; (size[0] * size[1]) as usize];
-    Self { size, scale, origin, pixels, opacity: 1.0, clip: None }
+    Self { size, scale, origin, pixels, opacity: 1.0, clip: None, multiply: false }
   }
 
   /// The width and the height of the picture, in pixels.
@@ -157,6 +164,11 @@ impl Picture {
           self.clip = Some(kept.map_or(*rect, |clip| meet(clip, *rect)));
           self.marks(marks, writing);
           self.clip = kept;
+        }
+        Mark::Multiply(marks) => {
+          let kept = mem::replace(&mut self.multiply, true);
+          self.marks(marks, writing);
+          self.multiply = kept;
         }
       }
     }
@@ -292,7 +304,7 @@ impl Picture {
   /// Fills the polygon whose corners are `points` with `colour`. A point lies in it when a ray
   /// from it crosses its edges an odd count of times.
   pub fn polygon(&mut self, points: &[[f64; 2]], colour: [u8; 3]) {
-    self.cover(bounds(points), &Area::Polygon { points }, |_| colour);
+    self.cover(bounds(points), &Area::polygon(points), |_| colour);
   }
 
   /// Fills the polygon whose corners are `points` with the gradient between the two `ends`, each a
@@ -301,7 +313,7 @@ impl Picture {
   pub fn slope(&mut self, points: &[[f64; 2]], ends: [(f64, [u8; 3]); 2]) {
     let [(from, first), (to, last)] = ends;
     let colour = |v: f64| mix(first, last, ((v - from) / (to - from)).clamp(0.0, 1.0));
-    self.cover(bounds(points), &Area::Polygon { points }, colour);
+    self.cover(bounds(points), &Area::polygon(points), colour);
   }
 
   /// Draws the line of `width` units in `colour` whose middle runs round the rectangle `rect`.
@@ -437,6 +449,7 @@ impl Picture {
       .collect();
     for y in span(low[1], high[1], self.size[1]) {
       let row = self.points(f64::from(y), 1, rect, area);
+      let area = &area.on(&row);
       let paint = premultiplied(colour(row.middle));
       for (x, column) in &columns {
         self.dab([*x, y], [column, &row], area, paint);
@@ -454,7 +467,8 @@ impl Picture {
     };
     if covered > 0 {
       let part = self.opacity * f64::from(covered) / f64::from(POINTS * POINTS);
-      blend(&mut self.pixels[(y * self.size[0] + x) as usize], paint, part);
+      let pixel = &mut self.pixels[(y * self.size[0] + x) as usize];
+      if self.multiply { multiplied(pixel, paint, part) } else { blend(pixel, paint, part) }
     }
   }
 
@@ -515,6 +529,7 @@ fn reach(scale: f64) -> f64 {
 }
 
 /// The part of the rectangle of a mark that the mark covers.
+#[derive(Clone)]
 enum Area<'a> {
   /// The whole rectangle.
   Whole,
@@ -524,11 +539,28 @@ enum Area<'a> {
   Frame { inner: [f64; 4] },
   /// The points at most `half` units from one of `segments`.
   Stroke { segments: &'a [[[f64; 2]; 2]], half: f64 },
-  /// The points in the polygon whose corners are `points`.
-  Polygon { points: &'a [[f64; 2]] },
+  /// The points in the polygon whose corners are `points`. On one row of pixels, `lines` holds,
+  /// for each line of points of the row, the units x where the edges cross that line, in their
+  /// order, so that a point counts its crossings with no walk of the edges.
+  Polygon { points: &'a [[f64; 2]], lines: [Vec<f64>; SIDE] },
 }
 
-impl Area<'_> {
+impl<'a> Area<'a> {
+  /// The polygon whose corners are `points`, before its first row.
+  fn polygon(points: &'a [[f64; 2]]) -> Self {
+    Area::Polygon { points, lines: Default::default() }
+  }
+
+  /// The area on the row of pixels `row`.
+  fn on(&self, row: &Points) -> Self {
+    match *self {
+      Area::Polygon { points, .. } => {
+        Area::Polygon { points, lines: row.at.map(|y| crossings(points, y)) }
+      }
+      _ => self.clone(),
+    }
+  }
+
   /// Says whether the area holds each point whose unit along `axis` is `at`.
   fn spans(&self, axis: usize, at: f64) -> bool {
     match *self {
@@ -546,23 +578,25 @@ impl Area<'_> {
     let all = column.count * row.count;
     let open = [column.open, row.open];
     let count = open[0].count_ones() * open[1].count_ones();
-    let measured = |holds: &dyn Fn([f64; 2]) -> bool| {
+    let measured = |holds: &dyn Fn([f64; 2], usize) -> bool| {
       let held = (0..SIDE)
         .filter(|&across| open[0] >> across & 1 == 1)
         .flat_map(|across| {
           (0..SIDE).filter(|&down| open[1] >> down & 1 == 1).map(move |down| [across, down])
         })
-        .map(|[across, down]| u32::from(holds([column.at[across], row.at[down]])))
+        .map(|[across, down]| u32::from(holds([column.at[across], row.at[down]], down)))
         .sum::<u32>();
       all - count + held
     };
     match *self {
       Area::Whole | Area::Frame { .. } => all - count,
-      Area::Round { rect, radius } => measured(&|at| {
+      Area::Round { rect, radius } => measured(&|at, _| {
         let [across, down] = [0, 1].map(|axis| past(at[axis], rect, axis, radius));
         ((radius - across) / radius).sqrt() + ((radius - down) / radius).sqrt() >= 1.0
       }),
-      Area::Polygon { points } => measured(&|at| inside(points, at)),
+      Area::Polygon { ref lines, .. } => measured(&|[across, _], down| {
+        (lines[down].len() - lines[down].partition_point(|&cross| cross <= across)) % 2 == 1
+      }),
       Area::Stroke { segments, half } => {
         let near =
           |at| segments.iter().map(|&segment| distance(at, segment)).fold(f64::INFINITY, f64::min);
@@ -573,7 +607,7 @@ impl Area<'_> {
         } else if middle - reach > half {
           all - count
         } else {
-          measured(&|at| near(at) <= half)
+          measured(&|at, _| near(at) <= half)
         }
       }
     }
@@ -632,15 +666,17 @@ fn steps(value: f64) -> i16 {
   value.ceil() as i16
 }
 
-/// Says whether the point `at` lies in the polygon whose corners are `points`: a ray from it to
-/// the right crosses its edges an odd count of times.
-fn inside(points: &[[f64; 2]], at: [f64; 2]) -> bool {
+/// The units x, in their order, where the edges of the polygon whose corners are `points` cross
+/// the line of unit `y`. A point of that line lies in the polygon when an odd count of them stand
+/// to its right.
+fn crossings(points: &[[f64; 2]], y: f64) -> Vec<f64> {
   let edges = points.iter().zip(points.iter().cycle().skip(1));
-  let crossed = |&(from, to): &(&[f64; 2], &[f64; 2])| {
-    (from[1] > at[1]) != (to[1] > at[1])
-      && at[0] < from[0] + (at[1] - from[1]) / (to[1] - from[1]) * (to[0] - from[0])
-  };
-  edges.filter(crossed).count() % 2 == 1
+  let mut crossed: Vec<f64> = edges
+    .filter(|(from, to)| (from[1] > y) != (to[1] > y))
+    .map(|(from, to)| from[0] + (y - from[1]) / (to[1] - from[1]) * (to[0] - from[0]))
+    .collect();
+  crossed.sort_by(f64::total_cmp);
+  crossed
 }
 
 /// The rectangle that holds each of `points`.
@@ -732,6 +768,21 @@ fn blend(pixel: &mut [f64; 4], source: [f64; 4], cover: f64) {
     source[1] * cover + green * keep,
     source[2] * cover + blue * keep,
     source[3] * cover + opacity * keep,
+  ];
+}
+
+/// Draws `source`, an opaque colour that [`premultiplied`] gives, at the opacity `cover` over
+/// `pixel` in the blend mode multiply: where the pixel is opaque the two colours multiply, and
+/// where it is transparent the source shows alone.
+fn multiplied(pixel: &mut [f64; 4], source: [f64; 4], cover: f64) {
+  let [red, green, blue, opacity] = *pixel;
+  let mix =
+    |colour: f64, under: f64| cover * colour * (1.0 - opacity + under) + (1.0 - cover) * under;
+  *pixel = [
+    mix(source[0], red),
+    mix(source[1], green),
+    mix(source[2], blue),
+    cover + opacity * (1.0 - cover),
   ];
 }
 
