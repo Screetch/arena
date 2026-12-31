@@ -58,7 +58,6 @@ const PLAYERS: [f64; 4] = [533.5, 317.8, 146.0, 165.45];
 const PLAYER_ROW: f64 = 20.0;
 const FIELD: [f64; 4] = [18.0, 462.2, 497.0, 21.05];
 
-const BLACK: [u8; 3] = [0x00, 0x00, 0x00];
 const WHITE: [u8; 3] = [0xff, 0xff, 0xff];
 const BAR_BACK: [u8; 3] = [0x22, 0x22, 0x22];
 const PANEL: [u8; 3] = [0x33, 0x33, 0x33];
@@ -354,12 +353,11 @@ fn ground() -> Part {
   Part { rect: [0.0, 0.0, STAGE[0], STAGE[1]], marks }
 }
 
-/// The marks under each screen of the stage: its black back, its bar with `hint` and the arrow
-/// after it, and its two panels.
+/// The marks under each screen of the stage: its bar with `hint` and the arrow after it, and its
+/// two panels. The stage has no back of its own: the dark back of the window with its red glow
+/// shows through it.
 pub(crate) fn backdrop(hint: &str) -> Vec<Mark> {
-  let mut marks = vec![Mark::Fill { rect: [0.0, 0.0, STAGE[0], STAGE[1]], colour: BLACK }];
-  marks.extend(bars(hint).into_iter().flat_map(|part| part.marks));
-  marks
+  bars(hint).into_iter().flat_map(|part| part.marks).collect()
 }
 
 /// The parts of the bar with `hint` and the arrow after it, and of the two panels, which each
