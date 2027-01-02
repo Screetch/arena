@@ -73,7 +73,7 @@ dependencies = [
 
 [[package]]
 name = "arena-client"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "ab_glyph",
  "arena-protocol",
@@ -98,7 +98,7 @@ dependencies = [
 
 [[package]]
 name = "arena-protocol"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "arena-sim",
  "postcard",
@@ -108,7 +108,7 @@ dependencies = [
 
 [[package]]
 name = "arena-server"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "arena-protocol",
  "arena-sim",
@@ -120,7 +120,7 @@ dependencies = [
 
 [[package]]
 name = "arena-sim"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "libm",
  "postcard",
