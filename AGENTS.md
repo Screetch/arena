@@ -154,8 +154,9 @@ which shows its sign-in screen, then the lobby of that server. The sign-in scree
 about the middle, and the logo ARENA over the form: the label `Login name :`, the field of the name, the red button
 `LOGIN !`, and a refusal in red under the form, while the field has a red border. The logo comes from the file
 `crates/arena-client/src/login/logo.svg`, which the client reads at its build and the one asset of the client, and the
-logo and the form stand at the centre of the window together. The lobby shows the rooms, each with its name, the code
-of its mode (DM,
+logo and the form stand at the centre of the window together. The lobby and the screen that creates a room lie on the
+same dark window with its red glow, which shows through their stage, and each other mark of these screens stays on it.
+The lobby shows the rooms, each with its name, the code of its mode (DM,
 TDM, TDMNR, CTF or LMS), its count of players and its map, the buttons Quick Join and "Create a new room", the players
 of the lobby and its chat, whose field sends a line with Enter, a line that shows when the server sends it back. A click
 on Quick Join or on the row of a room asks the server. "Create a new room" opens the screen that creates a room and asks

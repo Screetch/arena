@@ -83,8 +83,11 @@ pub struct Screen<G> {
   /// The texture of the halo of each team at full opacity, drawn for the size of the halos that
   /// showed last.
   halos: Vec<(Halo, Tile)>,
-  /// The textures under the form of the sign-in screen, each with the pixel of its top left
-  /// corner, drawn for the size of the window that showed them last.
+  /// The dark back of the window with its red glow, under the sign-in screen, the lobby and the
+  /// screen that creates a room, drawn for the size of the window that showed it last.
+  glow: Option<([u32; 2], Tile)>,
+  /// The textures of the logo under the form of the sign-in screen, each with the pixel of its top
+  /// left corner, drawn for the size of the window that showed them last.
   backdrop: Option<([u32; 2], Tiles)>,
   /// The texture of each character of the scenery that lives on the map, by its character, its
   /// colour and the bits of its size, with the character as its font wrote it, for the size of the
@@ -201,6 +204,7 @@ impl<G: Glyphs + Writing> Screen<G> {
       names,
       figures,
       halos,
+      glow: None,
       backdrop: None,
       letters: HashMap::new(),
       fills: HashMap::new(),
@@ -364,19 +368,32 @@ impl<G: Glyphs + Writing> Screen<G> {
     let placed = placed(size);
     let parts = login.parts(placed.0, units(self.painter.font(), placed.0));
     let form = self.stage.parted(&self.painter, parts, placed);
-    let under = self.backdrop.iter().flat_map(|(_, tiles)| tiles);
-    let tiles: Vec<(&Tile, [i32; 2])> =
-      under.chain(&form).map(|(tile, corner)| (tile, *corner)).collect();
+    let glow = self.glow(size);
+    let logo = self.backdrop.iter().flat_map(|(_, tiles)| tiles);
+    let tiles: Vec<(&Tile, [i32; 2])> = [(&glow, [0, 0])]
+      .into_iter()
+      .chain(logo.chain(&form).map(|(tile, corner)| (tile, *corner)))
+      .collect();
     self.painter.paint(target, size, login::BACK, &tiles);
   }
 
-  /// The textures under the form of the sign-in screen on a window of `size` pixels, each with the
-  /// pixel of its top left corner: the red glow of the window and the halo of the logo, which the
-  /// graphics adapter draws, the halo as a circle that it squashes to half its height, the logo,
-  /// and the glow of its strokes, which the graphics adapter blurs from the logo.
-  fn backdrop(&self, size: [u32; 2]) -> Tiles {
+  /// The texture of the dark back of a window of `size` pixels with its red glow, which the
+  /// graphics adapter draws again only for a new size.
+  fn glow(&mut self, size: [u32; 2]) -> Tile {
+    if self.glow.as_ref().is_some_and(|(drawn, _)| *drawn != size) {
+      self.glow = None;
+    }
     let (centre, radius) = login::glowing(size);
-    let glow = self.painter.radial(size, centre, radius, &login::GLOW);
+    let painter = &self.painter;
+    let drawn = || (size, painter.radial(size, centre, radius, &login::GLOW));
+    self.glow.get_or_insert_with(drawn).1.clone()
+  }
+
+  /// The textures under the form of the sign-in screen on a window of `size` pixels, each with the
+  /// pixel of its top left corner: the halo of the logo, which the graphics adapter draws as a
+  /// circle that it squashes to half its height, the logo, and the glow of its strokes, which the
+  /// graphics adapter blurs from the logo.
+  fn backdrop(&self, size: [u32; 2]) -> Tiles {
     let (heart, wide) = login::halo(size);
     let edge = whole((2.0 * wide).ceil());
     let mid = f64::from(edge) / 2.0;
@@ -392,10 +409,10 @@ impl<G: Glyphs + Writing> Screen<G> {
     let colour = shade.map(|channel| f64::from(channel) / 255.0);
     let shine =
       self.painter.glow(&logo, blur / 2.0 * stage.0, [colour[0], colour[1], colour[2], opacity]);
-    vec![(glow, [0, 0]), (ring, ring_at), (shine, at), (logo, at)]
+    vec![(ring, ring_at), (shine, at), (logo, at)]
   }
 
-  /// Draws the lobby on its stage at the centre of a black target of `size` pixels, as
+  /// Draws the lobby on its stage at the centre of a target of `size` pixels, as
   /// [`Screen::staged`] draws its parts.
   pub fn lobby(&mut self, lobby: &Lobby, hall: &Hall, size: [u32; 2], target: &wgpu::TextureView) {
     let placed = fit(size);
@@ -404,7 +421,7 @@ impl<G: Glyphs + Writing> Screen<G> {
   }
 
   /// Draws the screen that creates a room, with the rooms of `hall`, on its stage at the centre of
-  /// a black target of `size` pixels, as [`Screen::staged`] draws its parts.
+  /// a target of `size` pixels, as [`Screen::staged`] draws its parts.
   pub fn creation(
     &mut self,
     creation: &Creation,
@@ -417,8 +434,9 @@ impl<G: Glyphs + Writing> Screen<G> {
     self.staged(parts, placed, size, target);
   }
 
-  /// Draws `parts` in their order, whose units of `scale` pixels start at the pixel `corner`, on a
-  /// black target of `size` pixels, as [`Layer::parted`] keeps them.
+  /// Draws `parts` in their order, whose units of `scale` pixels start at the pixel `corner`, on
+  /// the dark back with its red glow of the sign-in screen, on a target of `size` pixels, as
+  /// [`Layer::parted`] keeps them.
   fn staged(
     &mut self,
     parts: Vec<Part>,
@@ -427,9 +445,12 @@ impl<G: Glyphs + Writing> Screen<G> {
     target: &wgpu::TextureView,
   ) {
     let tiles = self.stage.parted(&self.painter, parts, placed);
-    let tiles: Vec<(&Tile, [i32; 2])> =
-      tiles.iter().map(|(tile, corner)| (tile, *corner)).collect();
-    self.painter.paint(target, size, [0; 3], &tiles);
+    let glow = self.glow(size);
+    let tiles: Vec<(&Tile, [i32; 2])> = [(&glow, [0, 0])]
+      .into_iter()
+      .chain(tiles.iter().map(|(tile, corner)| (tile, *corner)))
+      .collect();
+    self.painter.paint(target, size, login::BACK, &tiles);
   }
 
   /// The textures of `scores` on a view of `size` pixels, each with the pixel of its top left
@@ -1013,21 +1034,46 @@ mod tests {
   /// The limits of a room of the default settings.
   const TWENTY: Limits = Limits { kills: 20, score: 200 };
 
+  /// The lobby and the screen that creates a room lie on the dark window with the red glow of the
+  /// sign-in screen, which shows through their stage, at two sizes of the window: a corner, the
+  /// left edge, the gap between the two panels, a panel over the glow and the bar. The lobby draws
+  /// nothing again for a frame with no change.
   #[test]
-  fn the_lobby_fills_its_stage_at_the_centre_of_a_black_screen_and_draws_it_again_only_when_it_changes()
-   {
+  fn the_lobby_and_the_screen_that_creates_a_room_lie_on_the_dark_window_with_its_red_glow() {
     let gpu = Gpu::held();
     let mut screen = Screen::new(gpu.painter());
-    let (lobby, hall) = (Lobby::default(), Hall::default());
-    let pixels = gpu.painted([700, 500], |target| {
-      screen.lobby(&lobby, &hall, [700, 500], target);
-      screen.lobby(&lobby, &hall, [700, 500], target);
-    });
-    let at = |x: usize, y: usize| pixels[y * 700 + x];
-    assert_eq!(
-      [at(0, 0), at(340, 23), at(207, 269)],
-      [[0, 0, 0, 255], [0x22, 0x22, 0x22, 255], [38, 38, 38, 255]]
-    );
+    let (lobby, hall, creation) = (Lobby::default(), Hall::default(), Creation::default());
+    let mut seen = Vec::new();
+    for (size, spots) in [
+      ([700, 500], [[0, 0], [0, 250], [350, 293], [207, 269], [340, 23]]),
+      ([1400, 2000], [[0, 0], [0, 1000], [700, 1086], [414, 1038], [680, 546]]),
+    ] {
+      let at = |pixels: &[[u8; 4]], [x, y]: [u32; 2]| pixels[(y * size[0] + x) as usize];
+      let pixels = gpu.painted(size, |target| {
+        screen.lobby(&lobby, &hall, size, target);
+        screen.lobby(&lobby, &hall, size, target);
+      });
+      seen.push(spots.map(|spot| at(&pixels, spot)));
+      let pixels = gpu.painted(size, |target| screen.creation(&creation, &hall, size, target));
+      seen.push(spots.map(|spot| at(&pixels, spot)));
+    }
+    let want = [
+      [
+        [16, 5, 5, 255],
+        [17, 5, 5, 255],
+        [33, 8, 8, 255],
+        [46, 40, 40, 255],
+        [0x22, 0x22, 0x22, 255],
+      ],
+      [
+        [16, 5, 5, 255],
+        [24, 6, 6, 255],
+        [35, 8, 8, 255],
+        [46, 40, 40, 255],
+        [0x22, 0x22, 0x22, 255],
+      ],
+    ];
+    assert_eq!(seen, [want[0], want[0], want[1], want[1]]);
   }
 
   /// A lobby with two rooms, two players and a line of the chat.
@@ -1086,10 +1132,11 @@ mod tests {
   }
 
   /// The parts of a lobby with a key in its field, its caret, a row under the pointer and a full
-  /// chat whose lines moved up, each drawn in a texture of its own, stay within 1 in each channel
-  /// of one picture of all their marks in their order.
+  /// chat whose lines moved up, each drawn in a texture of its own, over the glow of the window,
+  /// stay within 2 in each channel of one picture of all their marks in their order: a part with
+  /// an opacity rounds its colours once in its texture and once over the glow.
   #[test]
-  fn the_parts_of_the_lobby_show_within_1_of_one_picture_of_their_marks() {
+  fn the_parts_of_the_lobby_show_within_2_of_one_picture_of_their_marks() {
     let gpu = Gpu::held();
     let font = SystemFont::find().expect("the system holds its fonts");
     let mut screen = Screen::new(gpu.painter_of(font));
@@ -1102,7 +1149,7 @@ mod tests {
     let staged = gpu.painted(size, |target| screen.lobby(&lobby, &hall, size, target));
     let placed = fit(size);
     let parts = lobby.parts(&hall, units(screen.painter.font(), placed.0));
-    assert_eq!(far(&gpu, &screen, size, &staged, parts, placed, ([0; 3], 1)), 0);
+    assert_eq!(far(&gpu, &screen, size, &staged, parts, placed, (login::BACK, 2)), 0);
   }
 
   fn opened() -> Creation {
@@ -1241,8 +1288,8 @@ mod tests {
     assert_eq!(
       pixels,
       [
-        5_441_778, 0, 234_314, 0, 260, 49_500, 90_312, 42_181, 2_458, 2_458, 2_458, 2_458, 2_458,
-        1_369, 282_722, 70_982, 34_007, 284_648, 95_950, 120_006, 81, 110_049, 5_441_263, 0
+        5_441_753, 0, 234_314, 0, 260, 49_500, 90_312, 42_181, 2_458, 2_458, 2_458, 2_458, 2_458,
+        1_369, 282_722, 70_982, 34_007, 284_648, 95_950, 120_006, 81, 110_049, 5_441_238, 0
       ]
     );
   }
@@ -1615,10 +1662,11 @@ mod tests {
   }
 
   /// The parts of the screen that creates a room with an open list, a refusal and START under
-  /// the pointer, on a target whose stage starts between two pixels, stay within 1 in each channel
-  /// of one picture of all their marks in their order.
+  /// the pointer, on a target whose stage starts between two pixels, over the glow of the window,
+  /// stay within 2 in each channel of one picture of all their marks in their order, as the parts
+  /// of the lobby do.
   #[test]
-  fn the_parts_of_the_screen_that_creates_a_room_show_within_1_of_one_picture_of_their_marks() {
+  fn the_parts_of_the_screen_that_creates_a_room_show_within_2_of_one_picture_of_their_marks() {
     let gpu = Gpu::held();
     let font = SystemFont::find().expect("the system holds its fonts");
     let mut screen = Screen::new(gpu.painter_of(font));
@@ -1630,13 +1678,13 @@ mod tests {
     let staged = gpu.painted(size, |target| screen.creation(&creation, &hall, size, target));
     let placed = fit(size);
     let parts = creation.parts(&hall, placed.0, units(screen.painter.font(), placed.0));
-    assert_eq!(far(&gpu, &screen, size, &staged, parts, placed, ([0; 3], 1)), 0);
+    assert_eq!(far(&gpu, &screen, size, &staged, parts, placed, (login::BACK, 2)), 0);
   }
 
   /// The pixels of `staged`, which `screen` drew from `parts` at `placed` on a target of `size`
   /// pixels, that differ by more than `most` in a channel from one picture of all the marks of the
-  /// parts in their order over `back` and the textures under the form of a sign-in screen, if
-  /// any, on the rectangle that holds each part.
+  /// parts in their order over `back`, the glow of the window and the textures under the form of
+  /// a sign-in screen, if any, on the rectangle that holds each part.
   fn far(
     gpu: &Gpu,
     screen: &Screen<SystemFont>,
@@ -1656,8 +1704,9 @@ mod tests {
     let rect = [x, y, right - x, bottom - y];
     let marks: Vec<Mark> = parts.into_iter().flat_map(|part| part.marks).collect();
     let (tile, corner) = marked(&screen.painter, &marks, placed, rect);
-    let under = screen.backdrop.iter().flat_map(|(_, tiles)| tiles);
-    let mut tiles: Vec<(&Tile, [i32; 2])> = under.map(|(tile, at)| (tile, *at)).collect();
+    let glow = screen.glow.iter().map(|(_, tile)| (tile, [0, 0]));
+    let logo = screen.backdrop.iter().flat_map(|(_, tiles)| tiles).map(|(tile, at)| (tile, *at));
+    let mut tiles: Vec<(&Tile, [i32; 2])> = glow.chain(logo).collect();
     tiles.push((&tile, corner));
     tiles.extend(screen.figures.iter().map(|(_, (figure, at))| (figure, *at)));
     let one = gpu.painted(size, |target| screen.painter.paint(target, size, back, &tiles));
